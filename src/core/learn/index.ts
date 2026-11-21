@@ -33,6 +33,8 @@ export {
   type PromoteCardOptions,
   type PromoteCardResult,
   promoteCard,
+  type RemoveLearningCardResult,
+  removeLearningCard,
 } from './review.js';
 export {
   AUTO_SCORE_CEILING,

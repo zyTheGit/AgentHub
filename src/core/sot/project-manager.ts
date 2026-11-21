@@ -1,4 +1,4 @@
-import { stat } from 'node:fs/promises';
+import { stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { stringify as stringifyYaml } from 'yaml';
 import {
@@ -48,6 +48,7 @@ export interface ProjectListItem {
 export interface RemovedProjectInfo {
   readonly name: string;
   readonly binding: ProjectBinding;
+  readonly fingerprintRemoved?: boolean;
 }
 
 async function assertDirectoryExists(dirPath: string): Promise<void> {
@@ -188,11 +189,24 @@ export async function listProjects(homeDir: string): Promise<ProjectListItem[]> 
   return items.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** 从 machine.local.yaml 解绑指定项目（保留 SoT overlay 文件以便后续恢复）。 */
+/** 从 machine.local.yaml 解绑指定项目（保留 SoT overlay 文件以便后续恢复），并清理状态指纹。 */
 export async function removeProject(homeDir: string, name: string): Promise<RemovedProjectInfo> {
   const paths = getHubPaths(homeDir);
   const machine = await loadMachineConfig(paths.machineConfigPath);
-  const existing = machine.projects[name];
+  let resolvedName = name;
+  let existing = machine.projects[resolvedName];
+
+  if (!existing) {
+    const targetKey = pathIdentityKey(normalizeHubPath(name));
+    const matched = Object.entries(machine.projects).filter(
+      ([, binding]) => binding.path && pathIdentityKey(binding.path) === targetKey,
+    );
+    if (matched.length === 1 && matched[0]) {
+      resolvedName = matched[0][0];
+      existing = matched[0][1];
+    }
+  }
+
   if (!existing) {
     throw new AgentHubError(
       'PROJECT_NOT_FOUND',
@@ -202,7 +216,7 @@ export async function removeProject(homeDir: string, name: string): Promise<Remo
   }
 
   const remaining = { ...machine.projects };
-  delete remaining[name];
+  delete remaining[resolvedName];
 
   await writeTextAtomic(
     paths.machineConfigPath,
@@ -212,8 +226,20 @@ export async function removeProject(homeDir: string, name: string): Promise<Remo
     }),
   );
 
+  let fingerprintRemoved = false;
+  const fingerprintPath = path.join(paths.stateDir, 'fingerprints', `${resolvedName}.json`);
+  try {
+    await unlink(fingerprintPath);
+    fingerprintRemoved = true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw err;
+    }
+  }
+
   return {
-    name,
+    name: resolvedName,
     binding: existing,
+    fingerprintRemoved,
   };
 }

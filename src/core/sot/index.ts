@@ -2,6 +2,7 @@ export {
   getHubPaths,
   type HubPaths,
   normalizeHubPath,
+  removeBootstrapHomeIfMatches,
   resolveHubHome,
   saveBootstrapHome,
 } from './home.js';

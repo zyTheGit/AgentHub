@@ -57,6 +57,12 @@ export interface ForgeSkillResult {
   readonly cardCount: number;
 }
 
+export interface RemoveLearningCardResult {
+  readonly id: string;
+  readonly title: string;
+  readonly filePath: string;
+}
+
 function isSubOrEqualPath(childPath: string, parentPath: string): boolean {
   const child = pathIdentityKey(childPath);
   const parent = pathIdentityKey(parentPath);
@@ -254,6 +260,72 @@ export async function discardCard(homeDir: string, cardId: string): Promise<void
   const { filePath, card } = await loadCardById(paths.pendingDir, cardId);
   const updated: LearningCard = { ...card, status: 'discarded' };
   await writeTextAtomic(filePath, stringifyYaml(updated));
+}
+
+/**
+ * 从 .local/pending/ 直接物理删除指定经验卡片文件（支持 .yaml / .yml / .json）。
+ */
+export async function removeLearningCard(
+  homeDir: string,
+  cardId: string,
+): Promise<RemoveLearningCardResult> {
+  const trimmedId = cardId.trim();
+  if (
+    !trimmedId ||
+    trimmedId.includes('/') ||
+    trimmedId.includes('\\') ||
+    trimmedId.includes('..') ||
+    path.basename(trimmedId) !== trimmedId
+  ) {
+    throw new AgentHubError('INVALID_CARD_ID', `无效的经验卡片 ID: ${cardId}`, 2);
+  }
+
+  const paths = getHubPaths(homeDir);
+  let foundPath: string | undefined;
+  let foundRaw: string | undefined;
+
+  for (const ext of ['.yaml', '.yml', '.json']) {
+    const candidate = path.join(paths.pendingDir, `${trimmedId}${ext}`);
+    const raw = await readTextIfExists(candidate);
+    if (raw !== undefined) {
+      foundPath = candidate;
+      foundRaw = raw;
+      break;
+    }
+  }
+
+  if (!foundPath || foundRaw === undefined) {
+    throw new AgentHubError('CARD_NOT_FOUND', `未找到经验卡片: ${trimmedId}`, 1);
+  }
+
+  let title = trimmedId;
+  try {
+    const parsed: unknown = foundPath.endsWith('.json')
+      ? JSON.parse(foundRaw)
+      : parseYaml(foundRaw);
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      'title' in parsed &&
+      typeof (parsed as { title?: unknown }).title === 'string'
+    ) {
+      const parsedTitle = (parsed as { title: string }).title.trim();
+      if (parsedTitle) {
+        title = parsedTitle;
+      }
+    }
+  } catch {
+    // 即使卡片内容损坏也允许直接删除
+  }
+
+  await fs.unlink(foundPath);
+
+  return {
+    id: trimmedId,
+    title,
+    filePath: foundPath.replace(/\\/g, '/'),
+  };
 }
 
 /**

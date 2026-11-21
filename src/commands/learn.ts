@@ -10,6 +10,7 @@ import {
   harvestSessions,
   listPendingCards,
   promoteCard,
+  removeLearningCard,
 } from '../core/learn/index.js';
 import { getHubPaths, loadMachineConfig, resolveHubHome } from '../core/sot/index.js';
 import { syncAllProjects } from '../core/sync/index.js';
@@ -359,4 +360,25 @@ export function registerLearnCommands(program: Command): void {
         console.log(`  提示: 运行 "ahub sync" 可将新 Skill 分发到对应工程客户端`);
       },
     );
+
+  learnCmd
+    .command('remove <card-id>')
+    .alias('rm')
+    .description('从 .local/pending/ 直接删除指定经验卡 (别名: rm)')
+    .addHelpText(
+      'after',
+      `
+示例:
+  ahub learn remove learn-20261121-a1b2c3  彻底删除指定待审经验卡
+  ahub learn rm learn-20261121-a1b2c3      使用 rm 别名删除指定经验卡
+`,
+    )
+    .action(async (cardId: string, _options: unknown, cmd: Command) => {
+      const globalOpts = cmd.optsWithGlobals() as { home?: string };
+      const homeDir = await resolveHubHome(globalOpts.home);
+      const removed = await removeLearningCard(homeDir, cardId);
+      console.log(`✔ 已删除经验卡: ${removed.id}`);
+      console.log(`  标题: ${removed.title}`);
+      console.log(`  文件: ${removed.filePath}`);
+    });
 }

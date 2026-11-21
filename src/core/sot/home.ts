@@ -1,5 +1,11 @@
+import { unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { ensureDir, readTextIfExists, writeTextAtomic } from '../../infra/fsutil.js';
+import {
+  ensureDir,
+  pathIdentityKey,
+  readTextIfExists,
+  writeTextAtomic,
+} from '../../infra/fsutil.js';
 import { getConfigRoot } from '../env.js';
 
 /** Hub 核心目录与本机状态路径集合。 */
@@ -64,6 +70,46 @@ export async function saveBootstrapHome(homeDir: string): Promise<string> {
   const content = `${JSON.stringify({ home: normalized }, null, 2)}\n`;
   await writeTextAtomic(bootstrapPath, content);
   return bootstrapPath;
+}
+
+/** 若 ~/.config/agent-hub/bootstrap.json 指向当前 homeDir，则安全移除该引导文件。 */
+export async function removeBootstrapHomeIfMatches(
+  homeDir: string,
+  opts: { readonly dryRun?: boolean } = {},
+): Promise<boolean> {
+  const bootstrapPath = path.join(getConfigRoot(), 'bootstrap.json');
+  const rawBootstrap = await readTextIfExists(bootstrapPath);
+  if (!rawBootstrap) {
+    return false;
+  }
+
+  let parsed: BootstrapConfig;
+  try {
+    parsed = JSON.parse(rawBootstrap) as BootstrapConfig;
+  } catch {
+    return false;
+  }
+
+  const bootstrapHome = parsed.home?.trim();
+  if (!bootstrapHome) {
+    return false;
+  }
+
+  if (pathIdentityKey(bootstrapHome) !== pathIdentityKey(normalizeHubPath(homeDir))) {
+    return false;
+  }
+
+  if (!opts.dryRun) {
+    try {
+      await unlink(bootstrapPath);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        return false;
+      }
+      throw err;
+    }
+  }
+  return true;
 }
 
 /** 根据 Hub 根目录派生双库与本机状态路径。 */

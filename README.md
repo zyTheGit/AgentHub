@@ -46,11 +46,14 @@ npm link
 | `ahub doctor` | 全项目健康体检与配置巡检 | `ahub d` |
 | `ahub project list` | 列出当前已纳管的所有项目 | `ahub project ls` |
 | `ahub project add <路径>` | 纳管新项目并自动侦测技术栈 | - |
+| `ahub remove <项目名> -c` | 快捷解绑项目并安全清理投影生成物 | `ahub rm <项目名> -c` |
 | `ahub project remove <项目名> -c` | 解绑项目并安全清理投影生成物 | `ahub project rm <项目名> -c` |
+| `ahub hub remove <hub> -c` | 按 Hub (`personal\|company\|all`) 批量解绑并清理投影 | `ahub hub rm <hub> -c` |
 | `ahub learn harvest` | 增量脱敏采集多工具近期会话日志 | - |
 | `ahub learn distill` | 提纯会话日志为待审经验卡 | - |
 | `ahub learn review` | 终端交互式逐条审核经验卡 | - |
 | `ahub learn review --auto` | 免交互自动批量审核 (高分晋升, 低分丢弃) | - |
+| `ahub learn remove <card-id>` | 从 `.local/pending/` 直接删除指定待审经验卡 | `ahub learn rm <card-id>` |
 
 > 📌 **命令设计原则**：遵循 CLI 行业惯例（如 `git` / `npm` / `docker` / `kubectl`），**文档与帮助全面优先呈现语义明确的全称命令**；仅提供标准动词缩写（如 `list` -> `ls`、`remove` -> `rm`、`--all` -> `-a`），杜绝反直觉的生硬连环缩写。
 
@@ -91,14 +94,18 @@ ahub learn review --auto
 ahub sync --all
 ```
 
-### 4. 项目解绑与清理
+### 4. 项目解绑与整包卸载
 ```bash
-# 方式 A：仅解绑项目，保留项目中的现有文件
-ahub project remove <项目名>
+# 方式 A：仅解绑项目，保留项目中的现有文件（支持顶层快捷命令 remove/rm 或 project remove）
+ahub remove <项目名>
 
-# 方式 B：解绑并安全清理（剥离 AGENTS.md 托管块，清理 .claude/.agents/.qoder/.trae 等目录）
-# （你在托管块外面手写的内容 100% 完好保留！）
-ahub project remove <项目名> --clean
+# 方式 B：解绑并安全清理（剥离托管块，清理生成目录、项目级 MCP 投影与状态指纹）
+# （你在托管块与受管 MCP 键之外手写的内容 100% 完好保留！）
+ahub remove <项目名> --clean
+# 等同于: ahub project remove <项目名> --clean
+
+# 方式 C：换公司/按 Hub 整包卸载（解绑关联项目，清理项目与全局软链/MCP 投影，保留 SoT 源码目录）
+ahub hub remove company --clean
 ```
 
 ---

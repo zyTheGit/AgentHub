@@ -1,4 +1,11 @@
-export { type CleanReport, cleanProjectProjections } from './cleaner.js';
+export {
+  type CleanProjectOptions,
+  type CleanReport,
+  cleanGlobalProjections,
+  cleanProjectProjections,
+  type GlobalCleanOptions,
+  type GlobalCleanReport,
+} from './cleaner.js';
 export {
   type SyncOptions,
   type SyncReport,
@@ -12,6 +19,15 @@ export {
   type UpsertGitExcludeResult,
   upsertGitExclude,
 } from './exclude.js';
+export {
+  collectProjectCleanContext,
+  type HubRemovedProjectReport,
+  type HubRemoveTarget,
+  type ProjectCleanContext,
+  type RemoveHubOptions,
+  type RemoveHubResult,
+  removeHub,
+} from './hub-remove.js';
 export {
   type ProjectMcpOptions,
   projectMcpConfigs,
