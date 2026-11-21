@@ -1,0 +1,25 @@
+# dependencies
+node_modules/
+
+# build artifacts
+dist/
+*.exe
+
+# agent-hub local data & cache
+.agent-hub/
+
+# local agent projections (managed by ahub sync)
+AGENTS.md
+CLAUDE.md
+.agents/
+.claude/
+.qoder/
+.trae/
+.codex/
+.pi/
+.mcp.json
+
+# misc
+*.tsbuildinfo
+*.log
+.DS_Store

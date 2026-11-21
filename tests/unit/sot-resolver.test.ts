@@ -1,0 +1,406 @@
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { stringify as stringifyYaml } from 'yaml';
+import { getHubPaths } from '../../src/core/sot/home.js';
+import { resolveProfileChain } from '../../src/core/sot/loader.js';
+import { resolveProject } from '../../src/core/sot/resolver.js';
+import { detectProjectStack } from '../../src/core/sot/stack-detector.js';
+
+describe('sot-resolver module', () => {
+  let tmpHome: string;
+
+  beforeEach(async () => {
+    tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), 'ahub-sot-test-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(tmpHome, { recursive: true, force: true });
+  });
+
+  describe('detectProjectStack', () => {
+    it('detects company frontend library from package.json name', async () => {
+      const projDir = path.join(tmpHome, 'fe-lib');
+      await fs.mkdir(projDir, { recursive: true });
+      await fs.writeFile(
+        path.join(projDir, 'package.json'),
+        JSON.stringify({ name: '@custom/element-ui', version: '1.0.0' }),
+      );
+
+      const detected = await detectProjectStack(projDir);
+      expect(detected.hub).toBe('company');
+      expect(detected.profile).toBe('company-fe-lib');
+      expect(detected.confidence).toBe('high');
+      expect(detected.gitExclude).toBe(true);
+
+      // Also pms-base-element
+      await fs.writeFile(
+        path.join(projDir, 'package.json'),
+        JSON.stringify({ name: 'pms-base-element', version: '1.0.0' }),
+      );
+      const detectedBase = await detectProjectStack(projDir);
+      expect(detectedBase.profile).toBe('company-fe-lib');
+    });
+
+    it('detects company frontend subapp from Vue 2 and company dependencies', async () => {
+      const projDir = path.join(tmpHome, 'fe-subapp');
+      await fs.mkdir(projDir, { recursive: true });
+      await fs.writeFile(
+        path.join(projDir, 'package.json'),
+        JSON.stringify({
+          name: 'biz-materials',
+          dependencies: {
+            vue: '^2.6.14',
+            '@custom/element-ui': '^0.1.0',
+          },
+        }),
+      );
+
+      const detected = await detectProjectStack(projDir);
+      expect(detected.hub).toBe('company');
+      expect(detected.profile).toBe('company-fe-subapp');
+      expect(detected.confidence).toBe('high');
+      expect(detected.gitExclude).toBe(true);
+
+      // With qiankun
+      await fs.writeFile(
+        path.join(projDir, 'package.json'),
+        JSON.stringify({
+          dependencies: {
+            vue: '2.7.14',
+            qiankun: '^2.10.0',
+          },
+        }),
+      );
+      const detectedQiankun = await detectProjectStack(projDir);
+      expect(detectedQiankun.profile).toBe('company-fe-subapp');
+    });
+
+    it('detects company backend Java from pom.xml containing pms-boot', async () => {
+      const projDir = path.join(tmpHome, 'be-java');
+      await fs.mkdir(projDir, { recursive: true });
+      await fs.writeFile(
+        path.join(projDir, 'pom.xml'),
+        '<project><artifactId>pms-boot-starter-test</artifactId></project>',
+      );
+
+      const detected = await detectProjectStack(projDir);
+      expect(detected.hub).toBe('company');
+      expect(detected.profile).toBe('company-be-java');
+      expect(detected.confidence).toBe('high');
+      expect(detected.gitExclude).toBe(true);
+    });
+
+    it('detects personal dev for standard TS package.json or pyproject.toml', async () => {
+      const tsDir = path.join(tmpHome, 'personal-ts');
+      await fs.mkdir(tsDir, { recursive: true });
+      await fs.writeFile(
+        path.join(tsDir, 'package.json'),
+        JSON.stringify({ name: 'my-agent-tool', dependencies: { typescript: '^5.0' } }),
+      );
+
+      const detectedTs = await detectProjectStack(tsDir);
+      expect(detectedTs.hub).toBe('personal');
+      expect(detectedTs.profile).toBe('personal-dev');
+      expect(detectedTs.confidence).toBe('medium');
+      expect(detectedTs.gitExclude).toBe(false);
+
+      const pyDir = path.join(tmpHome, 'personal-py');
+      await fs.mkdir(pyDir, { recursive: true });
+      await fs.writeFile(path.join(pyDir, 'pyproject.toml'), '[project]\nname = "tool"\n');
+
+      const detectedPy = await detectProjectStack(pyDir);
+      expect(detectedPy.hub).toBe('personal');
+      expect(detectedPy.profile).toBe('personal-dev');
+      expect(detectedPy.confidence).toBe('medium');
+    });
+
+    it('falls back to low confidence personal-dev for unknown empty project', async () => {
+      const emptyDir = path.join(tmpHome, 'unknown');
+      await fs.mkdir(emptyDir, { recursive: true });
+
+      const detected = await detectProjectStack(emptyDir);
+      expect(detected.hub).toBe('personal');
+      expect(detected.profile).toBe('personal-dev');
+      expect(detected.confidence).toBe('low');
+    });
+  });
+
+  describe('resolveProfileChain & cycle detection', () => {
+    it('detects circular inheritance between profiles and throws CYCLE_DETECTED', async () => {
+      const paths = getHubPaths(tmpHome);
+
+      // Profile A extends B, Profile B extends A
+      const profADir = path.join(paths.personalDir, 'profiles', 'profA');
+      const profBDir = path.join(paths.personalDir, 'profiles', 'profB');
+      await fs.mkdir(profADir, { recursive: true });
+      await fs.mkdir(profBDir, { recursive: true });
+
+      await fs.writeFile(
+        path.join(profADir, 'profile.yaml'),
+        stringifyYaml({ id: 'profA', extends: ['profB'] }),
+      );
+      await fs.writeFile(
+        path.join(profBDir, 'profile.yaml'),
+        stringifyYaml({ id: 'profB', extends: ['profA'] }),
+      );
+
+      await expect(resolveProfileChain(paths, 'personal', 'profA')).rejects.toThrowError(
+        expect.objectContaining({ code: 'CYCLE_DETECTED', exitCode: 2 }),
+      );
+    });
+
+    it('enforces isolation when personal profile references company profile', async () => {
+      const paths = getHubPaths(tmpHome);
+      const profDir = path.join(paths.personalDir, 'profiles', 'my-prof');
+      await fs.mkdir(profDir, { recursive: true });
+
+      await fs.writeFile(
+        path.join(profDir, 'profile.yaml'),
+        stringifyYaml({ id: 'my-prof', extends: ['company:sec-profile'] }),
+      );
+
+      await expect(resolveProfileChain(paths, 'personal', 'my-prof')).rejects.toThrowError(
+        expect.objectContaining({ code: 'ISOLATION_VIOLATION' }),
+      );
+    });
+  });
+
+  describe('resolveProject deterministic 3-layer merge', () => {
+    it('merges Layer 0 (Global) -> Layer 1 (Profile + extends) -> Layer 2 (Overlay)', async () => {
+      const paths = getHubPaths(tmpHome);
+      const projPath = path.join(tmpHome, 'workspace', 'my-web-app');
+      await fs.mkdir(projPath, { recursive: true });
+
+      // 1. Machine config
+      await fs.mkdir(paths.localDir, { recursive: true });
+      await fs.writeFile(
+        paths.machineConfigPath,
+        stringifyYaml({
+          version: 1,
+          home: tmpHome,
+          hubs: { personal: './personal', company: './company' },
+          targets: ['claude', 'codex'],
+          skill_link_mode: 'junction',
+          projects: {
+            'my-web-app': {
+              hub: 'personal',
+              profile: 'web',
+              path: projPath,
+            },
+          },
+        }),
+      );
+
+      // 2. Layer 0: Personal Global
+      const globalRulesDir = path.join(paths.personalDir, 'global', 'rules');
+      await fs.mkdir(globalRulesDir, { recursive: true });
+      await fs.writeFile(
+        path.join(globalRulesDir, '00-global.md'),
+        '# Global Core Guidelines\nAlways write tests.',
+      );
+      await fs.writeFile(
+        path.join(paths.personalDir, 'global', 'mcp.yaml'),
+        stringifyYaml({
+          servers: {
+            'global-mcp': { command: 'npx', args: ['-y', 'global-server'] },
+          },
+        }),
+      );
+
+      // 3. Layer 1: Base profile (extended by web)
+      const baseProfDir = path.join(paths.personalDir, 'profiles', 'base');
+      await fs.mkdir(path.join(baseProfDir, 'rules'), { recursive: true });
+      await fs.writeFile(
+        path.join(baseProfDir, 'profile.yaml'),
+        stringifyYaml({
+          id: 'base',
+          rules: ['10-base-coding.md'],
+          mcp: ['base-mcp'],
+        }),
+      );
+      await fs.writeFile(
+        path.join(baseProfDir, 'rules', '10-base-coding.md'),
+        '# Base Coding Standard\nUse TypeScript strict mode.',
+      );
+      await fs.mkdir(path.join(paths.personalDir, 'mcp'), { recursive: true });
+      await fs.writeFile(
+        path.join(paths.personalDir, 'mcp', 'base-mcp.yaml'),
+        stringifyYaml({
+          servers: {
+            'base-mcp': { command: 'node', args: ['base-tool.js'] },
+          },
+        }),
+      );
+
+      // 4. Layer 1: Web profile
+      const webProfDir = path.join(paths.personalDir, 'profiles', 'web');
+      await fs.mkdir(path.join(webProfDir, 'rules'), { recursive: true });
+      await fs.writeFile(
+        path.join(webProfDir, 'profile.yaml'),
+        stringifyYaml({
+          id: 'web',
+          extends: ['base'],
+          rules: ['20-web-rules.md'],
+          skills: ['git-workflow'],
+          agents: ['reviewer'],
+        }),
+      );
+      await fs.writeFile(
+        path.join(webProfDir, 'rules', '20-web-rules.md'),
+        '# Web Frontend Rules\nUse Vitest for testing.',
+      );
+
+      // Skills and Agents for web profile
+      const skillDir = path.join(paths.personalDir, 'skills', 'git-workflow');
+      await fs.mkdir(skillDir, { recursive: true });
+      await fs.writeFile(path.join(skillDir, 'SKILL.md'), '---\nname: git-workflow\n---');
+
+      const agentsDir = path.join(paths.personalDir, 'agents');
+      await fs.mkdir(agentsDir, { recursive: true });
+      await fs.writeFile(path.join(agentsDir, 'reviewer.md'), '# Code Reviewer Agent Persona');
+
+      // 5. Layer 2: Project Overlay
+      const overlayDir = path.join(paths.personalDir, 'overlays', 'my-web-app');
+      await fs.mkdir(overlayDir, { recursive: true });
+      await fs.writeFile(
+        path.join(overlayDir, 'overlay.yaml'),
+        stringifyYaml({
+          name: 'my-web-app',
+          hub: 'personal',
+          profile: 'web',
+          targets: ['claude', 'trae'],
+          extra_skills: ['extra-linter'],
+          extra_mcp: ['extra-mcp'],
+          git_exclude: true,
+        }),
+      );
+      await fs.writeFile(
+        path.join(overlayDir, 'overlay.md'),
+        '# Project Custom Override\nDisable telemetry.',
+      );
+
+      const extraSkillDir = path.join(paths.personalDir, 'skills', 'extra-linter');
+      await fs.mkdir(extraSkillDir, { recursive: true });
+      await fs.writeFile(path.join(extraSkillDir, 'SKILL.md'), '---\nname: extra-linter\n---');
+
+      await fs.writeFile(
+        path.join(paths.personalDir, 'mcp', 'extra-mcp.yaml'),
+        stringifyYaml({
+          servers: {
+            'extra-mcp': { command: 'extra-tool' },
+          },
+        }),
+      );
+
+      // Run resolveProject
+      const resolved = await resolveProject(tmpHome, 'my-web-app');
+
+      expect(resolved.projectName).toBe('my-web-app');
+      expect(resolved.projectPath).toBe(projPath);
+      expect(resolved.hub).toBe('personal');
+      expect(resolved.profile).toBe('web');
+      expect(resolved.targets).toEqual(['claude', 'trae']);
+      expect(resolved.gitExclude).toBe(true);
+      expect(resolved.skillLinkMode).toBe('junction');
+
+      // Check rule segments ordering (Layer 0 -> Layer 1 base -> Layer 1 web -> Layer 2 overlay)
+      expect(resolved.ruleSegments).toHaveLength(4);
+      expect(resolved.ruleSegments[0]).toMatchObject({
+        layer: 'global',
+        name: '00-global.md',
+        source: 'personal:global',
+      });
+      expect(resolved.ruleSegments[1]).toMatchObject({
+        layer: 'profile',
+        name: '10-base-coding.md',
+        source: 'personal:base',
+      });
+      expect(resolved.ruleSegments[2]).toMatchObject({
+        layer: 'profile',
+        name: '20-web-rules.md',
+        source: 'personal:web',
+      });
+      expect(resolved.ruleSegments[3]).toMatchObject({
+        layer: 'overlay',
+        name: 'overlay.md',
+        source: 'personal:overlays/my-web-app',
+      });
+
+      // Check skills
+      const skillNames = resolved.skills.map((s) => s.name);
+      expect(skillNames).toContain('git-workflow');
+      expect(skillNames).toContain('extra-linter');
+
+      // Check agents
+      expect(resolved.agents).toHaveLength(1);
+      expect(resolved.agents[0]?.name).toBe('reviewer');
+      expect(resolved.agents[0]?.content).toBe('# Code Reviewer Agent Persona');
+
+      // Check MCP servers merged from global + base + extra
+      expect(Object.keys(resolved.mcpServers).sort()).toEqual([
+        'base-mcp',
+        'extra-mcp',
+        'global-mcp',
+      ]);
+    });
+
+    it('enforces isolation when personal project overlay declares hub: company', async () => {
+      const paths = getHubPaths(tmpHome);
+      await fs.mkdir(paths.localDir, { recursive: true });
+      await fs.writeFile(
+        paths.machineConfigPath,
+        stringifyYaml({
+          version: 1,
+          home: tmpHome,
+          hubs: { personal: './personal', company: './company' },
+          targets: ['claude'],
+          skill_link_mode: 'junction',
+          projects: {
+            'personal-proj': {
+              hub: 'personal',
+              profile: 'dev',
+              path: path.join(tmpHome, 'p'),
+            },
+          },
+        }),
+      );
+
+      const overlayDir = path.join(paths.personalDir, 'overlays', 'personal-proj');
+      await fs.mkdir(overlayDir, { recursive: true });
+      await fs.writeFile(
+        path.join(overlayDir, 'overlay.yaml'),
+        stringifyYaml({
+          name: 'personal-proj',
+          hub: 'company', // Illegal for personal project
+          profile: 'dev',
+        }),
+      );
+
+      await expect(resolveProject(tmpHome, 'personal-proj')).rejects.toThrowError(
+        expect.objectContaining({ code: 'ISOLATION_VIOLATION' }),
+      );
+    });
+
+    it('throws PROJECT_NOT_FOUND when project is not in machine.local.yaml', async () => {
+      const paths = getHubPaths(tmpHome);
+      await fs.mkdir(paths.localDir, { recursive: true });
+      await fs.writeFile(
+        paths.machineConfigPath,
+        stringifyYaml({
+          version: 1,
+          home: tmpHome,
+          hubs: { personal: './personal', company: './company' },
+          targets: ['claude'],
+          skill_link_mode: 'junction',
+          projects: {},
+        }),
+      );
+
+      await expect(resolveProject(tmpHome, 'non-existent')).rejects.toThrowError(
+        expect.objectContaining({ code: 'PROJECT_NOT_FOUND', exitCode: 2 }),
+      );
+    });
+  });
+});
