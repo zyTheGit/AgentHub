@@ -1,6 +1,7 @@
-import { lstat, readdir, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { readTextIfExists } from '../../infra/fsutil.js';
+import { readTextIfExists, stripBom } from '../../infra/fsutil.js';
 import type { MachineConfig, ProjectBinding } from '../../schema/index.js';
 import { extractManagedBlock, sha256 } from '../markers.js';
 import type { HubPaths } from '../sot/home.js';
@@ -318,7 +319,9 @@ export async function checkSkillsJunctions(
 
 interface SyncManifest {
   readonly fileCount?: number;
+  readonly total_files?: number;
   readonly hashes?: Record<string, string>;
+  readonly files?: Record<string, string>;
 }
 
 /** 5. 检查 pms-element-ui 源文档（examples/docs/zh-CN/*.md）变更情况 */
@@ -374,8 +377,11 @@ export async function checkPmsElementUiDocs(
 
   try {
     const manifest = JSON.parse(manifestText) as SyncManifest;
+    const hashMap = manifest.hashes ?? manifest.files;
     const expected =
-      manifest.fileCount ?? (manifest.hashes ? Object.keys(manifest.hashes).length : undefined);
+      manifest.fileCount ??
+      manifest.total_files ??
+      (hashMap ? Object.keys(hashMap).length : undefined);
     if (expected !== undefined && expected !== entries.length) {
       issues.push({
         level: 'warn',
@@ -387,12 +393,25 @@ export async function checkPmsElementUiDocs(
       return issues;
     }
 
-    if (manifest.hashes) {
+    if (hashMap) {
       let changed = 0;
       for (const file of entries) {
-        const text = await readTextIfExists(path.join(docsDir, file));
-        if (text !== undefined && manifest.hashes[file] && manifest.hashes[file] !== sha256(text)) {
-          changed += 1;
+        const expectedHash = hashMap[file];
+        if (!expectedHash) {
+          continue;
+        }
+        try {
+          const rawBuf = await readFile(path.join(docsDir, file));
+          const rawHash = createHash('sha256').update(rawBuf).digest('hex');
+          if (expectedHash === rawHash) {
+            continue;
+          }
+          const normalizedTextHash = sha256(stripBom(rawBuf.toString('utf8')));
+          if (expectedHash !== normalizedTextHash) {
+            changed += 1;
+          }
+        } catch {
+          // 无法读取文档时跳过计数，避免误报
         }
       }
       if (changed > 0) {
@@ -425,7 +444,9 @@ export async function checkPendingCards(paths: HubPaths): Promise<DoctorIssue[]>
   }
 
   try {
-    const files = (await readdir(paths.pendingDir)).filter((f) => f.endsWith('.json'));
+    const files = (await readdir(paths.pendingDir)).filter(
+      (f) => f.endsWith('.yaml') || f.endsWith('.yml') || f.endsWith('.json'),
+    );
     if (files.length > 0) {
       issues.push({
         level: 'info',
