@@ -4,9 +4,9 @@ import {
   checkHubAndProjects,
   checkPackageScripts,
   checkPendingCards,
-  checkPmsElementUiDocs,
   checkRuleDrift,
   checkSkillsJunctions,
+  checkSyncedSkillDocs,
   type DoctorIssue,
   type DoctorIssueLevel,
   type DoctorReport,
@@ -35,9 +35,9 @@ export {
   checkHubAndProjects,
   checkPackageScripts,
   checkPendingCards,
-  checkPmsElementUiDocs,
   checkRuleDrift,
   checkSkillsJunctions,
+  checkSyncedSkillDocs,
   checkSystemProjection,
   estimateRuleTokens,
 };
@@ -57,7 +57,7 @@ export interface RunDoctorOptions {
  * 6. 重复注入检测（AGENTS.md 内联 / rules/ 常驻双写 / 跨层同源 Skill）
  * 7. 上下文体积（22KB/24KB）与系统+项目合并估算 Token（8K/15K）预算门禁
  * 8. 域隔离与安全合规审计（GLOBAL_COMPANY_LEAK / PROJECT_STALE_MCP_KEY / SKILL_SECRET_FILE 等 6 项）
- * 9. pms-element-ui 组件库源文档变更检测
+ * 9. 外部文档同步清单（.sync-manifest.json）源文档变更检测
  * 10. .local/pending/ 待审核经验卡堆积提醒
  */
 export async function runDoctor(
@@ -94,7 +94,7 @@ export async function runDoctor(
     duplicateIssues,
     budgetIssues,
     isolationIssues,
-    pmsIssues,
+    uiDocIssues,
     pendingIssues,
   ] = await Promise.all([
     checkSystemProjection(homeDir, paths, step1.machine, opts.userHomeDir),
@@ -104,7 +104,7 @@ export async function runDoctor(
     checkDuplicateInjection(homeDir, paths, projectsToCheck, opts.userHomeDir),
     checkContextBudget(homeDir, paths, projectsToCheck, opts.userHomeDir),
     checkDomainIsolationAudit(homeDir, paths, step1.machine, projectsToCheck, opts.userHomeDir),
-    checkPmsElementUiDocs(paths, projectsToCheck),
+    checkSyncedSkillDocs(paths, projectsToCheck),
     checkPendingCards(paths),
   ]);
 
@@ -116,7 +116,7 @@ export async function runDoctor(
     ...duplicateIssues,
     ...budgetIssues,
     ...isolationIssues,
-    ...pmsIssues,
+    ...uiDocIssues,
     ...pendingIssues,
   );
 

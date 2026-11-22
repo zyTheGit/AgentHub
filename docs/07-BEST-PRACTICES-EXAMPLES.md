@@ -43,16 +43,16 @@
 └── company/                              # 公司内网 Git 仓（严格隔离，绝不流入系统级）
     ├── hub.yaml
     ├── profiles/
-    │   ├── company-be-java/{profile.yaml,rules/*.md}
-    │   ├── company-fe-lib/{profile.yaml,rules/*.md}
-    │   └── company-fe-subapp/{profile.yaml,rules/*.md}
+    │   ├── company-api-service/{profile.yaml,rules/*.md}
+    │   ├── company-ui-lib/{profile.yaml,rules/*.md}
+    │   └── company-web-app/{profile.yaml,rules/*.md}
     ├── skills/                           # 公司专属 Skills（仅项目级挂载）
-    │   ├── company-fe-dev/SKILL.md
-    │   └── company-ui-kit/SKILL.md
+    │   ├── acme-web-dev/SKILL.md
+    │   └── acme-ui-docs/SKILL.md
     ├── agents/                           # 公司专属角色（仅项目级挂载）
-    │   └── company-fe-reviewer.md
+    │   └── company-web-reviewer.md
     ├── mcp/                              # 业务/内网型 MCP（仅经 Profile/Overlay 授权单仓）
-    │   └── mysql-order.yaml
+    │   └── postgres-acme-order.yaml
     └── overlays/<project>/{overlay.yaml,overlay.md}
 ```
 
@@ -119,19 +119,19 @@ rules:
 ```
 
 ```yaml
-# company/profiles/company-fe-subapp/profile.yaml
-id: company-fe-subapp
-description: "公司微前端子应用 Profile（Vue 2.7 + qiankun）"
+# company/profiles/company-web-app/profile.yaml
+id: company-web-app
+description: "公司前端 Web 应用 Profile（React + Next.js）"
 extends:
   - "personal:global"       # 向下兼容保留；解析时仅记入 inheritedSystem，不重复并入项目 AGENTS.md
 rules:
-  - "01-qiankun-contract"
-  - "02-ui-and-skinning"
+  - "01-routing-contract"
+  - "02-ui-and-theming"
 skills:
-  - company-ui-kit
-  - company-fe-dev
+  - acme-ui-docs
+  - acme-web-dev
 agents:
-  - company-fe-reviewer
+  - company-web-reviewer
 ```
 
 ### 3.2 条件触发规则（Scoped Rule Frontmatter）
@@ -142,14 +142,14 @@ agents:
 ---
 activation: scoped
 globs:
-  - "src/mapper/**/*.xml"
-  - "src/main/resources/mapper/**/*.xml"
-description: "MyBatis 多方言 XML 编写约束"
+  - "db/migrations/**/*.sql"
+  - "internal/repository/**/*.sql"
+description: "SQL 迁移脚本编写约束"
 ---
 
-# MyBatis XML 条件规则
+# SQL 迁移条件规则
 
-- 严禁拼接未转义 `${...}` 参数；动态 SQL 统一使用 `#{...}` 预编译占位符。
+- 严禁直接拼接未参数化的用户输入；所有动态查询参数必须使用预编译占位符。
 ```
 
 ### 3.3 `overlay.yaml`（含 `extra_skills` / `extra_mcp`）与业务 MCP 声明
@@ -158,28 +158,28 @@ description: "MyBatis 多方言 XML 编写约束"
 # company/overlays/order-service/overlay.yaml
 name: order-service
 hub: company
-profile: company-be-java
+profile: company-api-service
 extra_skills:
-  - domain-knowledge-updater
+  - acme-docs-sync
 extra_mcp:
-  - mysql-order
+  - postgres-acme-order
 git_exclude: true
 ```
 
 ```yaml
-# company/mcp/mysql-order.yaml
+# company/mcp/postgres-acme-order.yaml
 servers:
-  mysql-order:
+  postgres-acme-order:
     command: npx
     args:
       - "-y"
-      - "@modelcontextprotocol/server-mysql"
+      - "@modelcontextprotocol/server-postgres"
     cwd: "./tools/mcp-bridge"
     env:
       NODE_ENV: "${NODE_ENV}"                       # 同名透传：AGY Plugin 自动剥离由子进程继承
-      MYSQL_HOST: "${ORDER_DB_HOST}"                # 非同名映射：AGY Plugin 转为 variables
-      MYSQL_PASSWORD: "${ORDER_DB_PASSWORD}"        # 命中敏感词：自动标记 sensitive: true
-      MYSQL_READONLY: "true"
+      PG_HOST: "${ORDER_DB_HOST}"                   # 非同名映射：AGY Plugin 转为 variables
+      PG_PASSWORD: "${ORDER_DB_PASSWORD}"           # 命中敏感词：自动标记 sensitive: true
+      PG_READONLY: "true"
     enabled: true
   order-docs-http:
     url: "https://docs.internal.example/mcp"
@@ -259,7 +259,7 @@ targets:
 
 ### 5.2 `agy` 项目级 Workspace Plugin MCP（方案 A 对比）
 
-项目 MCP 隔离在 `<project>/.agents/plugins/agenthub-proj-<slug>-<hash6>/`（`<hash6>` 为 `sha256("${hub}:${projectName}")` 前 6 位，如 `company:order-service` → `b1f244`，跨机与重跑 `sync` 均保持稳定）。对照 3.3 节 `mysql-order.yaml` 的实际投影结果：
+项目 MCP 隔离在 `<project>/.agents/plugins/agenthub-proj-<slug>-<hash6>/`（`<hash6>` 为 `sha256("${hub}:${projectName}")` 前 6 位，如 `company:order-service` → `b1f244`，跨机与重跑 `sync` 均保持稳定）。对照 3.3 节 `postgres-acme-order.yaml` 的实际投影结果：
 
 - `type` 键自动剥离；`sse` 传输自动拦截告警跳过；相对 `cwd` 自动解析为项目绝对路径；
 - **同名透传** `NODE_ENV: "${NODE_ENV}"` 自动从 `env` 剥离，由子进程直接继承宿主环境；
@@ -277,14 +277,14 @@ targets:
 // <project>/.agents/plugins/agenthub-proj-order-service-b1f244/mcp_config.json
 {
   "mcpServers": {
-    "mysql-order": {
+    "postgres-acme-order": {
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-mysql"],
+      "args": ["-y", "@modelcontextprotocol/server-postgres"],
       "cwd": "/workspace/order-service/tools/mcp-bridge",
       "env": {
-        "MYSQL_HOST": "${ORDER_DB_HOST}",
-        "MYSQL_PASSWORD": "${ORDER_DB_PASSWORD}",
-        "MYSQL_READONLY": "true"
+        "PG_HOST": "${ORDER_DB_HOST}",
+        "PG_PASSWORD": "${ORDER_DB_PASSWORD}",
+        "PG_READONLY": "true"
       }
     },
     "order-docs-http": {
@@ -302,12 +302,12 @@ targets:
     },
     {
       "name": "ORDER_DB_HOST",
-      "description": "MCP server \"mysql-order\" variable for MYSQL_HOST",
+      "description": "MCP server \"postgres-acme-order\" variable for PG_HOST",
       "sensitive": false
     },
     {
       "name": "ORDER_DB_PASSWORD",
-      "description": "MCP server \"mysql-order\" variable for MYSQL_PASSWORD",
+      "description": "MCP server \"postgres-acme-order\" variable for PG_PASSWORD",
       "sensitive": true
     }
   ]
@@ -338,15 +338,15 @@ targets:
 // <project>/.qoder/settings.local.json（git_exclude: true 私有项目落点，自动纳入 .git/info/exclude）
 {
   "mcpServers": {
-    "mysql-order": {
+    "postgres-acme-order": {
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-mysql"],
+      "args": ["-y", "@modelcontextprotocol/server-postgres"],
       "cwd": "./tools/mcp-bridge",
       "env": {
         "NODE_ENV": "${NODE_ENV}",
-        "MYSQL_HOST": "${ORDER_DB_HOST}",
-        "MYSQL_PASSWORD": "${ORDER_DB_PASSWORD}",
-        "MYSQL_READONLY": "true"
+        "PG_HOST": "${ORDER_DB_HOST}",
+        "PG_PASSWORD": "${ORDER_DB_PASSWORD}",
+        "PG_READONLY": "true"
       }
     },
     "order-docs-http": {
@@ -406,7 +406,7 @@ ahub hub restore --home <AGENT_HUB_HOME>
 ahub hub restore --home <AGENT_HUB_HOME> --no-sync
 ```
 
-### 6.4 离职一键卸载公司域（零残留闭环）
+### 6.4 一键卸载公司域（零残留闭环）
 
 ```bash
 # 1. 先 Dry-Run 预览将被清理的全部公司项目投影、本地状态、待审经验卡与 AGY Plugin 清单

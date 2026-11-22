@@ -5,13 +5,13 @@
 当前同时使用多个 AI 编码工具（CLI：`claude`、`codex`、`pi`、`agy`；GUI：`qoder`、`qoder cn`、`trae`），维护 3 个个人 AI 项目、5 个公司前后端及组件库项目、3 个全局 Skill 与 1 个构建工具。全量盘点暴露出 4 类核心痛点：
 
 1. **多工具规范分裂与漂移**：
-   - `pms-biz-plan-web` 出现规则内部自相矛盾（`00-workflow.md` 禁止 `npm run format`，`06-output.md` 强制要求运行；`AGENTS.md` 前半段称无测试脚本，后半段注入 Jest 覆盖率门禁）。
-   - `pms-biz-materials-web` 与 `pms-biz-plan-web` 80% 规范完全一致，但提交前缀、`createAddButton` 签名、ESLint 规则已出现漂移，`materials-web` 甚至残留 `library: 'planWeb'`。
-   - `pms-common-project`（949 个 Java 文件）完全缺失 Agent 配置，而 `pms-biz-plan` 中 80% 属于公司后端通用规范（JDK17 显式覆盖、三方言 XML 同步、`nexus205` 私服）无法自动复用。
-   - `pms-element-ui` 知识库滞后于源码（96 篇源文档 vs 旧版 88/90/93 矛盾统计），更新依赖人工记忆且路径硬编码。
+   - `acme-shop-web` 出现规则内部自相矛盾（`00-workflow.md` 禁止 `npm run format`，`06-output.md` 强制要求运行；`AGENTS.md` 前半段称无测试脚本，后半段注入覆盖率门禁）。
+   - `acme-admin-web` 与 `acme-shop-web` 80% 规范完全一致，但提交前缀、表单辅助函数签名、Linter 规则已出现漂移，`admin-web` 甚至残留 `appName: 'shopWeb'`。
+   - `acme-core-sdk`（大型后端公共模块）完全缺失 Agent 配置，而 `acme-order-api` 中 80% 属于后端通用规范（Go/Node 版本约束、OpenAPI 契约同步、内部制品库配置）无法自动复用。
+   - `acme-ui-docs` 知识库滞后于源码（96 篇源文档 vs 旧版 88/90/93 矛盾统计），更新依赖人工记忆且路径硬编码。
 2. **个人自研工具边界重叠**：
    - `EvoKit v3`（Node JS）与 `AgentForge`（TypeScript）同时存在学习闭环与同步投影能力，但前者缺事务化项目投影，后者缺多工具会话收割与 GUI 适配器（`agy`/`qoder`/`trae`）。
-3. **跨机器与换公司迁移成本高**：
+3. **跨机器与环境迁移成本高**：
    - 本机绝对路径、项目清单、多工具配置与 Skills 散落各处，缺少“一处配置、一键还原”的迁移机制。
 4. **公司与个人边界需硬隔离**：
    - 公司内网 IP、私服地址、业务域术语绝不可混入个人公开仓库；公司项目也不能把个人 `.qoder`/`.trae`/`.agents` 污染到团队共享 `.gitignore`。
@@ -25,7 +25,7 @@
 2. **一处收集**：自动从 `claude`、`codex`、`pi`、`agy`、`qoder`、`trae` 等多工具会话中增量收割踩坑与规范经验，采集即脱敏，经人工审核闸门精准落库。
 3. **到处使用**：一次维护，同时投影并生效于 4 个 CLI（`claude`/`codex`/`pi`/`agy`）和 3 个 GUI（`qoder`/`qoder cn`/`trae`）的规则、Skills 与 MCP 配置。
 4. **一处调整、多处更新**：通过「全局 + 领域 Profile + 单项目薄覆盖」三层 SoT，修改一处 Profile 后执行一条命令，同步更新所有关联仓库。
-5. **安全隔离与极简迁移**：个人库（`ai-hub-personal`）与公司库（`ai-hub-company`）物理分库；路径与密钥外置到本机 `machine.local.yaml`；支持换电脑一键 `restore`、换公司整包卸载。
+5. **安全隔离与极简迁移**：个人库（`ai-hub-personal`）与公司库（`ai-hub-company`）物理分库；路径与密钥外置到本机 `machine.local.yaml`；支持换电脑一键 `restore`、公司域整包卸载。
 
 ### 2.2 非目标（Non-Goals）
 - **不合并 `knowledge` (fuxi)**：外部文章/书摘/周报知识库保持独立，仅作为个人项目之一被托管规范。
@@ -43,7 +43,7 @@
 | :--- | :--- | :--- |
 | FR-1.1 | **Hub 初始化 (`hub init`)** | 一键初始化 `ai-hub-personal`（个人库）与 `ai-hub-company`（公司库）标准目录骨架及 Git 仓库，并在 `~/.config/agent-hub/machine.local.yaml` 生成本机路径映射与环境绑定文件（不入库）。 |
 | FR-1.2 | **换机一键还原 (`hub restore`)** | 在新机器 `git clone` SoT 仓库后，引导填写项目根目录与环境变量，自动重建 `machine.local.yaml`、全局 Skills Junction、全局 MCP 配置及已纳管项目的本地投影。 |
-| FR-1.3 | **项目一键纳管 (`project add`)** | 指定本地项目路径，自动探测技术栈（Vue2 微前端 / Element 组件库 / Spring Boot / Python / TypeScript），推荐并绑定 Profile（如 `company-fe-subapp`），生成 ≤60 行薄 `overlay.md`，并写入本机注册表。 |
+| FR-1.3 | **项目一键纳管 (`project add`)** | 指定本地项目路径，自动探测技术栈（React/Next.js 前端 / UI 组件库 / Go 后端服务 / Rust/Tauri / Python / TypeScript），推荐并绑定 Profile（如 `company-web-app`），生成 ≤60 行薄 `overlay.md`，并写入本机注册表。 |
 | FR-1.4 | **项目列表与解绑 (`project list / remove`)** | 查看所有纳管项目的所属 Hub（personal/company）、绑定 Profile、同步状态；解绑时可选清理本机投影文件与 `.git/info/exclude` 托管块。 |
 
 ### FR-2：自动学习闭环（Harvest → Distill → Review → Promote/Forge）
@@ -67,14 +67,14 @@
 | FR-3.4 | **Skills 跨端分发** | Windows 优先使用免管理员权限的 **Directory Junction (`mklink /J`)** 将 Hub `skills/` 映射至各工具技能目录；不支持联接的工具自动降级为哈希校验实体拷贝。 |
 | FR-3.5 | **统一 MCP 矩阵投影** | 从单一 `mcp.yaml` 自动生成并安全合并各客户端配置（`mcpServers` / `mcp_servers` / `servers`，`env` / `environment`），覆盖 Claude、Codex、Pi、AGY、Qoder、Trae，支持环境变量占位符 `${VAR}`，严禁明文密钥入库。 |
 | FR-3.6 | **零 Git 污染托管** | 公司项目的本机生成物自动追加至该仓库的 `.git/info/exclude`（托管块管理），绝不修改团队共享 `.gitignore`。 |
-| FR-3.7 | **全量体检 (`doctor`)** | 检查：配置漂移、冲突文件、失效 Junction、缺失环境变量、规则行数超限、无效命令引用（如引用了 `package.json` 不存在的 `npm run test`）、`pms-element-ui` 源文档变更提醒。 |
+| FR-3.7 | **全量体检 (`doctor`)** | 检查：配置漂移、冲突文件、失效 Junction、缺失环境变量、规则行数超限、无效命令引用（如引用了 `package.json` 不存在的 `npm run test`）、`acme-ui-docs` 源文档变更提醒。 |
 
-### FR-4：公司现状基线止血与资产初始化（首期同步交付）
+### FR-4：现状基线止血与资产初始化（首期同步交付）
 
-- 清理 `pms-biz-plan-web` 与 `pms-biz-materials-web` 的规则冲突与虚假测试脚本声明，抽离 `company-fe-subapp` Profile。
-- 从 `pms-biz-plan` 抽离 `company-be-java` Profile，一次性覆盖 `pms-biz-plan` 与 `pms-common-project`。
-- 抽离 `company-fe-lib` Profile（`pms-base-element`）与 `personal-dev` Profile（个人项目）。
-- 刷新 `pms-element-ui` 知识库并为 `pms-knowledge-updater` 增加 hash-diff 自动变更检测。
+- 清理 `acme-shop-web` 与 `acme-admin-web` 的规则冲突与虚假测试脚本声明，抽离 `company-web-app` Profile。
+- 从 `acme-order-api` 抽离 `company-api-service` Profile，一次性覆盖 `acme-order-api` 与 `acme-core-sdk`。
+- 抽离 `company-ui-lib` Profile（`acme-ui-kit`）与 `personal-dev` Profile（个人项目）。
+- 刷新 `acme-ui-docs` 知识库并为 `acme-docs-sync` 增加 hash-diff 自动变更检测。
 
 ---
 

@@ -373,23 +373,24 @@ describe('remove commands & cleanup', () => {
       '---\nname: company-skill\ndescription: company\n---\n# Company\n',
       'utf8',
     );
-    await mkdir(path.join(paths.companyDir, 'profiles', 'company-fe-subapp', 'rules'), {
+    await mkdir(path.join(paths.companyDir, 'profiles', 'company-web-app', 'rules'), {
       recursive: true,
     });
     await writeFile(
-      path.join(paths.companyDir, 'profiles', 'company-fe-subapp', 'profile.yaml'),
+      path.join(paths.companyDir, 'profiles', 'company-web-app', 'profile.yaml'),
       stringifyYaml({
-        id: 'company-fe-subapp',
-        description: 'company fe',
+        id: 'company-web-app',
+        description: 'company web',
         extends: [],
         skills: ['company-skill'],
         mcp: ['company'],
+        detect: { dependencies: ['@acme/ui-kit'] },
       }),
       'utf8',
     );
     await writeFile(
-      path.join(paths.companyDir, 'profiles', 'company-fe-subapp', 'rules', '01-fe.md'),
-      '# Company FE Rule\n',
+      path.join(paths.companyDir, 'profiles', 'company-web-app', 'rules', '01-fe.md'),
+      '# Company Web Rule\n',
       'utf8',
     );
     await writeFile(
@@ -418,7 +419,7 @@ describe('remove commands & cleanup', () => {
       path.join(companyProjDir, 'package.json'),
       JSON.stringify({
         name: 'company-app',
-        dependencies: { vue: '^2.6.14', '@custom/element-ui': '^2.0.0', qiankun: '^2.10.0' },
+        dependencies: { react: '^19.0.0', '@acme/ui-kit': '^2.0.0' },
       }),
       'utf8',
     );

@@ -10,10 +10,10 @@
 
 ### 交付清单
 - [ ] 初始化 `ai-hub-personal`（`global/`、`profiles/personal-dev/`、`skills/`、`overlays/`）
-- [ ] 初始化 `ai-hub-company`（`profiles/company-fe-subapp/`、`company-fe-lib/`、`company-be-java/`、`skills/`、`mcp/company.yaml`、`overlays/`）
-- [ ] **前端止血**：消除 `pms-biz-plan-web` 的 `npm run format` 冲突与虚假 Jest 注入段；消除 `pms-biz-materials-web` 不存在的 Jest 门禁引用；统一 `createAddButton` 与提交规范
-- [ ] **后端补盲**：从 `pms-biz-plan` 抽离 `company-be-java` Profile，为 `pms-common-project` 生成完整规范配置
-- [ ] **组件库知识库刷新**：同步 `pms-base-element` 96 篇文档至 `pms-element-ui`，并为 `pms-knowledge-updater` 补充 `check_diff.py` hash 增量检测脚本
+- [ ] 初始化 `ai-hub-company`（`profiles/company-web-app/`、`company-ui-lib/`、`company-api-service/`、`skills/`、`mcp/company.yaml`、`overlays/`）
+- [ ] **前端止血**：消除 `acme-shop-web` 的 `npm run format` 冲突与虚假测试注入段；消除 `acme-admin-web` 不存在的测试门禁引用；统一表单辅助函数与提交规范
+- [ ] **后端补盲**：从 `acme-order-api` 抽离 `company-api-service` Profile，为 `acme-core-sdk` 生成完整规范配置
+- [ ] **组件库知识库刷新**：同步 `acme-ui-kit` 96 篇文档至 `acme-ui-docs`，并为 `acme-docs-sync` 补充 `check_diff.py` hash 增量检测脚本
 
 ---
 
@@ -54,7 +54,7 @@
 
 ### 交付清单
 - [ ] 将 `~/.evokit/knowledge/` 历史卡片迁移过审至双 Hub
-- [ ] 将 `daily-report`、`pms-element-ui`、`pms-knowledge-updater` 与新抽取的 `code-review`/`module-splitter`/`agent-hub-workflow` 全部纳入双 Hub 池并通过 Junction 分发
+- [ ] 将 `daily-report`、`acme-ui-docs`、`acme-docs-sync` 与新抽取的 `code-review`/`module-splitter`/`agent-hub-workflow` 全部纳入双 Hub 池并通过 Junction 分发
 - [ ] 临时目录模拟「换新电脑」，验证 `ahub hub restore` + `ahub sync --all` 完整还原能力
 - [ ] 全量跑通 `typecheck && lint && test`（含 `lint:size` 500 行门禁）
 - [ ] 归档旧版 `EvoKit`，输出最终使用手册

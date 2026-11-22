@@ -15,7 +15,7 @@ flowchart TB
 
     subgraph SoT["单一事实源：两库三层数据模型"]
         P_HUB["ai-hub-personal (私有 Git)<br/>• global/ (Layer 0)<br/>• profiles/personal-dev/ (Layer 1)<br/>• skills/ (通用)<br/>• mcp/personal.yaml"]
-        C_HUB["ai-hub-company (本地/内网 Git)<br/>• profiles/company-fe-subapp/<br/>• profiles/company-fe-lib/<br/>• profiles/company-be-java/<br/>• skills/ (pms-element-ui 等)<br/>• mcp/company.yaml<br/>• overlays/&lt;project&gt;/ (Layer 2)"]
+        C_HUB["ai-hub-company (本地/内网 Git)<br/>• profiles/company-web-app/<br/>• profiles/company-ui-lib/<br/>• profiles/company-api-service/<br/>• skills/ (acme-ui-docs 等)<br/>• mcp/company.yaml<br/>• overlays/&lt;project&gt;/ (Layer 2)"]
         LOCAL["~/.config/agent-hub/machine.local.yaml<br/>(仅本机：路径映射 + 环境变量引用)"]
     end
 
@@ -76,29 +76,29 @@ ai-hub-personal/
 ```text
 ai-hub-company/
 ├── hub.yaml                        # Hub 元信息 (id: company, visibility: internal-only)
-├── profiles/                       # Layer 1：公司领域 Profiles
-│   ├── company-fe-subapp/          # Vue 2.7 + qiankun + @custom/element-ui + 换肤 + $request
+├── profiles/                       # Layer 1：企业领域 Profiles（虚构示例）
+│   ├── company-web-app/            # React + Next.js + @acme/ui-kit + Design Tokens + HTTP SDK
 │   │   ├── profile.yaml            # extends: [personal:global]
 │   │   └── rules/
-│   │       ├── 01-qiankun-contract.md
-│   │       ├── 02-ui-and-skinning.md
-│   │       ├── 03-request-and-sdk.md
+│   │       ├── 01-routing-contract.md
+│   │       ├── 02-ui-and-theming.md
+│   │       ├── 03-api-client-and-sdk.md
 │   │       └── 04-coding-and-lint.md
-│   ├── company-fe-lib/             # pms-base-element 组件库规范
-│   └── company-be-java/            # JDK17 + 三方言 XML + Maven 私服 + MapStruct/BaseEntity
-├── skills/                         # 公司专属 Skills 池
-│   ├── pms-element-ui/
-│   └── pms-knowledge-updater/
-├── agents/                         # 公司专属审查/开发角色定义（供 Qoder/Claude 投影）
-│   └── company-fe-reviewer.md
+│   ├── company-ui-lib/             # acme-ui-kit 组件库规范
+│   └── company-api-service/        # Go / Node API 服务 + OpenAPI 契约 + 数据库迁移规范
+├── skills/                         # 企业专属 Skills 池（虚构示例）
+│   ├── acme-ui-docs/
+│   └── acme-docs-sync/
+├── agents/                         # 专属审查/开发角色定义（供 Qoder/Claude 投影）
+│   └── company-web-reviewer.md
 ├── mcp/
-│   └── company.yaml                # jenkins-config、mysql-pms-plan 等（密钥用 ${ENV}）
-└── overlays/                       # 公司各项目薄覆盖层（按逻辑项目名，不含绝对路径）
-    ├── pms-biz-materials-web/overlay.yaml + overlay.md
-    ├── pms-biz-plan-web/overlay.yaml + overlay.md
-    ├── pms-base-element/overlay.yaml + overlay.md
-    ├── pms-biz-plan/overlay.yaml + overlay.md
-    └── pms-common-project/overlay.yaml + overlay.md
+│   └── company.yaml                # postgres-acme-order 等（密钥用 ${ENV}）
+└── overlays/                       # 各项目薄覆盖层（按逻辑项目名，不含绝对路径）
+    ├── acme-admin-web/overlay.yaml + overlay.md
+    ├── acme-shop-web/overlay.yaml + overlay.md
+    ├── acme-ui-kit/overlay.yaml + overlay.md
+    ├── acme-order-api/overlay.yaml + overlay.md
+    └── acme-core-sdk/overlay.yaml + overlay.md
 ```
 
 ### 2.3 本机配置（`~/.config/agent-hub/machine.local.yaml`，不入 Git）
@@ -118,14 +118,14 @@ projects:
   web-app:
     hub: company
     path: "~/projects/web-app"
-    profile: company-fe-subapp
+    profile: company-web-app
     targets: [claude, codex, pi, agy, qoder, trae]
     git_exclude: true       # 自动写入 .git/info/exclude
 
   backend-service:
     hub: company
     path: "~/projects/backend-service"
-    profile: company-be-java
+    profile: company-api-service
     targets: [claude, codex, pi, agy, qoder, trae]
     git_exclude: true
 ```

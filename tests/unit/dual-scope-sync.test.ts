@@ -80,7 +80,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
 
   it('enforces Always-On single slot, scoped rules, AGY Workspace Plugin MCP (env strip + variables + no global leak), and Qoder local/shared MCP dedup', async () => {
     const paths = getHubPaths(hubHome);
-    const compProj = path.join(tmpRoot, 'pms-biz-plan');
+    const compProj = path.join(tmpRoot, 'acme-order-api');
     const persProj = path.join(tmpRoot, 'my-personal-app');
     await mkdir(path.join(compProj, '.git', 'info'), { recursive: true });
     await mkdir(path.join(persProj, '.git', 'info'), { recursive: true });
@@ -123,22 +123,22 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
     );
 
     // Company profile with always + scoped rules, 2 agents (1 with subagent:, 1 without), and company MCP
-    const compProfDir = path.join(paths.companyDir, 'profiles', 'comp-java');
+    const compProfDir = path.join(paths.companyDir, 'profiles', 'comp-api');
     await mkdir(path.join(compProfDir, 'rules'), { recursive: true });
     await writeFile(
       path.join(compProfDir, 'profile.yaml'),
       stringifyYaml({
-        id: 'comp-java',
+        id: 'comp-api',
         rules: ['10-always.md', '20-sql.md'],
         skills: ['personal:code-review'],
         agents: ['agy-ready', 'qoder-only'],
-        mcp: ['mysql-pms-plan'],
+        mcp: ['postgres-acme-order'],
       }),
       'utf8',
     );
     await writeFile(
       path.join(compProfDir, 'rules', '10-always.md'),
-      '# Always Java Rule\n',
+      '# Always Backend Rule\n',
       'utf8',
     );
     await writeFile(
@@ -158,20 +158,20 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
     );
 
     const sameEnvPlaceholder = `\${SAME_KEY}`;
-    const hostPlaceholder = `\${PMS_PLAN_DB_HOST}`;
+    const hostPlaceholder = `\${ACME_ORDER_DB_HOST}`;
     const tokenPlaceholder = `\${API_BEARER_TOKEN}`;
     await writeFile(
-      path.join(paths.companyDir, 'mcp', 'mysql-pms-plan.yaml'),
+      path.join(paths.companyDir, 'mcp', 'postgres-acme-order.yaml'),
       stringifyYaml({
         servers: {
-          'mysql-pms-plan': {
+          'postgres-acme-order': {
             transport: 'stdio',
             command: 'node',
             args: ['server.js'],
             cwd: './tools/mcp',
             env: {
               SAME_KEY: sameEnvPlaceholder,
-              MYSQL_HOST: hostPlaceholder,
+              PG_HOST: hostPlaceholder,
             },
             enabled: true,
           },
@@ -224,10 +224,10 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
         targets: { global: ['agy', 'qoder', 'qoder-cn'] },
         skill_link_mode: 'copy',
         projects: {
-          'pms-biz-plan': {
+          'acme-order-api': {
             hub: 'company',
             path: compProj,
-            profile: 'comp-java',
+            profile: 'comp-api',
             targets: ['agy', 'qoder', 'claude'],
             git_exclude: true,
           },
@@ -276,7 +276,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
     }
 
     // 2. Company project sync
-    const compReport = await syncProject(hubHome, 'pms-biz-plan', { userHomeDir: fakeUserHome });
+    const compReport = await syncProject(hubHome, 'acme-order-api', { userHomeDir: fakeUserHome });
     expect(compReport.deduplicatedSkills).toEqual(['code-review']);
     expect(compReport.notices?.some((n) => n.code === 'AGY_AGENT_SKIPPED')).toBe(true);
     expect(compReport.notices?.some((n) => n.code === 'MCP_SSE_UNSUPPORTED')).toBe(true);
@@ -284,7 +284,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
 
     // Always-On single slot: only AGENTS.md has 10-always.md; scoped 20-sql.md goes to rules/ dirs
     const compAgents = await readFile(path.join(compProj, 'AGENTS.md'), 'utf8');
-    expect(compAgents).toContain('# Always Java Rule');
+    expect(compAgents).toContain('# Always Backend Rule');
     expect(compAgents).not.toContain('# SQL Rule');
     expect(await exists(path.join(compProj, '.agents', 'rules', '01-20-sql.md'))).toBe(true);
     expect(await exists(path.join(compProj, '.agents', 'rules', '01-10-always.md'))).toBe(false);
@@ -297,7 +297,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
     expect(await exists(path.join(compProj, '.qoder', 'agents', 'qoder-only.md'))).toBe(true);
 
     // AGY Workspace Plugin MCP checks: stable hash6, strip type, abs cwd, strip same-name env, extract variables, never write global
-    const pluginId = buildAgyProjectPluginId('company', 'pms-biz-plan');
+    const pluginId = buildAgyProjectPluginId('company', 'acme-order-api');
     const pluginMcpRaw = await readFile(
       path.join(compProj, '.agents', 'plugins', pluginId, 'mcp_config.json'),
       'utf8',
@@ -306,16 +306,16 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
       mcpServers: Record<string, { type?: string; cwd?: string; env?: Record<string, string> }>;
       variables?: Array<{ name: string }>;
     };
-    expect(pluginMcp.mcpServers['mysql-pms-plan']).toBeDefined();
-    expect(pluginMcp.mcpServers['mysql-pms-plan']?.type).toBeUndefined();
-    expect(path.isAbsolute(pluginMcp.mcpServers['mysql-pms-plan']?.cwd ?? '')).toBe(true);
-    // SAME_KEY === "${SAME_KEY}" stripped; MYSQL_HOST kept & PMS_PLAN_DB_HOST declared in variables
-    expect(pluginMcp.mcpServers['mysql-pms-plan']?.env?.SAME_KEY).toBeUndefined();
-    expect(pluginMcp.mcpServers['mysql-pms-plan']?.env?.MYSQL_HOST).toBeDefined();
+    expect(pluginMcp.mcpServers['postgres-acme-order']).toBeDefined();
+    expect(pluginMcp.mcpServers['postgres-acme-order']?.type).toBeUndefined();
+    expect(path.isAbsolute(pluginMcp.mcpServers['postgres-acme-order']?.cwd ?? '')).toBe(true);
+    // SAME_KEY === "${SAME_KEY}" stripped; PG_HOST kept & ACME_ORDER_DB_HOST declared in variables
+    expect(pluginMcp.mcpServers['postgres-acme-order']?.env?.SAME_KEY).toBeUndefined();
+    expect(pluginMcp.mcpServers['postgres-acme-order']?.env?.PG_HOST).toBeDefined();
     expect(pluginMcp.mcpServers['legacy-sse']).toBeUndefined();
     expect((pluginMcp.variables ?? []).map((v) => v.name).sort()).toEqual([
+      'ACME_ORDER_DB_HOST',
       'API_BEARER_TOKEN',
-      'PMS_PLAN_DB_HOST',
     ]);
 
     // Global ~/.gemini/config/mcp_config.json MUST NOT contain company MCP
@@ -323,7 +323,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
       await readFile(path.join(fakeUserHome, '.gemini', 'config', 'mcp_config.json'), 'utf8'),
     ) as { mcpServers: Record<string, unknown> };
     expect(agyGlobalMcp.mcpServers['global-util']).toBeDefined();
-    expect(agyGlobalMcp.mcpServers['mysql-pms-plan']).toBeUndefined();
+    expect(agyGlobalMcp.mcpServers['postgres-acme-order']).toBeUndefined();
 
     // Qoder with git_exclude: true -> .qoder/settings.local.json
     expect(await exists(path.join(compProj, '.qoder', 'settings.local.json'))).toBe(true);
@@ -337,7 +337,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
     expect(await exists(path.join(persProj, '.qoder', 'settings.local.json'))).toBe(false);
   });
 
-  it('performs Manifest-precise GC and --prune-legacy without touching unmanaged files like vue2-unit-testing or .claude/plans', async () => {
+  it('performs Manifest-precise GC and --prune-legacy without touching unmanaged files like custom-e2e-testing or .claude/plans', async () => {
     const paths = getHubPaths(hubHome);
     const projDir = path.join(tmpRoot, 'legacy-fe-app');
     await mkdir(path.join(projDir, '.git', 'info'), { recursive: true });
@@ -359,13 +359,13 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
     await writeFile(path.join(compProfDir, 'rules', '10-fe.md'), '# FE Always\n', 'utf8');
     await writeFile(
       path.join(compProfDir, 'rules', '20-scoped.md'),
-      '---\nactivation: scoped\nglobs:\n  - "**/*.vue"\n---\n# Vue Scoped\n',
+      '---\nactivation: scoped\nglobs:\n  - "**/*.tsx"\n---\n# React Scoped\n',
       'utf8',
     );
     await writeFile(
-      path.join(paths.companyDir, 'mcp', 'mysql-pms-plan.yaml'),
+      path.join(paths.companyDir, 'mcp', 'postgres-acme-order.yaml'),
       stringifyYaml({
-        servers: { 'mysql-pms-plan': { command: 'npx', args: ['-y', 'mysql'], enabled: true } },
+        servers: { 'postgres-acme-order': { command: 'npx', args: ['-y', 'pg'], enabled: true } },
       }),
       'utf8',
     );
@@ -403,7 +403,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
       'utf8',
     );
 
-    const unmanagedSkill = path.join(projDir, '.claude', 'skills', 'vue2-unit-testing');
+    const unmanagedSkill = path.join(projDir, '.claude', 'skills', 'custom-e2e-testing');
     await mkdir(unmanagedSkill, { recursive: true });
     await writeFile(path.join(unmanagedSkill, 'SKILL.md'), '# Unmanaged Team Skill\n', 'utf8');
     await mkdir(path.join(projDir, '.claude', 'plans'), { recursive: true });
@@ -426,7 +426,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
       path.join(projDir, '.qoder', 'mcp.json'),
       JSON.stringify({
         mcpServers: {
-          'mysql-pms-plan': { command: 'npx' },
+          'postgres-acme-order': { command: 'npx' },
           'team-custom-mcp': { command: 'custom' },
         },
       }),
@@ -445,7 +445,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
       dryPrune.items.some((i) => i.kind === 'skill-link' && i.path.endsWith('old-hub-skill')),
     ).toBe(true);
     expect(
-      dryPrune.items.some((i) => i.kind === 'mcp-keys' && i.keys?.includes('mysql-pms-plan')),
+      dryPrune.items.some((i) => i.kind === 'mcp-keys' && i.keys?.includes('postgres-acme-order')),
     ).toBe(true);
     expect(await exists(path.join(projDir, '.agents', 'rules', '01-10-fe.md'))).toBe(true);
 
@@ -462,7 +462,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
     const qoderMcpAfter = JSON.parse(
       await readFile(path.join(projDir, '.qoder', 'mcp.json'), 'utf8'),
     ) as { mcpServers: Record<string, unknown> };
-    expect(qoderMcpAfter.mcpServers['mysql-pms-plan']).toBeUndefined();
+    expect(qoderMcpAfter.mcpServers['postgres-acme-order']).toBeUndefined();
     expect(qoderMcpAfter.mcpServers['team-custom-mcp']).toBeDefined();
 
     // 3. Manifest-precise GC: sync with 20-scoped.md, then remove 20-scoped.md -> GC removes ONLY 01-20-scoped.md
@@ -579,7 +579,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
     const machineAfterDetach = await loadMachineConfig(paths.machineConfigPath);
     expect(Object.keys(machineAfterDetach.projects)).toEqual(['pers-cli-app']);
 
-    // Delete company hub dir to simulate pure personal environment after leaving company
+    // Delete company hub dir to simulate pure personal environment after detaching company hub
     await rm(paths.companyDir, { recursive: true, force: true });
     const postDoctor = await runDoctor(hubHome, { userHomeDir: fakeUserHome });
     expect(postDoctor.summary.errors).toBe(0);
@@ -610,22 +610,22 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
     await mkdir(path.join(compProfDir, 'rules'), { recursive: true });
     await writeFile(
       path.join(compProfDir, 'profile.yaml'),
-      stringifyYaml({ id: 'comp-reg', rules: ['10-base.md'], mcp: ['mysql-pms-plan'] }),
+      stringifyYaml({ id: 'comp-reg', rules: ['10-base.md'], mcp: ['postgres-acme-order'] }),
       'utf8',
     );
     await writeFile(path.join(compProfDir, 'rules', '10-base.md'), '# Base Rule\n', 'utf8');
 
-    const hostVar = `\${PMS_PLAN_DB_HOST}`;
+    const hostVar = `\${ACME_ORDER_DB_HOST}`;
     const authVar = `\${API_TOKEN}`;
     await writeFile(
-      path.join(paths.companyDir, 'mcp', 'mysql-pms-plan.yaml'),
+      path.join(paths.companyDir, 'mcp', 'postgres-acme-order.yaml'),
       stringifyYaml({
         servers: {
-          'mysql-pms-plan': {
+          'postgres-acme-order': {
             transport: 'stdio',
             command: 'node',
             args: ['db.js'],
-            env: { MYSQL_HOST: hostVar },
+            env: { PG_HOST: hostVar },
             enabled: true,
           },
           'http-svc': {
@@ -667,7 +667,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
     await syncProject(hubHome, 'regress-app', { dryRun: true, userHomeDir: fakeUserHome });
     expect(await exists(path.join(paths.stateDir, 'sync.lock'))).toBe(false);
 
-    // 2. CLI AGY variable guide copy: "(映射字段: MYSQL_HOST, ...)" & "(映射字段: header:Authorization, ...)" without ${...}
+    // 2. CLI AGY variable guide copy: "(映射字段: PG_HOST, ...)" & "(映射字段: header:Authorization, ...)" without ${...}
     const cliOut = await runCli([
       'node',
       'ahub',
@@ -678,9 +678,9 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
       '--dry-run',
     ]);
     const joinedLogs = cliOut.logs.join('\n');
-    expect(joinedLogs).toContain('映射字段: MYSQL_HOST, MCP: mysql-pms-plan');
+    expect(joinedLogs).toContain('映射字段: PG_HOST, MCP: postgres-acme-order');
     expect(joinedLogs).toContain('映射字段: header:Authorization, MCP: http-svc');
-    expect(joinedLogs).not.toContain(`\${MYSQL_HOST}`);
+    expect(joinedLogs).not.toContain(`\${PG_HOST}`);
     expect(joinedLogs).not.toContain(`\${header:Authorization}`);
 
     // 3. pruneLegacyProject cleans stale artifacts from DISABLED targets (.pi/.trae/.claude) while keeping unmanaged files
@@ -689,14 +689,14 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
       path.join(projDir, '.pi', 'settings.json'),
       JSON.stringify({
         theme: 'dark',
-        mcpServers: { 'mysql-pms-plan': { command: 'node' } },
+        mcpServers: { 'postgres-acme-order': { command: 'node' } },
       }),
       'utf8',
     );
     await mkdir(path.join(projDir, '.trae'), { recursive: true });
     await writeFile(
       path.join(projDir, '.trae', 'mcp.json'),
-      JSON.stringify({ mcpServers: { 'mysql-pms-plan': { command: 'node' } } }),
+      JSON.stringify({ mcpServers: { 'postgres-acme-order': { command: 'node' } } }),
       'utf8',
     );
     await mkdir(path.join(projDir, '.claude', 'rules'), { recursive: true });
@@ -705,7 +705,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
       '<!-- Source: profile:company:comp-reg/10-base.md -->\n\n# Old\n',
       'utf8',
     );
-    const unmanagedSkill = path.join(projDir, '.claude', 'skills', 'vue2-unit-testing');
+    const unmanagedSkill = path.join(projDir, '.claude', 'skills', 'custom-e2e-testing');
     await mkdir(unmanagedSkill, { recursive: true });
     await writeFile(path.join(unmanagedSkill, 'SKILL.md'), '# Keep\n', 'utf8');
     await mkdir(path.join(projDir, '.claude', 'plans'), { recursive: true });

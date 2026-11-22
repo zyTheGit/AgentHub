@@ -104,9 +104,9 @@ describe('learn module', () => {
       expect(lowScore).toBe(0.2);
 
       const richCard = {
-        trigger: '在排查微前端子应用构建异常时遇到 Webpack 与 Sass 冲突',
-        rule: '必须使用 pnpm 安装依赖，禁止混用 npm；配置文件 `vue.config.js` 位于 `src/config/vue.config.js`。\n```bash\npnpm vitest run\n```',
-        evidence: 'pms-biz-materials-web:deploy.sh#L42',
+        trigger: '在排查前端应用构建异常时遇到打包器与样式预处理器冲突',
+        rule: '必须使用 pnpm 安装依赖，禁止混用 npm；配置文件 `vite.config.ts` 位于 `src/config/vite.config.ts`。\n```bash\npnpm vitest run\n```',
+        evidence: 'acme-shop-web:deploy.sh#L42',
         tags: ['typescript', 'pnpm', 'vitest', 'frontend'],
       };
       const highScore = scoreCard(richCard);
@@ -224,9 +224,9 @@ describe('learn module', () => {
           targets: ['claude'],
           skill_link_mode: 'junction',
           projects: {
-            'biz-materials': {
+            'acme-shop-web': {
               hub: 'company',
-              profile: 'company-fe-subapp',
+              profile: 'company-web-app',
               path: companyProjDir,
             },
           },

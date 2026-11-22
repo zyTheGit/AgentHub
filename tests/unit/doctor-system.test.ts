@@ -266,12 +266,12 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
     const projDir = path.join(tmpRoot, 'iso-app');
     await mkdir(projDir, { recursive: true });
 
-    // Company MCP: mysql-pms-plan
+    // Company MCP: postgres-acme-order
     await writeFile(
-      path.join(paths.companyDir, 'mcp', 'mysql-pms-plan.yaml'),
+      path.join(paths.companyDir, 'mcp', 'postgres-acme-order.yaml'),
       stringifyYaml({
         servers: {
-          'mysql-pms-plan': { command: 'npx', args: ['-y', 'mysql-mcp'], enabled: true },
+          'postgres-acme-order': { command: 'npx', args: ['-y', 'pg-mcp'], enabled: true },
         },
       }),
       'utf8',
@@ -282,7 +282,7 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
     await mkdir(path.dirname(agyGlobalMcp), { recursive: true });
     await writeFile(
       agyGlobalMcp,
-      JSON.stringify({ mcpServers: { 'mysql-pms-plan': { command: 'npx' } } }),
+      JSON.stringify({ mcpServers: { 'postgres-acme-order': { command: 'npx' } } }),
       'utf8',
     );
     const leakedGlobalSkill = path.join(fakeUserHome, '.qoder', 'skills', 'comp-skill');
@@ -314,10 +314,10 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
       'utf8',
     );
 
-    // 3. PERSONAL_HUB_TERM_AUDIT: private IP in personal rule
+    // 3. PERSONAL_HUB_TERM_AUDIT: private IP & configured company MCP/terms in personal rule
     await writeFile(
       path.join(paths.personalDir, 'global', 'rules', '99-leak.md'),
-      '# Leak\nConnect to 192.168.10.25 and pms-boot\n',
+      '# Leak\nConnect to 192.168.10.25 and postgres-acme-order\n',
       'utf8',
     );
 
@@ -346,7 +346,7 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
     await mkdir(path.join(projDir, '.qoder'), { recursive: true });
     await writeFile(
       path.join(projDir, '.qoder', 'mcp.json'),
-      JSON.stringify({ mcpServers: { 'mysql-pms-plan': { command: 'npx' } } }),
+      JSON.stringify({ mcpServers: { 'postgres-acme-order': { command: 'npx' } } }),
       'utf8',
     );
 

@@ -9,7 +9,7 @@ import { resolveProject, resolveSystem } from '../sot/resolver.js';
 import { createTargetRegistry, planProjectProjections } from '../sync/index.js';
 import { isDir, readJsonObj } from './checks-budget.js';
 
-export { checkPendingCards, checkPmsElementUiDocs } from './checks-misc.js';
+export { checkPendingCards, checkSyncedSkillDocs } from './checks-misc.js';
 
 export type DoctorIssueLevel = 'error' | 'warn' | 'info';
 
@@ -102,7 +102,7 @@ export async function checkHubAndProjects(
         level: 'info',
         code: 'COMPANY_HUB_NOT_FOUND',
         message: `Company Hub 目录未挂载（当前以纯个人单库模式运行）: ${paths.companyDir}`,
-        hint: '如已离职可运行 "ahub hub detach company" 清理残留配置',
+        hint: '如无需公司域可运行 "ahub hub detach company" 清理残留配置',
       });
     }
   }

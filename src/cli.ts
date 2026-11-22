@@ -13,7 +13,7 @@ export function buildCli(): Command {
   program
     .name('ahub')
     .description('AgentHub — 跨机器 AI Agent 配置同步、事务化投影与经验学习枢纽')
-    .version('0.2.0')
+    .version('0.2.1')
     .option('-H, --home <dir>', '覆盖默认 AgentHub 根目录 (~/.config/agent-hub)')
     .addHelpText(
       'after',

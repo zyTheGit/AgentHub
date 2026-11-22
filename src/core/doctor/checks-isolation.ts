@@ -5,7 +5,7 @@ import { parse as parseYaml } from 'yaml';
 import { pathIdentityKey, readTextIfExists } from '../../infra/fsutil.js';
 import type { MachineConfig, ProjectBinding } from '../../schema/index.js';
 import { type HubPaths, normalizeHubPath } from '../sot/home.js';
-import { loadCustomTargets, loadMcpRegistry } from '../sot/loader.js';
+import { loadCustomTargets, loadHubManifest, loadMcpRegistry } from '../sot/loader.js';
 import {
   type ResolvedProjectConfig,
   type ResolvedSkillRef,
@@ -18,12 +18,6 @@ import { getSkillEntryOrigin, isDir, isInsideDir, readJsonObj } from './checks-b
 
 const PRIVATE_IP_RE =
   /\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})\b/;
-const COMPANY_TERM_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
-  { label: 'pms-boot', regex: /\bpms-boot(?:-[a-z0-9-]+)?\b/i },
-  { label: 'pms-biz-*', regex: /\bpms-biz-[a-z0-9-]+\b/i },
-  { label: '@custom/element-ui', regex: /@custom\/element-ui\b/i },
-  { label: 'mysql-pms-plan', regex: /\bmysql-pms-plan\b/i },
-];
 const ENV_EXEMPT_NAMES = new Set(['.env.example', '.env.sample', '.env.template', '.env.dist']);
 const SECRET_EXACT_NAMES = new Set([
   '.env',
@@ -306,7 +300,18 @@ export async function checkDomainIsolationAudit(
     }
   }
 
-  // 3) PERSONAL_HUB_TERM_AUDIT
+  // 3) PERSONAL_HUB_TERM_AUDIT（基于内网 IP、company 专属 MCP 名及 hub.yaml 可选配置的 forbidden_terms）
+  const personalManifest = await loadHubManifest(path.join(paths.personalDir, 'hub.yaml')).catch(
+    () => undefined,
+  );
+  const companyManifest = await loadHubManifest(path.join(paths.companyDir, 'hub.yaml')).catch(
+    () => undefined,
+  );
+  const configuredTerms = new Set<string>([
+    ...(personalManifest?.forbidden_terms ?? []),
+    ...(companyManifest?.forbidden_terms ?? []),
+    ...companyExclusiveMcp,
+  ]);
   for (const sub of ['global', 'profiles', 'skills', 'agents', 'overlays']) {
     const files = await walkFiles(
       path.join(paths.personalDir, sub),
@@ -322,9 +327,9 @@ export async function checkDomainIsolationAudit(
       if (ipMatch) {
         hits.push(`内网 IP (${ipMatch[0]})`);
       }
-      for (const pat of COMPANY_TERM_PATTERNS) {
-        if (pat.regex.test(content)) {
-          hits.push(pat.label);
+      for (const term of configuredTerms) {
+        if (term && content.includes(term)) {
+          hits.push(term);
         }
       }
       if (hits.length > 0) {

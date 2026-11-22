@@ -53,9 +53,8 @@ export function emptyDetectedStack(reason: string): DetectedStack {
       hasRust: false,
       hasTauri: false,
       hasJava: false,
-      hasVue2: false,
-      hasCompanyFeMarker: false,
-      hasPmsBoot: false,
+      hasGo: false,
+      hasFrontendWeb: false,
     },
   };
 }
@@ -306,14 +305,19 @@ const TECH_RULE_CHECKS: readonly TechRuleCheckSpec[] = [
     matches: (s) => s.hasRust || s.hasTauri,
   },
   {
-    pattern: /java17|springboot|spring-boot|\bmaven\b|\bmybatis\b/i,
+    pattern: /java|springboot|spring-boot|\bmaven\b|\bmybatis\b/i,
     techLabel: 'Java / Maven',
     matches: (s) => s.hasJava,
   },
   {
-    pattern: /\bvue2\b|\bqiankun\b|component-lib/i,
-    techLabel: 'Vue 2 / 微前端',
-    matches: (s) => s.hasVue2 || s.hasCompanyFeMarker,
+    pattern: /\bgolang\b|\bgo-mod\b/i,
+    techLabel: 'Go',
+    matches: (s) => s.hasGo,
+  },
+  {
+    pattern: /\bvue\b|\breact\b|\bnextjs\b|\bfrontend\b/i,
+    techLabel: '前端 Web',
+    matches: (s) => s.hasFrontendWeb,
   },
 ];
 

@@ -9,6 +9,7 @@ export const HubManifestSchema = z.object({
   id: z.string().min(1),
   visibility: HubVisibilitySchema,
   description: z.string().default(''),
+  forbidden_terms: z.array(z.string().min(1)).optional(),
 });
 
 export type HubManifest = z.infer<typeof HubManifestSchema>;

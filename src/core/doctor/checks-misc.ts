@@ -9,65 +9,127 @@ import type { DoctorIssue } from './checks.js';
 import { isDir } from './checks-budget.js';
 
 interface SyncManifest {
+  readonly project?: string;
+  readonly sourceDir?: string;
+  readonly docsRelDir?: string;
   readonly fileCount?: number;
   readonly total_files?: number;
   readonly hashes?: Record<string, string>;
   readonly files?: Record<string, string>;
 }
 
-/** 5. 检查 pms-element-ui 源文档（examples/docs/zh-CN/*.md）变更情况 */
-export async function checkPmsElementUiDocs(
+async function discoverSyncedSkillManifests(
+  paths: HubPaths,
+): Promise<Array<{ skillName: string; manifestPath: string }>> {
+  const results: Array<{ skillName: string; manifestPath: string }> = [];
+  for (const hubDir of [paths.personalDir, paths.companyDir]) {
+    const skillsDir = path.join(hubDir, 'skills');
+    if (!(await isDir(skillsDir))) {
+      continue;
+    }
+    const entries = await readdir(skillsDir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isDirectory()) {
+        continue;
+      }
+      const manifestPath = path.join(skillsDir, entry.name, '.sync-manifest.json');
+      if ((await readTextIfExists(manifestPath)) !== undefined) {
+        results.push({ skillName: entry.name, manifestPath });
+      }
+    }
+  }
+  return results;
+}
+
+/**
+ * 5. 通用外部文档同步清单（.sync-manifest.json）变更检测：
+ * 扫描包含 `.sync-manifest.json` 的 Skill 或项目目录，校验源文档数量与 SHA-256 内容漂移（零特定项目硬编码）。
+ */
+export async function checkSyncedSkillDocs(
   paths: HubPaths,
   projects: Record<string, ProjectBinding>,
 ): Promise<DoctorIssue[]> {
   const issues: DoctorIssue[] = [];
-  const baseEntry = Object.entries(projects).find(
-    ([name, b]) => name === 'pms-base-element' || b.path.includes('pms-base-element'),
-  );
-  if (!baseEntry) {
-    return issues;
-  }
+  const skillManifests = await discoverSyncedSkillManifests(paths);
 
-  const [projName, binding] = baseEntry;
-  const docsDir = path.join(binding.path, 'examples', 'docs', 'zh-CN');
-  if (!(await isDir(docsDir))) {
-    return issues;
-  }
-
-  let entries: string[] = [];
-  try {
-    entries = (await readdir(docsDir)).filter((f) => f.endsWith('.md'));
-  } catch {
-    return issues;
-  }
-
-  const locs = [
-    path.join(paths.companyDir, 'skills', 'pms-element-ui', '.sync-manifest.json'),
-    path.join(paths.stateDir, 'pms-element-ui.sync-manifest.json'),
-    path.join(binding.path, '.sync-manifest.json'),
-  ];
-
-  let manifestText: string | undefined;
-  for (const loc of locs) {
-    manifestText = await readTextIfExists(loc);
-    if (manifestText !== undefined) {
-      break;
+  for (const [projName, binding] of Object.entries(projects)) {
+    if (!binding.path || !(await isDir(binding.path))) {
+      continue;
     }
-  }
 
-  if (manifestText === undefined) {
-    issues.push({
-      level: 'info',
-      code: 'PMS_DOCS_NO_MANIFEST',
-      project: projName,
-      message: `检测到 pms-base-element 文档库（当前 ${entries.length} 篇 .md），暂无 .sync-manifest.json 记录`,
-      hint: '可通过技能同步工具生成基线清单',
-    });
-    return issues;
-  }
+    const candidates = [
+      ...skillManifests,
+      {
+        skillName: projName,
+        manifestPath: path.join(binding.path, '.sync-manifest.json'),
+      },
+    ];
 
-  try {
-    const manifest = JSON.parse(manifestText) as SyncManifest;
+    let matchedManifestText: string | undefined;
+    let matchedSkillName = projName;
+    for (const item of candidates) {
+      const text = await readTextIfExists(item.manifestPath);
+      if (text !== undefined) {
+        matchedManifestText = text;
+        matchedSkillName = item.skillName;
+        break;
+      }
+    }
+
+    let manifest: SyncManifest | undefined;
+    if (matchedManifestText !== undefined) {
+      try {
+        manifest = JSON.parse(matchedManifestText) as SyncManifest;
+      } catch {
+        issues.push({
+          level: 'warn',
+          code: 'SKILL_DOCS_MANIFEST_INVALID',
+          project: projName,
+          message: '.sync-manifest.json 格式解析失败',
+        });
+        continue;
+      }
+    }
+
+    if (manifest?.project && manifest.project !== projName) {
+      continue;
+    }
+
+    const candidateDocDirs = [
+      ...(manifest?.docsRelDir ? [path.join(binding.path, manifest.docsRelDir)] : []),
+      path.join(binding.path, 'docs', 'components'),
+      path.join(binding.path, 'examples', 'docs', 'zh-CN'),
+    ];
+
+    let docsDir: string | undefined;
+    for (const candidate of candidateDocDirs) {
+      if (await isDir(candidate)) {
+        docsDir = candidate;
+        break;
+      }
+    }
+    if (!docsDir) {
+      continue;
+    }
+
+    let entries: string[] = [];
+    try {
+      entries = (await readdir(docsDir)).filter((f) => f.endsWith('.md'));
+    } catch {
+      continue;
+    }
+
+    if (!manifest) {
+      issues.push({
+        level: 'info',
+        code: 'SKILL_DOCS_NO_MANIFEST',
+        project: projName,
+        message: `检测到项目 "${projName}" 的源文档目录（当前 ${entries.length} 篇 .md），暂无 .sync-manifest.json 记录`,
+        hint: '可通过技能同步工具生成基线清单',
+      });
+      continue;
+    }
+
     const hashMap = manifest.hashes ?? manifest.files;
     const expected =
       manifest.fileCount ??
@@ -76,12 +138,12 @@ export async function checkPmsElementUiDocs(
     if (expected !== undefined && expected !== entries.length) {
       issues.push({
         level: 'warn',
-        code: 'PMS_DOCS_COUNT_DRIFT',
+        code: 'SKILL_DOCS_COUNT_DRIFT',
         project: projName,
-        message: `pms-element-ui 源文档篇数发生变化: 现有 ${entries.length} 篇，清单记录 ${expected} 篇`,
-        hint: '请重新提取 pms-element-ui 文档并更新技能清单',
+        message: `${matchedSkillName} 源文档篇数发生变化: 现有 ${entries.length} 篇，清单记录 ${expected} 篇`,
+        hint: `请重新提取 ${matchedSkillName} 文档并更新技能清单`,
       });
-      return issues;
+      continue;
     }
 
     if (hashMap) {
@@ -108,20 +170,13 @@ export async function checkPmsElementUiDocs(
       if (changed > 0) {
         issues.push({
           level: 'warn',
-          code: 'PMS_DOCS_CONTENT_DRIFT',
+          code: 'SKILL_DOCS_CONTENT_DRIFT',
           project: projName,
-          message: `pms-element-ui 检测到 ${changed} 篇文档内容发生变更`,
-          hint: '建议同步刷新 pms-element-ui 技能内容',
+          message: `${matchedSkillName} 检测到 ${changed} 篇文档内容发生变更`,
+          hint: `建议同步刷新 ${matchedSkillName} 技能内容`,
         });
       }
     }
-  } catch {
-    issues.push({
-      level: 'warn',
-      code: 'PMS_MANIFEST_INVALID',
-      project: projName,
-      message: '.sync-manifest.json 格式解析失败',
-    });
   }
 
   return issues;

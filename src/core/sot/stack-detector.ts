@@ -1,9 +1,11 @@
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { readTextIfExists } from '../../infra/fsutil.js';
-import type { HubKind } from '../../schema/index.js';
+import type { HubKind, ProfileDetectConfig } from '../../schema/index.js';
+import { getHubPaths, type HubPaths } from './home.js';
+import { loadProfileConfig } from './loader.js';
 
-/** 浅层扫描采集到的项目技术栈信号。 */
+/** 浅层扫描采集到的通用项目技术栈信号（不含任何公司私有特征）。 */
 export interface ProjectTechSignals {
   readonly markers: readonly string[];
   readonly hasPython: boolean;
@@ -12,9 +14,8 @@ export interface ProjectTechSignals {
   readonly hasRust: boolean;
   readonly hasTauri: boolean;
   readonly hasJava: boolean;
-  readonly hasVue2: boolean;
-  readonly hasCompanyFeMarker: boolean;
-  readonly hasPmsBoot: boolean;
+  readonly hasGo: boolean;
+  readonly hasFrontendWeb: boolean;
 }
 
 /** 技术栈自动探测结果。 */
@@ -25,6 +26,11 @@ export interface DetectedStack {
   readonly reason: string;
   readonly gitExclude: boolean;
   readonly signals: ProjectTechSignals;
+}
+
+export interface DetectStackOptions {
+  readonly homeDir?: string;
+  readonly paths?: HubPaths;
 }
 
 interface PackageJsonShape {
@@ -53,19 +59,18 @@ function collectDeps(pkg: PackageJsonShape): Record<string, string> {
   };
 }
 
-function isVue2Version(versionSpec: string | undefined): boolean {
-  if (!versionSpec) {
-    return false;
-  }
-  return /(?:^|[^\d])2(?:\.\d+|\.x|\*|$)/.test(versionSpec.trim());
-}
-
-async function scanShallowExtensions(
-  projectDir: string,
-): Promise<{ hasPyFile: boolean; hasTsFile: boolean; hasRsFile: boolean }> {
+async function scanShallowExtensions(projectDir: string): Promise<{
+  hasPyFile: boolean;
+  hasTsFile: boolean;
+  hasRsFile: boolean;
+  hasJavaFile: boolean;
+  hasGoFile: boolean;
+}> {
   let hasPyFile = false;
   let hasTsFile = false;
   let hasRsFile = false;
+  let hasJavaFile = false;
+  let hasGoFile = false;
 
   const dirsToCheck = [projectDir, ...SHALLOW_SUBDIRS.map((sub) => path.join(projectDir, sub))];
   for (const dir of dirsToCheck) {
@@ -87,6 +92,10 @@ async function scanShallowExtensions(
           hasTsFile = true;
         } else if (lower.endsWith('.rs')) {
           hasRsFile = true;
+        } else if (lower.endsWith('.java')) {
+          hasJavaFile = true;
+        } else if (lower.endsWith('.go')) {
+          hasGoFile = true;
         }
       }
     } catch {
@@ -94,18 +103,98 @@ async function scanShallowExtensions(
     }
   }
 
-  return { hasPyFile, hasTsFile, hasRsFile };
+  return { hasPyFile, hasTsFile, hasRsFile, hasJavaFile, hasGoFile };
+}
+
+async function matchProfileDetectRule(
+  projectDir: string,
+  detect: ProfileDetectConfig,
+  pkg: PackageJsonShape | undefined,
+  deps: Record<string, string>,
+): Promise<string | undefined> {
+  if (detect.package_names?.length && pkg?.name && detect.package_names.includes(pkg.name)) {
+    return `package.json name 匹配 "${pkg.name}"`;
+  }
+  if (detect.dependencies?.length) {
+    const matchedDep = detect.dependencies.find((dep) => dep in deps);
+    if (matchedDep) {
+      return `package.json 依赖匹配 "${matchedDep}"`;
+    }
+  }
+  if (detect.files?.length) {
+    for (const relFile of detect.files) {
+      if ((await readTextIfExists(path.join(projectDir, relFile))) !== undefined) {
+        return `存在特征文件 "${relFile}"`;
+      }
+    }
+  }
+  if (detect.file_contains?.length) {
+    for (const rule of detect.file_contains) {
+      const text = await readTextIfExists(path.join(projectDir, rule.file));
+      if (text?.includes(rule.contains)) {
+        return `文件 "${rule.file}" 包含特征 "${rule.contains}"`;
+      }
+    }
+  }
+  return undefined;
+}
+
+async function matchConfiguredHubProfiles(
+  projectDir: string,
+  paths: HubPaths,
+  pkg: PackageJsonShape | undefined,
+  deps: Record<string, string>,
+  signals: ProjectTechSignals,
+): Promise<DetectedStack | undefined> {
+  for (const [hub, hubDir] of [
+    ['company', paths.companyDir],
+    ['personal', paths.personalDir],
+  ] as const) {
+    const profilesRoot = path.join(hubDir, 'profiles');
+    let entries: string[] = [];
+    try {
+      entries = (await readdir(profilesRoot, { withFileTypes: true }))
+        .filter((e) => e.isDirectory())
+        .map((e) => e.name)
+        .sort((a, b) => a.localeCompare(b));
+    } catch {
+      continue;
+    }
+
+    for (const dirName of entries) {
+      try {
+        const cfg = await loadProfileConfig(path.join(profilesRoot, dirName, 'profile.yaml'));
+        if (!cfg.detect) {
+          continue;
+        }
+        const hitReason = await matchProfileDetectRule(projectDir, cfg.detect, pkg, deps);
+        if (hitReason) {
+          return {
+            hub,
+            profile: cfg.id,
+            confidence: 'high',
+            reason: `${hitReason}，命中 ${hub}:${cfg.id} 声明的 detect 规则`,
+            gitExclude: hub === 'company',
+            signals,
+          };
+        }
+      } catch {
+        // 忽略无效的 profile.yaml
+      }
+    }
+  }
+  return undefined;
 }
 
 /**
- * 自动探测项目技术栈并推荐 Hub 与 Profile（浅层扫描，不递归进入依赖目录）：
- * - company-fe-lib：@custom/element-ui 组件库源码仓
- * - company-fe-subapp：package.json 含 vue 2 + (@custom/element-ui 或 qiankun)
- * - company-be-java：pom.xml 含 pms-boot
- * - personal-rust-tauri：含 src-tauri/Cargo.toml、tauri.conf.json 或 @tauri-apps/* 依赖
- * - personal-dev：package.json、pyproject.toml / Python 或通用项目
+ * 通用项目技术栈自动探测（零公司硬编码）：
+ * 1. 若提供了 Hub 路径且 Profile 在 `profile.yaml` 中配置了 `detect` 规则，优先按配置匹配；
+ * 2. 否则按通用语言/框架标记识别（Rust/Tauri、Node/TS、Python、Java、Go 等）。
  */
-export async function detectProjectStack(projectPath: string): Promise<DetectedStack> {
+export async function detectProjectStack(
+  projectPath: string,
+  opts: DetectStackOptions = {},
+): Promise<DetectedStack> {
   const resolved = path.resolve(projectPath);
 
   const [
@@ -115,6 +204,7 @@ export async function detectProjectStack(projectPath: string): Promise<DetectedS
     requirementsText,
     setupPyText,
     pomText,
+    goModText,
     rootCargoText,
     tauriCargoText,
     tauriConfText,
@@ -126,6 +216,7 @@ export async function detectProjectStack(projectPath: string): Promise<DetectedS
     readTextIfExists(path.join(resolved, 'requirements.txt')),
     readTextIfExists(path.join(resolved, 'setup.py')),
     readTextIfExists(path.join(resolved, 'pom.xml')),
+    readTextIfExists(path.join(resolved, 'go.mod')),
     readTextIfExists(path.join(resolved, 'Cargo.toml')),
     readTextIfExists(path.join(resolved, 'src-tauri', 'Cargo.toml')),
     readTextIfExists(path.join(resolved, 'src-tauri', 'tauri.conf.json')),
@@ -160,6 +251,9 @@ export async function detectProjectStack(projectPath: string): Promise<DetectedS
   if (pomText !== undefined) {
     markers.push('pom.xml');
   }
+  if (goModText !== undefined) {
+    markers.push('go.mod');
+  }
   if (rootCargoText !== undefined) {
     markers.push('Cargo.toml');
   }
@@ -182,10 +276,9 @@ export async function detectProjectStack(projectPath: string): Promise<DetectedS
     tauriCargoText !== undefined ||
     tauriConfText !== undefined ||
     Boolean(deps['@tauri-apps/api'] || deps['@tauri-apps/cli']);
-  const hasJava = pomText !== undefined;
-  const hasVue2 = isVue2Version(deps.vue);
-  const hasCompanyFeMarker = Boolean(deps['@custom/element-ui'] || deps.qiankun);
-  const hasPmsBoot = pomText?.includes('pms-boot') ?? false;
+  const hasJava = pomText !== undefined || extScan.hasJavaFile;
+  const hasGo = goModText !== undefined || extScan.hasGoFile;
+  const hasFrontendWeb = Boolean(deps.vue || deps.react || deps.next || deps.nuxt || deps.svelte);
 
   const signals: ProjectTechSignals = {
     markers,
@@ -195,42 +288,16 @@ export async function detectProjectStack(projectPath: string): Promise<DetectedS
     hasRust,
     hasTauri,
     hasJava,
-    hasVue2,
-    hasCompanyFeMarker,
-    hasPmsBoot,
+    hasGo,
+    hasFrontendWeb,
   };
 
-  if (pkg?.name === '@custom/element-ui' || pkg?.name === 'pms-base-element') {
-    return {
-      hub: 'company',
-      profile: 'company-fe-lib',
-      confidence: 'high',
-      reason: `package.json name 为 ${pkg.name}，匹配公司前端组件库规范`,
-      gitExclude: true,
-      signals,
-    };
-  }
-
-  if (hasVue2 && hasCompanyFeMarker) {
-    return {
-      hub: 'company',
-      profile: 'company-fe-subapp',
-      confidence: 'high',
-      reason: '检测到 Vue 2 与 @custom/element-ui/qiankun 依赖，匹配公司微前端子应用规范',
-      gitExclude: true,
-      signals,
-    };
-  }
-
-  if (hasPmsBoot) {
-    return {
-      hub: 'company',
-      profile: 'company-be-java',
-      confidence: 'high',
-      reason: '检测到 pom.xml 包含 pms-boot，匹配公司 Java 后端规范',
-      gitExclude: true,
-      signals,
-    };
+  const hubPaths = opts.paths ?? (opts.homeDir ? getHubPaths(opts.homeDir) : undefined);
+  if (hubPaths) {
+    const matched = await matchConfiguredHubProfiles(resolved, hubPaths, pkg, deps, signals);
+    if (matched) {
+      return matched;
+    }
   }
 
   if (hasTauri) {
@@ -249,7 +316,7 @@ export async function detectProjectStack(projectPath: string): Promise<DetectedS
       hub: 'personal',
       profile: 'personal-dev',
       confidence: 'medium',
-      reason: '检测到 package.json，未命中公司前端特征，归类为个人开发项目',
+      reason: '检测到 package.json，归类为通用开发项目',
       gitExclude: false,
       signals,
     };
@@ -260,7 +327,7 @@ export async function detectProjectStack(projectPath: string): Promise<DetectedS
       hub: 'personal',
       profile: 'personal-dev',
       confidence: 'medium',
-      reason: '检测到 Python 项目标记文件，归类为个人 Python 开发项目',
+      reason: '检测到 Python 项目标记文件，归类为通用 Python 开发项目',
       gitExclude: false,
       signals,
     };

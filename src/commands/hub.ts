@@ -190,14 +190,14 @@ export function registerHubCommands(program: Command): void {
 
   hubCmd
     .command('detach <target>')
-    .description('离职一键卸载指定域（目前支持 company）：清理投影、状态、经验卡并执行跨域复检')
+    .description('一键卸载指定域（目前支持 company）：清理投影、状态、经验卡并执行跨域复检')
     .option('-d, --dry-run', '模拟执行，预览全部影响面但不实际修改磁盘')
     .addHelpText(
       'after',
       `
 示例:
-  ahub hub detach company --dry-run   预览离职卸载公司域将清理的全部项目投影与本地状态
-  ahub hub detach company             执行离职一键卸载公司域并完成系统级跨域复检
+  ahub hub detach company --dry-run   预览卸载公司域将清理的全部项目投影与本地状态
+  ahub hub detach company             执行一键卸载公司域并完成系统级跨域复检
 `,
     )
     .action(async (target: string, options: { dryRun?: boolean }, cmd: Command) => {
@@ -380,7 +380,7 @@ export function registerHubCommands(program: Command): void {
       `
 示例:
   ahub hub remove company             仅解绑所有 company 项目（保留项目生成物与 SoT 源码）
-  ahub hub remove company --clean     换公司整包卸载：解绑并清理所有公司项目、公司 Skills 软链与 MCP
+  ahub hub remove company --clean     公司域整包卸载：解绑并清理所有公司项目、公司 Skills 软链与 MCP
   ahub hub remove all -c --dry-run    模拟全量卸载所有 Hub 的本机绑定与投影
 `,
     )

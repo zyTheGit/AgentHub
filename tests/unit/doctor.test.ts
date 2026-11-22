@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stringify as stringifyYaml } from 'yaml';
 import {
   checkPendingCards,
-  checkPmsElementUiDocs,
   checkRuleDrift,
   checkSkillsJunctions,
+  checkSyncedSkillDocs,
 } from '../../src/core/doctor/index.js';
 import { getHubPaths, type HubPaths } from '../../src/core/sot/home.js';
 import { initHub, loadMachineConfig } from '../../src/core/sot/index.js';
@@ -27,7 +27,7 @@ describe('doctor checks', () => {
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'ahub-doctor-test-'));
     paths = getHubPaths(tmpRoot);
     await fs.mkdir(paths.pendingDir, { recursive: true });
-    await fs.mkdir(path.join(paths.companyDir, 'skills', 'pms-element-ui'), { recursive: true });
+    await fs.mkdir(path.join(paths.companyDir, 'skills', 'acme-ui-docs'), { recursive: true });
   });
 
   afterEach(async () => {
@@ -59,8 +59,8 @@ describe('doctor checks', () => {
   });
 
   it('supports check_diff.py total_files and files (raw byte sha256) manifest format', async () => {
-    const baseElementDir = path.join(tmpRoot, 'pms-base-element');
-    const docsDir = path.join(baseElementDir, 'examples', 'docs', 'zh-CN');
+    const uiKitDir = path.join(tmpRoot, 'acme-ui-kit');
+    const docsDir = path.join(uiKitDir, 'docs', 'components');
     await fs.mkdir(docsDir, { recursive: true });
 
     const docABuf = Buffer.from('# Doc A\r\ncontent\r\n', 'utf8');
@@ -71,7 +71,7 @@ describe('doctor checks', () => {
     const manifestPath = path.join(
       paths.companyDir,
       'skills',
-      'pms-element-ui',
+      'acme-ui-docs',
       '.sync-manifest.json',
     );
     await fs.writeFile(
@@ -92,29 +92,29 @@ describe('doctor checks', () => {
     );
 
     const projects: Record<string, ProjectBinding> = {
-      'pms-base-element': {
+      'acme-ui-kit': {
         hub: 'company',
-        path: baseElementDir,
-        profile: 'company-fe-lib',
+        path: uiKitDir,
+        profile: 'company-ui-lib',
         targets: ['claude'],
         git_exclude: true,
       },
     };
 
-    const cleanIssues = await checkPmsElementUiDocs(paths, projects);
+    const cleanIssues = await checkSyncedSkillDocs(paths, projects);
     expect(cleanIssues).toEqual([]);
 
     // 修改 b.md 内容，应检出内容变更
     await fs.writeFile(path.join(docsDir, 'b.md'), '# Doc B\nupdated content\n', 'utf8');
-    const modifiedIssues = await checkPmsElementUiDocs(paths, projects);
+    const modifiedIssues = await checkSyncedSkillDocs(paths, projects);
     expect(modifiedIssues).toHaveLength(1);
-    expect(modifiedIssues[0]?.code).toBe('PMS_DOCS_CONTENT_DRIFT');
+    expect(modifiedIssues[0]?.code).toBe('SKILL_DOCS_CONTENT_DRIFT');
 
     // 新增 c.md，应检出篇数漂移
     await fs.writeFile(path.join(docsDir, 'c.md'), '# Doc C\n', 'utf8');
-    const countDriftIssues = await checkPmsElementUiDocs(paths, projects);
+    const countDriftIssues = await checkSyncedSkillDocs(paths, projects);
     expect(countDriftIssues).toHaveLength(1);
-    expect(countDriftIssues[0]?.code).toBe('PMS_DOCS_COUNT_DRIFT');
+    expect(countDriftIssues[0]?.code).toBe('SKILL_DOCS_COUNT_DRIFT');
   });
 
   it('checkRuleDrift detects both SoT SHA-256 drift and manual edits, and checkSkillsJunctions skips system-covered skills', async () => {

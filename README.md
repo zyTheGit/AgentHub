@@ -52,7 +52,7 @@ npm link
 | `ahub sync --prune-legacy --dry-run` | 升级迁移：预览并按特征清理历史托管残留（绝不误伤非托管资产） | - |
 | `ahub doctor` | 全量健康体检（双层漂移、重复注入、24KB/Token 预算与域隔离审计） | `ahub d` |
 | `ahub hub restore` | 新机还原本机映射（支持纯 `personal` 单库）并自动同步系统级 | - |
-| `ahub hub detach company --dry-run` | 离职一键卸载公司域预览（含投影/状态清理、跨域复检与 AGY 提醒） | - |
+| `ahub hub detach company --dry-run` | 一键卸载公司域预览（含投影/状态清理、跨域复检与 AGY 提醒） | - |
 | `ahub project list` | 列出当前已纳管的所有项目 | `ahub project ls` |
 | `ahub project add <路径>` | 纳管新项目并自动侦测技术栈 | - |
 | `ahub remove <项目名> --clean` | 解绑项目并按 Manifest 精确清理投影与状态指纹 | `ahub rm <项目名> -c` |
@@ -108,12 +108,12 @@ ahub learn review --auto
 ahub sync && ahub doctor --all
 ```
 
-### 4. 解绑项目与离职一键卸载公司域
+### 4. 解绑项目与一键卸载公司域
 ```bash
 # 解绑单个项目并按 Manifest 精确清理（托管块外手写内容与非托管技能 100% 完好保留）
 ahub remove <项目名> --clean
 
-# 离职一键卸载公司域：先预览影响面，确认后清理公司项目投影/状态/经验卡并完成跨域复检
+# 一键卸载公司域：先预览影响面，确认后清理公司项目投影/状态/经验卡并完成跨域复检
 ahub hub detach company --dry-run
 ahub hub detach company
 

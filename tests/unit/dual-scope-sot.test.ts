@@ -102,22 +102,22 @@ describe('TargetRegistry, dual-scope SoT, single-hub restore & detachCompanyHub'
       path.join(fakeUserHome, '.qoder-cn', 'settings.json'),
     );
 
-    const h1 = computeProjectHash6('company', 'pms-biz-plan');
-    const h2 = computeProjectHash6('company', 'pms-biz-plan');
+    const h1 = computeProjectHash6('company', 'acme-order-api');
+    const h2 = computeProjectHash6('company', 'acme-order-api');
     expect(h1).toMatch(/^[0-9a-f]{6}$/);
     expect(h1).toBe(h2);
-    expect(buildAgyProjectPluginId('company', 'pms-biz-plan')).toBe(
-      `agenthub-proj-pms-biz-plan-${h1}`,
+    expect(buildAgyProjectPluginId('company', 'acme-order-api')).toBe(
+      `agenthub-proj-acme-order-api-${h1}`,
     );
 
     const alwaysFm = parseRuleFrontmatter('# Plain rule\nBody');
     expect(alwaysFm.activation).toBe('always');
     const scopedFm = parseRuleFrontmatter(
-      '---\nactivation: scoped\nglobs:\n  - "src/**/*.vue"\ndescription: Vue rules\n---\n# Vue\n',
+      '---\nactivation: scoped\nglobs:\n  - "src/**/*.tsx"\ndescription: React rules\n---\n# React\n',
     );
     expect(scopedFm.activation).toBe('scoped');
-    expect(scopedFm.trigger.globs).toEqual(['src/**/*.vue']);
-    expect(scopedFm.body).toBe('# Vue\n');
+    expect(scopedFm.trigger.globs).toEqual(['src/**/*.tsx']);
+    expect(scopedFm.body).toBe('# React\n');
 
     // Verify built-in qoder-cn without custom-targets.yaml & harvest source root
     const builtinRegistry = createTargetRegistry({ userHomeDir: fakeUserHome });
@@ -299,7 +299,7 @@ describe('TargetRegistry, dual-scope SoT, single-hub restore & detachCompanyHub'
   it('detachCompanyHub previews on dry-run and cleans company state/harvested/pending while keeping personal intact', async () => {
     await initHub({ home: hubHome });
     const paths = getHubPaths(hubHome);
-    const compProj = path.join(tmpRoot, 'pms-biz-plan');
+    const compProj = path.join(tmpRoot, 'acme-order-api');
     const persProj = path.join(tmpRoot, 'my-tool');
     await mkdir(compProj, { recursive: true });
     await mkdir(persProj, { recursive: true });
@@ -313,10 +313,10 @@ describe('TargetRegistry, dual-scope SoT, single-hub restore & detachCompanyHub'
         targets: { global: ['agy', 'qoder'] },
         skill_link_mode: 'junction',
         projects: {
-          'pms-biz-plan': {
+          'acme-order-api': {
             hub: 'company',
             path: compProj,
-            profile: 'company-fe-subapp',
+            profile: 'company-web-app',
             targets: ['agy', 'qoder'],
             git_exclude: true,
           },
@@ -336,19 +336,19 @@ describe('TargetRegistry, dual-scope SoT, single-hub restore & detachCompanyHub'
     await mkdir(path.join(paths.stateDir, 'manifests'), { recursive: true });
     await mkdir(path.join(paths.stateDir, 'harvested'), { recursive: true });
     await writeFile(
-      path.join(paths.stateDir, 'fingerprints', 'pms-biz-plan.json'),
+      path.join(paths.stateDir, 'fingerprints', 'acme-order-api.json'),
       '{"AGENTS.md":"abc"}\n',
       'utf8',
     );
     await writeFile(
-      path.join(paths.stateDir, 'manifests', 'pms-biz-plan.json'),
+      path.join(paths.stateDir, 'manifests', 'acme-order-api.json'),
       '{"files":[]}\n',
       'utf8',
     );
     await writeFile(
       path.join(paths.stateDir, 'harvested', 'mixed.json'),
       JSON.stringify([
-        { project: 'pms-biz-plan', cwd: compProj, text: 'company event' },
+        { project: 'acme-order-api', cwd: compProj, text: 'company event' },
         { project: 'my-tool', cwd: persProj, text: 'personal event' },
       ]),
       'utf8',
@@ -365,24 +365,24 @@ describe('TargetRegistry, dual-scope SoT, single-hub restore & detachCompanyHub'
     );
 
     const preview = await detachCompanyHub(hubHome, { dryRun: true });
-    expect(preview.detachedProjects.map((p) => p.name)).toEqual(['pms-biz-plan']);
+    expect(preview.detachedProjects.map((p) => p.name)).toEqual(['acme-order-api']);
     expect(preview.remainingPersonalProjects).toEqual(['my-tool']);
     expect(preview.removedFingerprints).toHaveLength(1);
     expect(preview.removedManifests).toHaveLength(1);
     expect(preview.prunedHarvestedFiles).toHaveLength(1);
     expect(preview.removedPendingCards.map((c) => c.id)).toEqual(['card-company']);
     expect(preview.agyPluginReminders[0]?.pluginId).toBe(
-      buildAgyProjectPluginId('company', 'pms-biz-plan'),
+      buildAgyProjectPluginId('company', 'acme-order-api'),
     );
     // dry-run should not mutate disk
     expect(await fileExists(path.join(paths.pendingDir, 'card-company.yaml'))).toBe(true);
 
     const applied = await detachCompanyHub(hubHome, { dryRun: false });
     expect(applied.machineConfigUpdated).toBe(true);
-    expect(await fileExists(path.join(paths.stateDir, 'fingerprints', 'pms-biz-plan.json'))).toBe(
+    expect(await fileExists(path.join(paths.stateDir, 'fingerprints', 'acme-order-api.json'))).toBe(
       false,
     );
-    expect(await fileExists(path.join(paths.stateDir, 'manifests', 'pms-biz-plan.json'))).toBe(
+    expect(await fileExists(path.join(paths.stateDir, 'manifests', 'acme-order-api.json'))).toBe(
       false,
     );
     expect(await fileExists(path.join(paths.pendingDir, 'card-company.yaml'))).toBe(false);

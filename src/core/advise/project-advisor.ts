@@ -8,6 +8,7 @@ import {
   hubDirOf,
   loadOverlayConfig,
   loadOverlayMarkdown,
+  loadProfileConfig,
   normalizeHubPath,
   type ResolvedProjectConfig,
   type ResolvedSystemConfig,
@@ -69,7 +70,7 @@ export async function analyzeSingleProject(
   const findings: AdviseFinding[] = [];
   const existsOnDisk = await dirExists(item.projectPath);
   const detected = existsOnDisk
-    ? await detectProjectStack(item.projectPath)
+    ? await detectProjectStack(item.projectPath, { paths })
     : emptyDetectedStack(`项目目录不存在: ${item.projectPath}`);
 
   if (!existsOnDisk) {
@@ -194,22 +195,22 @@ export async function analyzeSingleProject(
 
   const currentExtraSkills = overlayCfg?.extra_skills ? [...overlayCfg.extra_skills] : [];
   let recExtraSkills: string[] | undefined;
-  if (recProfile === 'company-fe-lib' && !currentExtraSkills.includes('pms-knowledge-updater')) {
-    const updaterSkillMd = path.join(
-      paths.companyDir,
-      'skills',
-      'pms-knowledge-updater',
-      'SKILL.md',
-    );
-    if (await fileExists(updaterSkillMd)) {
-      findings.push({
-        severity: 'suggest',
-        code: 'RECOMMENDED_EXTRA_SKILL',
-        message:
-          '组件库项目建议将 company skill "pms-knowledge-updater" 挂入 overlay.yaml extra_skills',
-        suggestion: '在 overlay.yaml 中补充 extra_skills: [pms-knowledge-updater]',
-      });
-      recExtraSkills = [...currentExtraSkills, 'pms-knowledge-updater'];
+  const targetHubDir = hubDirOf(paths, recHub);
+  const recProfileCfg = await loadProfileConfig(
+    path.join(targetHubDir, 'profiles', recProfile, 'profile.yaml'),
+  ).catch(() => undefined);
+  for (const recSkill of recProfileCfg?.recommended_extra_skills ?? []) {
+    if (!currentExtraSkills.includes(recSkill)) {
+      const skillMd = path.join(targetHubDir, 'skills', recSkill, 'SKILL.md');
+      if (await fileExists(skillMd)) {
+        findings.push({
+          severity: 'suggest',
+          code: 'RECOMMENDED_EXTRA_SKILL',
+          message: `Profile "${recProfile}" 建议将 skill "${recSkill}" 挂入 overlay.yaml extra_skills`,
+          suggestion: `在 overlay.yaml 中补充 extra_skills: [${recSkill}]`,
+        });
+        recExtraSkills = [...(recExtraSkills ?? currentExtraSkills), recSkill];
+      }
     }
   }
 

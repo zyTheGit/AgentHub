@@ -150,8 +150,8 @@ describe('ahub advise, enhanced stack detection & target inheritance', () => {
       'utf8',
     );
     await writeFile(
-      path.join(compDir, 'pom.xml'),
-      '<project><artifactId>pms-boot</artifactId></project>\n',
+      path.join(compDir, 'go.mod'),
+      'module github.com/acme-corp/comp-svc\n\ngo 1.23\n',
       'utf8',
     );
 
@@ -198,11 +198,15 @@ describe('ahub advise, enhanced stack detection & target inheritance', () => {
       'utf8',
     );
 
-    const javaProfDir = path.join(paths.companyDir, 'profiles', 'company-be-java');
-    await mkdir(path.join(javaProfDir, 'rules'), { recursive: true });
+    const apiProfDir = path.join(paths.companyDir, 'profiles', 'company-api-service');
+    await mkdir(path.join(apiProfDir, 'rules'), { recursive: true });
     await writeFile(
-      path.join(javaProfDir, 'profile.yaml'),
-      stringifyYaml({ id: 'company-be-java', rules: [] }),
+      path.join(apiProfDir, 'profile.yaml'),
+      stringifyYaml({
+        id: 'company-api-service',
+        rules: [],
+        detect: { file_contains: [{ file: 'go.mod', contains: 'github.com/acme-corp/' }] },
+      }),
       'utf8',
     );
 
@@ -270,7 +274,7 @@ describe('ahub advise, enhanced stack detection & target inheritance', () => {
           'comp-svc': {
             hub: 'company',
             path: compDir,
-            profile: 'company-be-java',
+            profile: 'company-api-service',
             targets: ['agy', 'qoder'],
             git_exclude: false, // company project must warn GIT_EXCLUDE_MISMATCH
           },

@@ -20,74 +20,95 @@ describe('sot-resolver module', () => {
   });
 
   describe('detectProjectStack', () => {
-    it('detects company frontend library from package.json name', async () => {
-      const projDir = path.join(tmpHome, 'fe-lib');
+    it('detects company UI library from profile.yaml detect.package_names config', async () => {
+      const paths = getHubPaths(tmpHome);
+      const profDir = path.join(paths.companyDir, 'profiles', 'company-ui-lib');
+      await fs.mkdir(profDir, { recursive: true });
+      await fs.writeFile(
+        path.join(profDir, 'profile.yaml'),
+        stringifyYaml({
+          id: 'company-ui-lib',
+          detect: { package_names: ['@acme/ui-kit', 'acme-ui-kit'] },
+        }),
+      );
+
+      const projDir = path.join(tmpHome, 'ui-lib');
       await fs.mkdir(projDir, { recursive: true });
       await fs.writeFile(
         path.join(projDir, 'package.json'),
-        JSON.stringify({ name: '@custom/element-ui', version: '1.0.0' }),
+        JSON.stringify({ name: '@acme/ui-kit', version: '1.0.0' }),
       );
 
-      const detected = await detectProjectStack(projDir);
+      const detected = await detectProjectStack(projDir, { paths });
       expect(detected.hub).toBe('company');
-      expect(detected.profile).toBe('company-fe-lib');
+      expect(detected.profile).toBe('company-ui-lib');
       expect(detected.confidence).toBe('high');
       expect(detected.gitExclude).toBe(true);
 
-      // Also pms-base-element
       await fs.writeFile(
         path.join(projDir, 'package.json'),
-        JSON.stringify({ name: 'pms-base-element', version: '1.0.0' }),
+        JSON.stringify({ name: 'acme-ui-kit', version: '1.0.0' }),
       );
-      const detectedBase = await detectProjectStack(projDir);
-      expect(detectedBase.profile).toBe('company-fe-lib');
+      const detectedBase = await detectProjectStack(projDir, { paths });
+      expect(detectedBase.profile).toBe('company-ui-lib');
     });
 
-    it('detects company frontend subapp from Vue 2 and company dependencies', async () => {
-      const projDir = path.join(tmpHome, 'fe-subapp');
+    it('detects company web app from profile.yaml detect.dependencies config', async () => {
+      const paths = getHubPaths(tmpHome);
+      const profDir = path.join(paths.companyDir, 'profiles', 'company-web-app');
+      await fs.mkdir(profDir, { recursive: true });
+      await fs.writeFile(
+        path.join(profDir, 'profile.yaml'),
+        stringifyYaml({
+          id: 'company-web-app',
+          detect: { dependencies: ['@acme/ui-kit', '@acme/web-sdk'] },
+        }),
+      );
+
+      const projDir = path.join(tmpHome, 'web-app');
       await fs.mkdir(projDir, { recursive: true });
       await fs.writeFile(
         path.join(projDir, 'package.json'),
         JSON.stringify({
-          name: 'biz-materials',
+          name: 'acme-shop-web',
           dependencies: {
-            vue: '^2.6.14',
-            '@custom/element-ui': '^0.1.0',
+            react: '^19.0.0',
+            '@acme/ui-kit': '^0.1.0',
           },
         }),
       );
 
-      const detected = await detectProjectStack(projDir);
+      const detected = await detectProjectStack(projDir, { paths });
       expect(detected.hub).toBe('company');
-      expect(detected.profile).toBe('company-fe-subapp');
+      expect(detected.profile).toBe('company-web-app');
       expect(detected.confidence).toBe('high');
       expect(detected.gitExclude).toBe(true);
+    });
 
-      // With qiankun
+    it('detects company backend service from profile.yaml detect.file_contains config', async () => {
+      const paths = getHubPaths(tmpHome);
+      const profDir = path.join(paths.companyDir, 'profiles', 'company-api-service');
+      await fs.mkdir(profDir, { recursive: true });
       await fs.writeFile(
-        path.join(projDir, 'package.json'),
-        JSON.stringify({
-          dependencies: {
-            vue: '2.7.14',
-            qiankun: '^2.10.0',
+        path.join(profDir, 'profile.yaml'),
+        stringifyYaml({
+          id: 'company-api-service',
+          detect: {
+            file_contains: [{ file: 'go.mod', contains: 'github.com/acme-corp/' }],
           },
         }),
       );
-      const detectedQiankun = await detectProjectStack(projDir);
-      expect(detectedQiankun.profile).toBe('company-fe-subapp');
-    });
 
-    it('detects company backend Java from pom.xml containing pms-boot', async () => {
-      const projDir = path.join(tmpHome, 'be-java');
+      const projDir = path.join(tmpHome, 'api-service');
       await fs.mkdir(projDir, { recursive: true });
       await fs.writeFile(
-        path.join(projDir, 'pom.xml'),
-        '<project><artifactId>pms-boot-starter-test</artifactId></project>',
+        path.join(projDir, 'go.mod'),
+        'module github.com/acme-corp/order-api\n\ngo 1.23\n',
       );
 
-      const detected = await detectProjectStack(projDir);
+      const detected = await detectProjectStack(projDir, { paths });
       expect(detected.hub).toBe('company');
-      expect(detected.profile).toBe('company-be-java');
+      expect(detected.profile).toBe('company-api-service');
       expect(detected.confidence).toBe('high');
       expect(detected.gitExclude).toBe(true);
     });

@@ -25,7 +25,7 @@ export interface DetachCompanyHubOptions {
   readonly dryRun?: boolean;
 }
 
-/** 离职卸载涉及的单个公司项目元数据（供 CLI / sync-engine 清理投影衔接） */
+/** 卸载涉及的单个公司项目元数据（供 CLI / sync-engine 清理投影衔接） */
 export interface DetachedCompanyProject {
   readonly name: string;
   readonly path: string;
@@ -43,7 +43,7 @@ export interface AgyPluginCleanupReminder {
   readonly pluginRelDir: string;
 }
 
-/** 离职一键卸载公司域底层清理结果清单 */
+/** 一键卸载公司域底层清理结果清单 */
 export interface DetachCompanyHubResult {
   readonly homeDir: string;
   readonly dryRun: boolean;
@@ -370,7 +370,7 @@ async function resolveProjectTargetsWithOverlay(
 }
 
 /**
- * 离职一键卸载公司域底层函数：
+ * 一键卸载公司域底层函数：
  * 清理 `machine.local.yaml` 中的 company 项目与 hub 引用，以及
  * `.local/state/{fingerprints,manifests,harvested}/` 和 `.local/pending/` 中的 company 域数据。
  * 返回完整影响清单供 CLI 与 `sync-engine` 衔接执行项目投影与系统级审计清理。

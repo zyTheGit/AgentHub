@@ -61,7 +61,7 @@ function isInsideDir(candidate: string, parent: string): boolean {
  * 1. 优先依据 `.local/state/manifests/<project>.json` 精确回收托管文件、插件目录、Skill 链接与 JSON 托管键；
  * 2. 结合 TargetRegistry + 特征校验（托管块、`<!-- Source: ` 首行、Junction/`.agenthub-skill-manifest.json`、
  *    `agenthub-proj-*` 插件目录）兜底清理无 Manifest 场景；
- * 3. 绝不误删仓库自有非托管目录与文件（如 `vue2-unit-testing`、`.claude/plans/`）。
+ * 3. 绝不误删仓库自有非托管目录与文件（如 `custom-e2e-testing`、`.claude/plans/`）。
  */
 export async function cleanProjectProjections(
   projectPath: string,
@@ -277,7 +277,7 @@ export async function cleanProjectProjections(
     }
   }
 
-  // 逐项校验 Skill 链接/带 manifest 副本（绝不误删非托管目录如 vue2-unit-testing）
+  // 逐项校验 Skill 链接/带 manifest 副本（绝不误删非托管目录如 custom-e2e-testing）
   for (const skillDir of skillDirsToScan) {
     let entries: string[];
     try {

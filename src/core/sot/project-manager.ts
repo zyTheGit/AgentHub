@@ -104,7 +104,7 @@ export async function addProject(
     }
   }
 
-  const detected = await detectProjectStack(normalizedPath);
+  const detected = await detectProjectStack(normalizedPath, { paths });
   const hub = opts.hub ?? detected.hub;
   const profile = opts.profile?.trim() || detected.profile;
   const globalTargets = Array.isArray(machine.targets) ? machine.targets : machine.targets.global;

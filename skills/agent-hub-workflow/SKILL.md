@@ -1,6 +1,6 @@
 ---
 name: agent-hub-workflow
-description: "统一管理个人与公司项目的双层 AI 规范、自动学习、审核晋升、全端同步与离职卸载（AGY/Qoder/Claude/Codex/Pi/Trae）。当用户提到初始化规范库、纳管新项目、双层同步、旧仓清理迁移、收割会话踩坑、审核晋升经验、健康体检、单库换机还原或卸载公司域时使用。"
+description: "统一管理个人与公司项目的双层 AI 规范、自动学习、审核晋升、全端同步与公司域卸载（AGY/Qoder/Claude/Codex/Pi/Trae）。当用户提到初始化规范库、纳管新项目、双层同步、旧仓清理迁移、收割会话踩坑、审核晋升经验、健康体检、单库换机还原或卸载公司域时使用。"
 ---
 
 # AgentHub 统一工作流技能
@@ -74,12 +74,12 @@ ahub doctor --all
 ahub doctor --json
 ```
 
-### 5. 项目解绑、离职一键卸载与删卡
+### 5. 项目解绑、一键卸载公司域与删卡
 ```bash
 # 解绑单项目并按 Manifest 精确清理（托管块外手写内容与非托管技能完好保留）
 ahub remove <项目名> --clean
 
-# 离职一键卸载公司域：先预览影响面，确认后清理投影/状态/待审卡并执行系统级跨域复检
+# 一键卸载公司域：先预览影响面，确认后清理投影/状态/待审卡并执行系统级跨域复检
 ahub hub detach company --dry-run
 ahub hub detach company
 

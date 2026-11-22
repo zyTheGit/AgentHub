@@ -103,7 +103,7 @@ export async function runAdvise(homeDir: string, opts: AdviseOptions = {}): Prom
       });
     } else {
       const absDir = normalizeHubPath(trimmedTarget);
-      const detected = await detectProjectStack(absDir);
+      const detected = await detectProjectStack(absDir, { paths });
       const defaultTargets = globalTargets.length > 0 ? [...globalTargets] : [...DEFAULT_TARGETS];
       items.push({
         name: path.basename(absDir) || 'project',

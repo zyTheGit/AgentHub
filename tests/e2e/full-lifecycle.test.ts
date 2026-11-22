@@ -42,8 +42,8 @@ describe('AgentHub full lifecycle E2E', () => {
   let fakeUserHome: string;
   let fakeConfigRoot: string;
 
-  let vueProjectDir: string;
-  let javaProjectDir: string;
+  let webProjectDir: string;
+  let apiProjectDir: string;
   let tsProjectDir: string;
 
   let prevConfigRootEnv: string | undefined;
@@ -65,19 +65,18 @@ describe('AgentHub full lifecycle E2E', () => {
     vi.spyOn(os, 'homedir').mockReturnValue(fakeUserHome);
 
     // 准备 3 个模拟业务/个人项目（含 .git 目录以验证 .git/info/exclude）
-    vueProjectDir = path.join(tempRoot, 'projects', 'fe-vue2-subapp');
-    await mkdir(path.join(vueProjectDir, '.git', 'info'), { recursive: true });
+    webProjectDir = path.join(tempRoot, 'projects', 'acme-shop-web');
+    await mkdir(path.join(webProjectDir, '.git', 'info'), { recursive: true });
     await writeFile(
-      path.join(vueProjectDir, 'package.json'),
+      path.join(webProjectDir, 'package.json'),
       JSON.stringify(
         {
-          name: 'fe-vue2-subapp',
+          name: 'acme-shop-web',
           version: '1.0.0',
-          scripts: { build: 'vue-cli-service build' },
+          scripts: { build: 'next build' },
           dependencies: {
-            vue: '^2.6.14',
-            '@custom/element-ui': '^2.0.0',
-            qiankun: '^2.10.0',
+            react: '^19.0.0',
+            '@acme/ui-kit': '^2.0.0',
           },
         },
         null,
@@ -86,19 +85,13 @@ describe('AgentHub full lifecycle E2E', () => {
       'utf8',
     );
 
-    javaProjectDir = path.join(tempRoot, 'projects', 'be-springboot-svc');
-    await mkdir(path.join(javaProjectDir, '.git', 'info'), { recursive: true });
+    apiProjectDir = path.join(tempRoot, 'projects', 'acme-order-api');
+    await mkdir(path.join(apiProjectDir, '.git', 'info'), { recursive: true });
     await writeFile(
-      path.join(javaProjectDir, 'pom.xml'),
-      `<project>
-  <modelVersion>4.0.0</modelVersion>
-  <parent>
-    <groupId>com.example</groupId>
-    <artifactId>pms-boot</artifactId>
-    <version>1.0.0</version>
-  </parent>
-  <artifactId>be-springboot-svc</artifactId>
-</project>
+      path.join(apiProjectDir, 'go.mod'),
+      `module github.com/acme-corp/acme-order-api
+
+go 1.23
 `,
       'utf8',
     );
@@ -148,44 +141,48 @@ describe('AgentHub full lifecycle E2E', () => {
     const paths = getHubPaths(hubHome);
 
     // 补充 company profiles、skills 与 MCP 注册表以便完整验证投影链路
-    await mkdir(path.join(paths.companyDir, 'profiles', 'company-fe-subapp', 'rules'), {
+    await mkdir(path.join(paths.companyDir, 'profiles', 'company-web-app', 'rules'), {
       recursive: true,
     });
     await writeFile(
-      path.join(paths.companyDir, 'profiles', 'company-fe-subapp', 'profile.yaml'),
+      path.join(paths.companyDir, 'profiles', 'company-web-app', 'profile.yaml'),
       stringifyYaml({
-        id: 'company-fe-subapp',
-        description: 'Vue2 微前端子应用规范',
+        id: 'company-web-app',
+        description: '企业前端 Web 应用规范',
         extends: [],
         rules: [],
         skills: ['fe-helper'],
         mcp: ['company'],
+        detect: { dependencies: ['@acme/ui-kit'] },
       }),
       'utf8',
     );
     await writeFile(
-      path.join(paths.companyDir, 'profiles', 'company-fe-subapp', 'rules', '10-vue2.md'),
-      '# Vue2 Subapp\n\n- 使用 Vue 2 Options API 与 qiankun 生命周期导出。\n',
+      path.join(paths.companyDir, 'profiles', 'company-web-app', 'rules', '10-web.md'),
+      '# Web App\n\n- 使用统一 Design Tokens 与路由懒加载约定。\n',
       'utf8',
     );
 
-    await mkdir(path.join(paths.companyDir, 'profiles', 'company-be-java', 'rules'), {
+    await mkdir(path.join(paths.companyDir, 'profiles', 'company-api-service', 'rules'), {
       recursive: true,
     });
     await writeFile(
-      path.join(paths.companyDir, 'profiles', 'company-be-java', 'profile.yaml'),
+      path.join(paths.companyDir, 'profiles', 'company-api-service', 'profile.yaml'),
       stringifyYaml({
-        id: 'company-be-java',
-        description: 'Spring Boot 后端规范',
+        id: 'company-api-service',
+        description: '企业后端 API 服务规范',
         extends: [],
         rules: [],
         skills: [],
+        detect: {
+          file_contains: [{ file: 'go.mod', contains: 'github.com/acme-corp/' }],
+        },
       }),
       'utf8',
     );
     await writeFile(
-      path.join(paths.companyDir, 'profiles', 'company-be-java', 'rules', '10-java.md'),
-      '# Spring Boot\n\n- Controller 层禁止直接注入 Mapper。\n',
+      path.join(paths.companyDir, 'profiles', 'company-api-service', 'rules', '10-api.md'),
+      '# API Service\n\n- Handler 层禁止直接拼接 SQL 语句。\n',
       'utf8',
     );
 
@@ -232,14 +229,14 @@ describe('AgentHub full lifecycle E2E', () => {
       'utf8',
     );
 
-    // 2. project add（自动识别 Vue2 前端 / Spring Boot 后端 / TS 个人项目）
-    const addedVue = await addProject(hubHome, { path: vueProjectDir });
-    expect(addedVue.detected.hub).toBe('company');
-    expect(addedVue.detected.profile).toBe('company-fe-subapp');
+    // 2. project add（自动识别前端 Web / 后端 API / TS 个人项目）
+    const addedWeb = await addProject(hubHome, { path: webProjectDir });
+    expect(addedWeb.detected.hub).toBe('company');
+    expect(addedWeb.detected.profile).toBe('company-web-app');
 
-    const addedJava = await addProject(hubHome, { path: javaProjectDir });
-    expect(addedJava.detected.hub).toBe('company');
-    expect(addedJava.detected.profile).toBe('company-be-java');
+    const addedApi = await addProject(hubHome, { path: apiProjectDir });
+    expect(addedApi.detected.hub).toBe('company');
+    expect(addedApi.detected.profile).toBe('company-api-service');
 
     const addedTs = await addProject(hubHome, { path: tsProjectDir });
     expect(addedTs.detected.hub).toBe('personal');
@@ -264,7 +261,7 @@ describe('AgentHub full lifecycle E2E', () => {
       rule: '禁止在前端硬编码内部网关签名密钥。',
       scope: 'company',
       tags: ['security'],
-      sourceCwd: vueProjectDir,
+      sourceCwd: webProjectDir,
     });
 
     // 写入脱敏收割片段以验证 heuristic 提纯
@@ -349,35 +346,35 @@ describe('AgentHub full lifecycle E2E', () => {
     ).toBe(true);
     expect(await exists(path.join(fakeUserHome, '.qoder', 'AGENTS.md'))).toBe(true);
 
-    // 验证 Vue2 公司项目产物（Always-On 单槽位写 AGENTS.md，不向 .claude/.agents/.qoder/rules 复制常驻规则）
-    const vuePluginId = buildAgyProjectPluginId('company', 'fe-vue2-subapp');
+    // 验证公司前端项目产物（Always-On 单槽位写 AGENTS.md，不向 .claude/.agents/.qoder/rules 复制常驻规则）
+    const webPluginId = buildAgyProjectPluginId('company', 'acme-shop-web');
     for (const relPath of [
       'AGENTS.md',
       'CLAUDE.md',
-      '.trae/rules/01-10-vue2.md',
+      '.trae/rules/01-10-web.md',
       '.trae/rules/project_rules.md',
       '.mcp.json',
       '.pi/settings.json',
       '.qoder/settings.local.json',
       '.trae/mcp.json',
       '.codex/config.toml',
-      `.agents/plugins/${vuePluginId}/plugin.json`,
-      `.agents/plugins/${vuePluginId}/mcp_config.json`,
+      `.agents/plugins/${webPluginId}/plugin.json`,
+      `.agents/plugins/${webPluginId}/mcp_config.json`,
       '.claude/skills/fe-helper/SKILL.md',
       '.agents/skills/fe-helper/SKILL.md',
       '.qoder/skills/fe-helper/SKILL.md',
     ]) {
-      expect(await exists(path.join(vueProjectDir, relPath)), `${relPath} should exist`).toBe(true);
+      expect(await exists(path.join(webProjectDir, relPath)), `${relPath} should exist`).toBe(true);
     }
 
     // 验证常驻规则未双写到模块化条件目录
-    expect(await exists(path.join(vueProjectDir, '.claude', 'rules', '01-10-vue2.md'))).toBe(false);
-    expect(await exists(path.join(vueProjectDir, '.agents', 'rules', '01-10-vue2.md'))).toBe(false);
-    expect(await exists(path.join(vueProjectDir, '.qoder', 'rules', '01-10-vue2.md'))).toBe(false);
+    expect(await exists(path.join(webProjectDir, '.claude', 'rules', '01-10-web.md'))).toBe(false);
+    expect(await exists(path.join(webProjectDir, '.agents', 'rules', '01-10-web.md'))).toBe(false);
+    expect(await exists(path.join(webProjectDir, '.qoder', 'rules', '01-10-web.md'))).toBe(false);
 
     // 验证环境变量占位符保留，且公司项目 MCP 绝不泄漏至全局 ~/.gemini/config/mcp_config.json
-    const vueMcpJson = await readFile(path.join(vueProjectDir, '.mcp.json'), 'utf8');
-    expect(vueMcpJson).toContain(apiTokenPlaceholder);
+    const webMcpJson = await readFile(path.join(webProjectDir, '.mcp.json'), 'utf8');
+    expect(webMcpJson).toContain(apiTokenPlaceholder);
     const agyGlobalMcpPath = path.join(fakeUserHome, '.gemini', 'config', 'mcp_config.json');
     if (await exists(agyGlobalMcpPath)) {
       const globalMcp = await readFile(agyGlobalMcpPath, 'utf8');
@@ -385,9 +382,9 @@ describe('AgentHub full lifecycle E2E', () => {
     }
 
     // 验证 .git/info/exclude 托管块（company 项目启用，personal 项目未启用）
-    const vueExclude = await readFile(path.join(vueProjectDir, '.git', 'info', 'exclude'), 'utf8');
-    expect(extractManagedBlock(vueExclude, '# BEGIN AGENTHUB', '# END AGENTHUB').found).toBe(true);
-    expect(vueExclude).toContain('AGENTS.md');
+    const webExclude = await readFile(path.join(webProjectDir, '.git', 'info', 'exclude'), 'utf8');
+    expect(extractManagedBlock(webExclude, '# BEGIN AGENTHUB', '# END AGENTHUB').found).toBe(true);
+    expect(webExclude).toContain('AGENTS.md');
 
     // 验证 TS 个人项目包含晋升后的规则，且未重复内联系统级 [global] 规则
     const tsAgentsMd = await readFile(path.join(tsProjectDir, 'AGENTS.md'), 'utf8');
@@ -465,10 +462,10 @@ describe('AgentHub full lifecycle E2E', () => {
       ...restoredMachine,
       projects: {
         ...restoredMachine.projects,
-        'fe-vue2-subapp': { ...restoredMachine.projects['fe-vue2-subapp'], path: vueProjectDir },
-        'be-springboot-svc': {
-          ...restoredMachine.projects['be-springboot-svc'],
-          path: javaProjectDir,
+        'acme-shop-web': { ...restoredMachine.projects['acme-shop-web'], path: webProjectDir },
+        'acme-order-api': {
+          ...restoredMachine.projects['acme-order-api'],
+          path: apiProjectDir,
         },
         'personal-ts-app': { ...restoredMachine.projects['personal-ts-app'], path: tsProjectDir },
       },
@@ -487,6 +484,6 @@ describe('AgentHub full lifecycle E2E', () => {
       projects: Record<string, { path: string }>;
     };
     expect(Object.keys(parsedYaml.projects)).toHaveLength(3);
-    expect((await stat(path.join(vueProjectDir, 'AGENTS.md'))).isFile()).toBe(true);
+    expect((await stat(path.join(webProjectDir, 'AGENTS.md'))).isFile()).toBe(true);
   });
 });

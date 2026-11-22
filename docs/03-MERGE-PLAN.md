@@ -34,7 +34,7 @@
 | 原模块路径 | 复用方式 | 改造说明（JS → TS） |
 | :--- | :--- | :--- |
 | `harvest/adapters.js` | **核心移植** | 移植 11 源会话日志发现与解析器（重点覆盖 Claude、Codex zstd、Pi、Qoder、Trae），补充 **Antigravity (`agy`)** 轨迹解析器（`<appDataDir>/brain/*/transcript.jsonl`） |
-| `redact.js` | **核心移植** | 移植采集前置脱敏正则与脱敏策略，补充南网/公司内网 IP 与自定义敏感词脱敏规则 |
+| `redact.js` | **核心移植** | 移植采集前置脱敏正则与脱敏策略，补充公司内网 IP 与自定义敏感词脱敏规则 |
 | `distill.js` + `agents-cli.js` | **核心移植** | 移植“外委本机 CLI 提纯”执行器，支持选择 `claude`/`codex`/`pi`/`agy` 作为提纯模型，输出统一 Zod 校验的 `.pending/` 卡片 |
 | `cluster.js` + `knowledge-cards.js` | **核心移植** | 移植双时态字段（`validFrom`/`validUntil`）、`.pending/` 状态机与 `forge` 聚簇生成 `SKILL.md` 逻辑 |
 | `syncers.js`（Junction 逻辑） | **精华抽取** | 抽取 Windows `junction` 创建/校验/重建逻辑，合入 `AgentHub` 的 `SkillLinker` |
@@ -64,5 +64,5 @@
 1. **并行过渡期（M0 ~ M2）**：不删除原 `EvoKit` 与 `AgentForge` 仓库，保持原样可随时对照；所有新开发在 `AgentHub`（或 `AgentForge` 新分支）进行。
 2. **数据迁移脚本（M3）**：
    - 将 `~/.evokit/knowledge/` 已有卡片与 `.evokit/knowledge/` 历史卡片导入 `.pending/`，走一次 `ahub learn review` 归入 `ai-hub-personal` 或 `ai-hub-company`。
-   - 将 `~/.agents/skills/` 中的 `daily-report`、`pms-element-ui`、`pms-knowledge-updater` 分别迁入 `ai-hub-personal/skills/` 与 `ai-hub-company/skills/`，原位置由 `ahub sync` 自动接管为 Junction。
+   - 将 `~/.agents/skills/` 中的 `daily-report`、`acme-ui-docs`、`acme-docs-sync` 分别迁入 `ai-hub-personal/skills/` 与 `ai-hub-company/skills/`，原位置由 `ahub sync` 自动接管为 Junction。
 3. **退役归档（M3 验收后）**：确认 `ahub` 全流程跑通 1 周无回退后，将 `EvoKit` 标记归档（只读保留）。
