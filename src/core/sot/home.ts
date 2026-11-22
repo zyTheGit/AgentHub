@@ -13,6 +13,7 @@ export interface HubPaths {
   readonly homeDir: string;
   readonly personalDir: string;
   readonly companyDir: string;
+  readonly systemDir: string;
   readonly localDir: string;
   readonly machineConfigPath: string;
   readonly pendingDir: string;
@@ -120,6 +121,7 @@ export function getHubPaths(homeDir: string): HubPaths {
     homeDir: resolved,
     personalDir: normalizeHubPath(path.join(resolved, 'personal')),
     companyDir: normalizeHubPath(path.join(resolved, 'company')),
+    systemDir: normalizeHubPath(path.join(resolved, 'system')),
     localDir,
     machineConfigPath: normalizeHubPath(path.join(localDir, 'machine.local.yaml')),
     pendingDir: normalizeHubPath(path.join(localDir, 'pending')),

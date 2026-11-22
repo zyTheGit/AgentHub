@@ -420,3 +420,64 @@ ahub hub detach company
 # 4. 校验剩余个人项目全部健康
 ahub doctor --all && ahub sync
 ```
+
+---
+
+## 7. 多项目共享配置实战机制（从 Hub 到 Projects）
+
+### 7.1 运转机制与数据流向
+
+AgentHub 采用「**公共规范总库 + 本机花名册 + 自动投影**」模型，实现同一技术栈规范在多个仓库间零重复维护：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Dev as 开发者
+    participant Machine as machine.local.yaml (本机花名册)
+    participant Hub as Hub (规范总库 profile.yaml)
+    participant ProjA as 项目 A (如 shop-web)
+    participant ProjB as 项目 B (如 admin-web)
+
+    Dev->>Machine: 声明多个项目绑定同一 Profile (如 company-web-app)
+    Dev->>Hub: (可选) 修改或升级公共技术栈规则
+    Dev->>ProjA: 执行 ahub sync (或 ahub sync --projects-only)
+    Note over Machine,Hub: 1. 读取本机映射，定位各项目物理路径与绑定的 Profile
+    Note over Hub,ProjA: 2. 将全局与 Profile 规则解析为标准 Markdown 内容
+    Note over ProjA,ProjB: 3. 分别写入各项目 AGENTS.md 托管块并更新 exclude 规则
+    ProjA-->>Dev: 两项目同时生效，且绝不改动项目自定义的手写代码
+```
+
+### 7.2 本机多项目绑定示例 (`.local/machine.local.yaml`)
+
+多个项目可通过绑定相同 `profile` 实现规则共用；项目本地私有事实（端口、服务名）由单项目 `overlay.md` 承载：
+
+```yaml
+version: 1
+projects:
+  # 共享前端技术栈规范
+  shop-web:
+    hub: company
+    path: C:/zy/work/shop-web
+    profile: company-web-app
+    targets: [agy, qoder, claude]
+    git_exclude: true
+
+  admin-web:
+    hub: company
+    path: C:/zy/work/admin-web
+    profile: company-web-app
+    targets: [agy, qoder, claude]
+    git_exclude: true
+
+  # 共享后端 API 技术栈规范
+  order-service:
+    hub: company
+    path: C:/zy/work/order-service
+    profile: company-api-service
+    targets: [agy, qoder, codex]
+    git_exclude: true
+```
+
+### 7.3 投影与托管块安全保证
+执行 `ahub sync` 时，AgentHub 仅更新目标项目 `AGENTS.md` 中 `<!-- BEGIN AGENTHUB -->` 与 `<!-- END AGENTHUB -->` 之间的托管内容，并在 `.local/state/fingerprints/` 记录 SHA-256 校验和。若用户在项目中有专属说明，直接写在标记外部即可，AgentHub 绝不覆盖或删除。
+

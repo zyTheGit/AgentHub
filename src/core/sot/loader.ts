@@ -139,9 +139,14 @@ export async function loadCustomTargets(homeDir: string): Promise<CustomTargetsR
   return loadYamlWithSchema(filePath, CustomTargetsRegistrySchema, 'custom-targets.yaml');
 }
 
-/** 加载系统级个人 Profile（personal/global/profile.yaml，文件缺失返回 exists=false）。 */
-export async function loadGlobalProfile(personalDir: string): Promise<LoadedGlobalProfile> {
-  const filePath = path.join(personalDir, 'global', 'profile.yaml');
+/** 加载系统级 Profile（支持 system 独立目录或回退 personal/global/profile.yaml，文件缺失返回 exists=false）。 */
+export async function loadGlobalProfile(
+  targetDir: string,
+  isSystemRoot = false,
+): Promise<LoadedGlobalProfile> {
+  const filePath = isSystemRoot
+    ? path.join(targetDir, 'profile.yaml')
+    : path.join(targetDir, 'global', 'profile.yaml');
   const raw = await readTextIfExists(filePath);
   if (raw === undefined) {
     return { exists: false, filePath };

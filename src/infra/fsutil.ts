@@ -79,6 +79,18 @@ export function pathIdentityKey(p: string): string {
 }
 
 /**
+ * 检查路径是否存在且为目录
+ */
+export async function isDir(dirPath: string): Promise<boolean> {
+  try {
+    const s = await fs.stat(dirPath);
+    return s.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 计算文件的 SHA-256 哈希（经 LF 换行归一化），文件不存在返回 null
  */
 export async function fileHash(filePath: string): Promise<string | null> {

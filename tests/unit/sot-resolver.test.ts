@@ -427,5 +427,72 @@ describe('sot-resolver module', () => {
         expect.objectContaining({ code: 'PROJECT_NOT_FOUND', exitCode: 2 }),
       );
     });
+
+    it('resolves system scope from independent system directory when available', async () => {
+      const paths = getHubPaths(tmpHome);
+      await fs.mkdir(paths.localDir, { recursive: true });
+      await fs.mkdir(paths.systemDir, { recursive: true });
+      await fs.mkdir(path.join(paths.systemDir, 'rules'), { recursive: true });
+
+      await fs.writeFile(
+        path.join(paths.systemDir, 'rules', '00-habits.md'),
+        '# Core Habits\nLanguage: Chinese',
+      );
+      await fs.writeFile(
+        path.join(paths.systemDir, 'profile.yaml'),
+        stringifyYaml({
+          id: 'system',
+          rules: ['00-habits.md'],
+        }),
+      );
+
+      await fs.writeFile(
+        paths.machineConfigPath,
+        stringifyYaml({
+          version: 1,
+          home: tmpHome,
+          hubs: { system: paths.systemDir, personal: './personal', company: './company' },
+          targets: ['claude'],
+          skill_link_mode: 'junction',
+          projects: {},
+        }),
+      );
+
+      const resolved = await resolveSystem(tmpHome);
+      expect(resolved.hub).toBe('system');
+      expect(resolved.globalDir).toBe(paths.systemDir);
+      expect(resolved.ruleSegments).toHaveLength(1);
+      expect(resolved.ruleSegments[0]?.name).toBe('00-habits.md');
+      expect(resolved.ruleSegments[0]?.source).toBe('system:global');
+    });
+
+    it('falls back gracefully to personal/global when system directory does not exist', async () => {
+      const paths = getHubPaths(tmpHome);
+      await fs.mkdir(paths.localDir, { recursive: true });
+      await fs.mkdir(path.join(paths.personalDir, 'global', 'rules'), { recursive: true });
+
+      await fs.writeFile(
+        path.join(paths.personalDir, 'global', 'rules', '00-habits.md'),
+        '# Personal Core Habits',
+      );
+
+      await fs.writeFile(
+        paths.machineConfigPath,
+        stringifyYaml({
+          version: 1,
+          home: tmpHome,
+          hubs: { personal: './personal', company: './company' },
+          targets: ['claude'],
+          skill_link_mode: 'junction',
+          projects: {},
+        }),
+      );
+
+      const resolved = await resolveSystem(tmpHome);
+      expect(resolved.hub).toBe('personal');
+      expect(resolved.globalDir).toBe(path.join(paths.personalDir, 'global'));
+      expect(resolved.ruleSegments).toHaveLength(1);
+      expect(resolved.ruleSegments[0]?.source).toBe('personal:global');
+    });
   });
 });

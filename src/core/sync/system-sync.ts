@@ -49,38 +49,41 @@ async function assertSystemPersonalIsolation(
   system: ResolvedSystemConfig,
   personalDir: string,
 ): Promise<void> {
-  if (system.hub !== 'personal') {
+  if (system.hub !== 'personal' && system.hub !== 'system') {
     throw new AgentHubError(
       'ISOLATION_VIOLATION',
-      `系统级隔离违规：system scope 仅允许 personal 域（当前 ${String(system.hub)}）`,
+      `系统级隔离违规：system scope 仅允许 personal 或 system 域（当前 ${String(system.hub)}）`,
       EXIT_CODES.ERROR,
     );
   }
-  await assertPathInsideHubDir(system.globalDir, personalDir, '系统级 global 目录');
+  const allowedDir = system.hub === 'system' ? system.globalDir : personalDir;
+  await assertPathInsideHubDir(system.globalDir, allowedDir, '系统级 global 目录');
   for (const seg of system.ruleSegments) {
     if (seg.sourcePath) {
-      await assertPathInsideHubDir(seg.sourcePath, personalDir, `系统级规则 "${seg.name}"`);
+      await assertPathInsideHubDir(seg.sourcePath, allowedDir, `系统级规则 "${seg.name}"`);
     }
   }
   for (const skill of system.skills) {
-    if (skill.sourceHub !== 'personal') {
+    if (skill.sourceHub !== 'personal' && skill.sourceHub !== 'system') {
       throw new AgentHubError(
         'ISOLATION_VIOLATION',
-        `系统级隔离违规：Skill "${skill.name}" 非 personal 域资产 (${skill.sourceHub})`,
+        `系统级隔离违规：Skill "${skill.name}" 非 personal 或 system 域资产 (${skill.sourceHub})`,
         EXIT_CODES.ERROR,
       );
     }
-    await assertPathInsideHubDir(skill.sourceDir, personalDir, `系统级 Skill "${skill.name}"`);
+    const skillDir = skill.sourceHub === 'system' ? system.globalDir : personalDir;
+    await assertPathInsideHubDir(skill.sourceDir, skillDir, `系统级 Skill "${skill.name}"`);
   }
   for (const agent of system.agents) {
-    if (agent.sourceHub !== 'personal') {
+    if (agent.sourceHub !== 'personal' && agent.sourceHub !== 'system') {
       throw new AgentHubError(
         'ISOLATION_VIOLATION',
-        `系统级隔离违规：Agent "${agent.name}" 非 personal 域资产 (${agent.sourceHub})`,
+        `系统级隔离违规：Agent "${agent.name}" 非 personal 或 system 域资产 (${agent.sourceHub})`,
         EXIT_CODES.ERROR,
       );
     }
-    await assertPathInsideHubDir(agent.sourcePath, personalDir, `系统级 Agent "${agent.name}"`);
+    const agentDir = agent.sourceHub === 'system' ? system.globalDir : personalDir;
+    await assertPathInsideHubDir(agent.sourcePath, agentDir, `系统级 Agent "${agent.name}"`);
   }
 }
 

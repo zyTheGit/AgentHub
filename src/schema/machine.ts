@@ -5,7 +5,7 @@ export const TargetIdSchema = z.string().min(1);
 export type TargetId = z.infer<typeof TargetIdSchema>;
 
 /** Hub 归属域标识。 */
-export const HubKindSchema = z.enum(['personal', 'company']);
+export const HubKindSchema = z.enum(['personal', 'company', 'system']);
 export type HubKind = z.infer<typeof HubKindSchema>;
 
 /** Skills 分发模式：Windows Junction 联接或实体拷贝降级。 */
@@ -43,6 +43,7 @@ export const MachineConfigSchema = z.object({
   version: z.number().int().positive().default(1),
   home: z.string().min(1).optional(),
   hubs: z.object({
+    system: z.string().min(1).optional(),
     personal: z.string().min(1),
     company: z.string().min(1).optional(),
   }),

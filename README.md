@@ -82,12 +82,18 @@ ahub hub restore
 ahub sync --prune-legacy --dry-run
 ahub sync --prune-legacy
 
-# 纳管新项目并触发同步
-ahub project add /path/to/project
-ahub sync <项目名>
+# 纳管新项目并绑定共享技术栈 Profile（例如前端通用规范）
+ahub project add /path/to/shop-web --hub company --profile company-web-app
+ahub project add /path/to/admin-web --hub company --profile company-web-app
 
-# 日常最高频：系统级 + 全部项目一次同步到位
+# 日常最高频：系统级 + 全部纳管项目一次同步到位（修改总库后批量推送到各项目）
 ahub sync
+
+# 仅批量同步所有项目（不触碰系统全局目录）
+ahub sync --projects-only
+
+# 仅更新指定项目
+ahub sync shop-web
 
 # 仅更新全局习惯 / 通用 Skill / 系统级 MCP
 ahub sync --system

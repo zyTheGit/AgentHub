@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { readTextIfExists } from '../../infra/fsutil.js';
+import { isDir, readTextIfExists } from '../../infra/fsutil.js';
 import type {
   HubKind,
   MachineConfig,
@@ -52,9 +52,9 @@ export interface ResolvedAgentRef {
   readonly content: string;
 }
 
-/** 系统级（Layer 0 / User Scope）解析结果（Fail-Closed 仅允许 personal 域资产）。 */
+/** 系统级（Layer 0 / User Scope）解析结果（Fail-Closed 仅允许 personal 或 system 域资产）。 */
 export interface ResolvedSystemConfig {
-  readonly hub: 'personal';
+  readonly hub: 'personal' | 'system';
   readonly globalDir: string;
   /** 是否存在显式声明的 personal/global/profile.yaml */
   readonly hasGlobalProfile: boolean;
@@ -107,7 +107,13 @@ export interface SourcedMcpEntry {
 }
 
 export function hubDirOf(paths: HubPaths, hub: HubKind): string {
-  return hub === 'personal' ? paths.personalDir : paths.companyDir;
+  if (hub === 'personal') {
+    return paths.personalDir;
+  }
+  if (hub === 'system') {
+    return paths.systemDir;
+  }
+  return paths.companyDir;
 }
 
 export function assertIsolation(ownerHub: HubKind, ref: string, kind: string): void {
@@ -137,10 +143,10 @@ export function parseScopedName(ref: string, defaultHub: HubKind): { hub: HubKin
   }
   const prefix = ref.slice(0, idx).trim();
   const name = ref.slice(idx + 1).trim();
-  if (prefix !== 'personal' && prefix !== 'company') {
+  if (prefix !== 'personal' && prefix !== 'company' && prefix !== 'system') {
     throw new AgentHubError('CONFIG_VALIDATION_ERROR', `无效的域前缀 "${prefix}": ${ref}`, 2);
   }
-  return { hub: prefix, name };
+  return { hub: prefix as HubKind, name };
 }
 
 export function toRuleSegment(
@@ -256,10 +262,21 @@ export async function resolveSystemInternal(
   paths: HubPaths,
   machine: MachineConfig,
 ): Promise<ResolvedSystemConfig> {
-  const globalDir = path.join(paths.personalDir, 'global');
-  await assertPathInsideHubDir(globalDir, paths.personalDir, '系统级 global 目录');
+  const explicitSystemDir = machine.hubs.system?.trim();
+  const configuredSystemDir = explicitSystemDir
+    ? path.resolve(explicitSystemDir).replaceAll('\\', '/')
+    : paths.systemDir;
+  const isSystemRoot = await isDir(configuredSystemDir);
 
-  const loadedProfile = await loadGlobalProfile(paths.personalDir);
+  const globalDir = isSystemRoot ? configuredSystemDir : path.join(paths.personalDir, 'global');
+  const ownerRootDir = isSystemRoot ? configuredSystemDir : paths.personalDir;
+  const systemHub: 'personal' | 'system' = isSystemRoot ? 'system' : 'personal';
+  await assertPathInsideHubDir(globalDir, ownerRootDir, '系统级 global 目录');
+
+  const loadedProfile = await loadGlobalProfile(
+    isSystemRoot ? configuredSystemDir : paths.personalDir,
+    isSystemRoot,
+  );
   const ruleSegments: RuleSegment[] = [];
   const skillMap = new Map<string, ResolvedSkillRef>();
   const agentMap = new Map<string, ResolvedAgentRef>();
@@ -270,11 +287,11 @@ export async function resolveSystemInternal(
 
     for (const parentRef of config.extends ?? []) {
       assertSystemPersonalRef(parentRef, 'Profile');
-      const parsed = parseScopedName(parentRef, 'personal');
-      if (parsed.hub !== 'personal') {
+      const parsed = parseScopedName(parentRef, systemHub);
+      if (parsed.hub !== 'personal' && parsed.hub !== 'system') {
         throw new AgentHubError(
           'ISOLATION_VIOLATION',
-          `系统级隔离违规：personal/global/profile.yaml 禁止继承非 personal Profile "${parentRef}"`,
+          `系统级隔离违规：系统 Profile 禁止继承非受信任 Profile "${parentRef}"`,
           1,
         );
       }
@@ -284,45 +301,47 @@ export async function resolveSystemInternal(
       ...(await collectProfileRules(
         globalDir,
         'global',
-        'personal:global',
+        isSystemRoot ? 'system:global' : 'personal:global',
         config.rules,
-        paths.personalDir,
+        ownerRootDir,
       )),
     );
 
     for (const skillRef of config.skills ?? []) {
       assertSystemPersonalRef(skillRef, 'Skill');
-      const parsed = parseScopedName(skillRef, 'personal');
-      if (parsed.hub !== 'personal') {
+      const parsed = parseScopedName(skillRef, systemHub);
+      if (parsed.hub !== 'personal' && parsed.hub !== 'system') {
         throw new AgentHubError(
           'ISOLATION_VIOLATION',
-          `系统级隔离违规：系统级 Skill "${skillRef}" 必须归属 personal 域`,
+          `系统级隔离违规：系统级 Skill "${skillRef}" 必须归属 personal 或 system 域`,
           1,
         );
       }
-      const sourceDir = path.join(paths.personalDir, 'skills', parsed.name);
-      await assertPathInsideHubDir(sourceDir, paths.personalDir, `系统级 Skill "${parsed.name}"`);
-      skillMap.set(parsed.name, { name: parsed.name, sourceHub: 'personal', sourceDir });
+      const skillHubDir = parsed.hub === 'system' ? configuredSystemDir : paths.personalDir;
+      const sourceDir = path.join(skillHubDir, 'skills', parsed.name);
+      await assertPathInsideHubDir(sourceDir, skillHubDir, `系统级 Skill "${parsed.name}"`);
+      skillMap.set(parsed.name, { name: parsed.name, sourceHub: parsed.hub, sourceDir });
     }
 
     for (const agentRef of config.agents ?? []) {
       assertSystemPersonalRef(agentRef, 'Agent');
-      const parsed = parseScopedName(agentRef, 'personal');
-      if (parsed.hub !== 'personal') {
+      const parsed = parseScopedName(agentRef, systemHub);
+      if (parsed.hub !== 'personal' && parsed.hub !== 'system') {
         throw new AgentHubError(
           'ISOLATION_VIOLATION',
-          `系统级隔离违规：系统级 Agent "${agentRef}" 必须归属 personal 域`,
+          `系统级隔离违规：系统级 Agent "${agentRef}" 必须归属 personal 或 system 域`,
           1,
         );
       }
+      const agentHubDir = parsed.hub === 'system' ? configuredSystemDir : paths.personalDir;
       const fileName = parsed.name.endsWith('.md') ? parsed.name : `${parsed.name}.md`;
-      const sourcePath = path.join(paths.personalDir, 'agents', fileName);
-      await assertPathInsideHubDir(sourcePath, paths.personalDir, `系统级 Agent "${parsed.name}"`);
+      const sourcePath = path.join(agentHubDir, 'agents', fileName);
+      await assertPathInsideHubDir(sourcePath, agentHubDir, `系统级 Agent "${parsed.name}"`);
       const content = await readTextIfExists(sourcePath);
       if (content !== undefined) {
         agentMap.set(parsed.name, {
           name: parsed.name,
-          sourceHub: 'personal',
+          sourceHub: parsed.hub,
           sourcePath,
           content: content.replace(/\r\n/g, '\n').trimEnd(),
         });
@@ -331,12 +350,12 @@ export async function resolveSystemInternal(
 
     for (const mcpRef of config.mcp ?? []) {
       assertSystemPersonalRef(mcpRef, 'MCP');
-      const entries = await resolveMcpRefWithSource(paths, 'personal', 'personal', mcpRef);
+      const entries = await resolveMcpRefWithSource(paths, 'personal', systemHub, mcpRef);
       for (const [serverName, entry] of Object.entries(entries)) {
-        if (entry.sourceHub !== 'personal') {
+        if (entry.sourceHub !== 'personal' && entry.sourceHub !== 'system') {
           throw new AgentHubError(
             'ISOLATION_VIOLATION',
-            `系统级隔离违规：系统级 MCP "${serverName}" 必须归属 personal 域`,
+            `系统级隔离违规：系统级 MCP "${serverName}" 必须归属 personal 或 system 域`,
             1,
           );
         }
@@ -344,54 +363,50 @@ export async function resolveSystemInternal(
       }
     }
   } else {
-    // 兼容模式：缺失 personal/global/profile.yaml 时仅扫描 global/rules/*.md，不再盲扫 personal/skills/*
+    // 兼容模式：缺失 profile.yaml 时仅扫描 rules/*.md
     ruleSegments.push(
       ...(await collectProfileRules(
         globalDir,
         'global',
-        'personal:global',
+        isSystemRoot ? 'system:global' : 'personal:global',
         undefined,
-        paths.personalDir,
+        ownerRootDir,
       )),
     );
   }
 
-  // 系统级 MCP 唯一收口于 personal/global/mcp.yaml（彻底移除 personal/mcp/personal.yaml 全局 fallback）
+  // 系统级 MCP 唯一收口于 mcp.yaml
   const globalMcpPath = path.join(globalDir, 'mcp.yaml');
-  await assertPathInsideHubDir(globalMcpPath, paths.personalDir, '系统级 MCP 配置');
-  const globalMcp = await loadMcpRegistry(globalMcpPath);
-  Object.assign(mcpServers, globalMcp.servers);
+  if (await readTextIfExists(globalMcpPath)) {
+    await assertPathInsideHubDir(globalMcpPath, ownerRootDir, '系统级 MCP 配置');
+    const globalMcp = await loadMcpRegistry(globalMcpPath);
+    Object.assign(mcpServers, globalMcp.servers);
+  }
 
-  // Fail-Closed 终检：确保返回的所有系统级资产严格归属 personal 域且路径不溢出
+  // Fail-Closed 终检：确保返回的所有系统级资产严格归属 personal/system 域且路径不溢出
   const skills = Array.from(skillMap.values());
   const agents = Array.from(agentMap.values());
   for (const skill of skills) {
-    if (skill.sourceHub !== 'personal') {
+    if (skill.sourceHub !== 'personal' && skill.sourceHub !== 'system') {
       throw new AgentHubError(
         'ISOLATION_VIOLATION',
         `系统级隔离违规：Skill "${skill.name}" 来源域非法 (${skill.sourceHub})`,
         1,
       );
     }
-    await assertPathInsideHubDir(
-      skill.sourceDir,
-      paths.personalDir,
-      `系统级 Skill "${skill.name}"`,
-    );
+    const skillHubDir = skill.sourceHub === 'system' ? configuredSystemDir : paths.personalDir;
+    await assertPathInsideHubDir(skill.sourceDir, skillHubDir, `系统级 Skill "${skill.name}"`);
   }
   for (const agent of agents) {
-    if (agent.sourceHub !== 'personal') {
+    if (agent.sourceHub !== 'personal' && agent.sourceHub !== 'system') {
       throw new AgentHubError(
         'ISOLATION_VIOLATION',
         `系统级隔离违规：Agent "${agent.name}" 来源域非法 (${agent.sourceHub})`,
         1,
       );
     }
-    await assertPathInsideHubDir(
-      agent.sourcePath,
-      paths.personalDir,
-      `系统级 Agent "${agent.name}"`,
-    );
+    const agentHubDir = agent.sourceHub === 'system' ? configuredSystemDir : paths.personalDir;
+    await assertPathInsideHubDir(agent.sourcePath, agentHubDir, `系统级 Agent "${agent.name}"`);
   }
 
   const targets = Array.isArray(machine.targets)
@@ -399,7 +414,7 @@ export async function resolveSystemInternal(
     : [...machine.targets.global];
 
   return {
-    hub: 'personal',
+    hub: systemHub,
     globalDir,
     hasGlobalProfile: loadedProfile.exists,
     targets,

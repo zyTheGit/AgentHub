@@ -153,11 +153,13 @@ export async function listAvailableProfiles(
   paths: HubPaths,
 ): Promise<Record<HubKind, Set<string>>> {
   const result: Record<HubKind, Set<string>> = {
+    system: new Set<string>(),
     personal: new Set<string>(),
     company: new Set<string>(),
   };
 
   for (const [hub, hubDir] of [
+    ['system', paths.systemDir],
     ['personal', paths.personalDir],
     ['company', paths.companyDir],
   ] as const) {
