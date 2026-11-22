@@ -1,5 +1,7 @@
 # 01 — 需求文档（PRD）
 
+> 📌 **架构演进说明**：本文档为 AgentHub 项目立项初期的功能基石需求。后续关于系统级与项目级物理正交隔离、独立 `system` 根目录、消除跨层双投等高阶架构升级，请移步参考最新的 [06 — 系统级与项目级双层配置分离需求文档（PRD）](./06-SYSTEM-AND-PROJECT-SCOPE-PRD.md) 与 [09 — 配置场景全景指南](./09-CONFIGURATION-SCENARIOS-GUIDE.md)。
+
 ## 1. 背景与现状痛点
 
 当前同时使用多个 AI 编码工具（CLI：`claude`、`codex`、`pi`、`agy`；GUI：`qoder`、`qoder cn`、`trae`），维护 3 个个人 AI 项目、5 个公司前后端及组件库项目、3 个全局 Skill 与 1 个构建工具。全量盘点暴露出 4 类核心痛点：

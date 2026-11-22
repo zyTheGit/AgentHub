@@ -1,4 +1,4 @@
-import { Command } from 'commander';
+import { Command, CommanderError } from 'commander';
 import { registerAdviseCommand } from './commands/advise.js';
 import { registerDoctorCommand } from './commands/doctor.js';
 import { registerHubCommands } from './commands/hub.js';
@@ -6,6 +6,8 @@ import { registerLearnCommands } from './commands/learn.js';
 import { registerProjectCommands } from './commands/project.js';
 import { registerRemoveCommand } from './commands/remove.js';
 import { registerSyncCommand } from './commands/sync.js';
+import { registerTemplateCommand } from './commands/template.js';
+import { VERSION } from './version.js';
 
 export function buildCli(): Command {
   const program = new Command();
@@ -13,7 +15,8 @@ export function buildCli(): Command {
   program
     .name('ahub')
     .description('AgentHub — 跨机器 AI Agent 配置同步、事务化投影与经验学习枢纽')
-    .version('0.2.1')
+    .version(VERSION, '-v, --version', '输出当前版本号')
+    .option('-V', '输出当前版本号 (别名)')
     .option('-H, --home <dir>', '覆盖默认 AgentHub 根目录 (~/.config/agent-hub)')
     .addHelpText(
       'after',
@@ -32,8 +35,24 @@ export function buildCli(): Command {
   ahub learn review                终端交互式审核经验卡
   ahub learn review --auto         免交互批量自动审核 (高分晋升, 低分丢弃)
   ahub learn remove <card-id>      从待审核池直接删除指定经验卡 (别名: rm)
+  ahub template list               查看各类配置规范模板与脚手架快速生成 (别名: tpl)
 `,
     );
+
+  // 监听 -V 别名选项
+  program.on('option:V', () => {
+    console.log(VERSION);
+    throw new CommanderError(0, 'commander.version', VERSION);
+  });
+
+  // 支持 `ahub version` / `ahub v` 子命令别名
+  program
+    .command('version')
+    .alias('v')
+    .description('输出当前版本号')
+    .action(() => {
+      console.log(VERSION);
+    });
 
   // 注册各功能子模块
   registerHubCommands(program);
@@ -43,6 +62,7 @@ export function buildCli(): Command {
   registerSyncCommand(program);
   registerDoctorCommand(program);
   registerLearnCommands(program);
+  registerTemplateCommand(program);
 
   return program;
 }

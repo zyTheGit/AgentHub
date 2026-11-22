@@ -2,14 +2,14 @@
 
 ## 1. 技能资产分级与归属
 
-所有 Skill 遵循「**源码归双 Hub，分发靠 Junction，配置外置本机**」原则：
+所有 Skill 遵循「**源码归 Hub（`system` / `personal` / `company`），分发靠 Junction/Symlink，配置外置本机**」原则：
 
-| 归属 Hub | Skill 名称 | 来源 / 状态 | 核心职责 |
+| 归属 Hub / 域 | Skill 名称 | 来源 / 状态 | 核心职责 |
 | :--- | :--- | :--- | :--- |
-| **`ai-hub-personal`** | `agent-hub-workflow` | **新增**（见 [SKILL.md](../skills/agent-hub-workflow/SKILL.md)） | 指导任意 Agent 执行初始化、自动学习、审核晋升、一键同步与体检 |
-| **`ai-hub-personal`** | `daily-report` | **迁入**（现 `~/.agents/skills/daily-report`） | 多仓 Git 日报汇总 + 网页自动填报（保留其优秀的外置配置模式） |
-| **`ai-hub-personal`** | `code-review` | **抽取整合**（整合自 `jenkins-config` 与 `AgentForge` 的 `.comate/agents/cr-*.md`） | 多维度代码审查（正确性 / 安全性 / 复用性 / 风格） |
-| **`ai-hub-personal`** | `module-splitter` | **抽取整合**（整合自 `AgentForge/.comate/agents/module-splitter.md`） | 针对超过 500 行文件的纯结构拆分与 re-export 导出面保持 |
+| **`system`** (或 `personal`) | `agent-hub-workflow` | **新增**（见 [SKILL.md](../skills/agent-hub-workflow/SKILL.md)） | 指导任意 Agent 执行初始化、自动学习、审核晋升、一键同步与体检 |
+| **`system`** (或 `personal`) | `daily-report` | **迁入**（现 `~/.agents/skills/daily-report`） | 多仓 Git 日报汇总 + 网页自动填报（保留其优秀的外置配置模式） |
+| **`system`** (或 `personal`) | `code-review` | **抽取整合**（整合自 `jenkins-config` 与 `AgentForge` 的 `.comate/agents/cr-*.md`） | 多维度代码审查（正确性 / 安全性 / 复用性 / 风格） |
+| **`system`** (或 `personal`) | `module-splitter` | **抽取整合**（整合自 `AgentForge/.comate/agents/module-splitter.md`） | 针对超过 500 行文件的纯结构拆分与 re-export 导出面保持 |
 | **`ai-hub-company`** | `acme-ui-docs` | **迁入并刷新**（示例 `~/.agents/skills/acme-ui-docs`） | `@acme/ui-kit` 96 篇组件文档 + 前端全局 SDK 渐进式速查 |
 | **`ai-hub-company`** | `acme-docs-sync` | **迁入并升级**（示例 `~/.agents/skills/acme-docs-sync`） | 增加 Python hash-diff 自动变更检测脚本，移除硬编码绝对路径，改从 `machine.local.yaml` 读取组件库路径 |
 | **`ai-hub-company`** | `acme-api-dev` | **抽取整合**（提炼自 `acme-order-api/.qoder/skills/acme-order-api-dev`） | 后端通用开发流：Go/Node 服务规范、OpenAPI 契约同步、只读 DB MCP、集成单测清单 |

@@ -5,8 +5,11 @@
 系统级与项目级双层正交零双投；Always-On 单槽位消除重复上下文；物理隔离个人（`personal`）与公司（`company`）双域资产；支持免编译配置扩展任意新客户端及变体。
 
 > 📘 **深入设计文档与复制即用示例**：
-> - 架构需求与投影矩阵：[docs/06-SYSTEM-AND-PROJECT-SCOPE-PRD.md](./docs/06-SYSTEM-AND-PROJECT-SCOPE-PRD.md)
+> - 🔰 **从零上手与配置实战指南**：[docs/10-DIRECTORY-STRUCTURE-AND-CONFIGURATION-GUIDE.md](./docs/10-DIRECTORY-STRUCTURE-AND-CONFIGURATION-GUIDE.md)（★ **新手必读**：目录结构、文件职责与日常 6 大配置场景保姆级修改指南）
+> - 五大实战配置场景全景指南（含跨 Hub 挂载、个人与公司隔离）：[docs/09-CONFIGURATION-SCENARIOS-GUIDE.md](./docs/09-CONFIGURATION-SCENARIOS-GUIDE.md)
 > - 双层 SoT 配置、产物对照与端到端命令流：[docs/07-BEST-PRACTICES-EXAMPLES.md](./docs/07-BEST-PRACTICES-EXAMPLES.md)
+> - 架构技术设计与数据模型：[docs/02-ARCHITECTURE.md](./docs/02-ARCHITECTURE.md)
+> - 系统与项目双层正交 PRD：[docs/06-SYSTEM-AND-PROJECT-SCOPE-PRD.md](./docs/06-SYSTEM-AND-PROJECT-SCOPE-PRD.md)
 
 ---
 
@@ -17,10 +20,10 @@
 ```bash
 npm install -g @zythegit/agent-hub
 
-# 验证安装
-ahub --version
+# 验证安装（支持全套别名：-v, -V, --version, version, v）
+ahub -v
 # 或
-agent-hub --version
+agent-hub -v
 ```
 
 ### 方式 2：免安装直接执行（npx）
@@ -50,6 +53,7 @@ npm link
 | `ahub sync --projects-only` | 仅批量同步所有项目，不触碰用户主目录 | - |
 | `ahub sync <项目名>` | 仅同步指定单个项目（系统级漂移时末尾提示） | `ahub s <项目名>` |
 | `ahub sync --prune-legacy --dry-run` | 升级迁移：预览并按特征清理历史托管残留（绝不误伤非托管资产） | - |
+| `ahub advise [项目或路径]` | 只读预检技术栈与配置，智能定位跨层重复提示词 | `ahub adv` |
 | `ahub doctor` | 全量健康体检（双层漂移、重复注入、24KB/Token 预算与域隔离审计） | `ahub d` |
 | `ahub hub restore` | 新机还原本机映射（支持纯 `personal` 单库）并自动同步系统级 | - |
 | `ahub hub detach company --dry-run` | 一键卸载公司域预览（含投影/状态清理、跨域复检与 AGY 提醒） | - |
@@ -57,14 +61,21 @@ npm link
 | `ahub project add <路径>` | 纳管新项目并自动侦测技术栈 | - |
 | `ahub remove <项目名> --clean` | 解绑项目并按 Manifest 精确清理投影与状态指纹 | `ahub rm <项目名> -c` |
 | `ahub hub remove <hub> --clean` | 按 Hub（`personal\|company\|all`）批量解绑并清理投影 | `ahub hub rm <hub> -c` |
+| `ahub template list` | 列出所有内置标准配置模板（overlay/profile/mcp/rule 等） | `ahub tpl ls` |
+| `ahub template show <type>` | 在终端直接输出指定配置规范模板（支持管道重定向） | `ahub tpl show` / `tpl cat` |
+| `ahub template new <type> [路径]` | 快捷在指定路径生成规范配置文件模板（自带 `-f` 防覆写保护） | `ahub tpl new` / `tpl create` |
 | `ahub learn harvest` / `distill` / `review` | 增量脱敏采集会话 → 提纯待审卡片 → 交互或 `--auto` 审核晋升 | - |
 | `ahub learn remove <card-id>` | 从 `.local/pending/` 删除指定待审经验卡 | `ahub learn rm <card-id>` |
+| `ahub version` | 查看当前 AgentHub CLI 版本号 | `ahub v` / `-v` / `-V` |
 
-> 📌 **命令设计原则**：遵循 CLI 行业惯例，文档与帮助优先展示语义明确的全称命令，辅以标准动词/参数缩写（如 `sync` → `s`、`doctor` → `d`、`list` → `ls`、`remove` → `rm`）。
+> 📌 **命令设计原则**：遵循 CLI 行业惯例，文档与帮助优先展示语义明确的全称命令，辅以标准动词/参数缩写（如 `sync` → `s`、`doctor` → `d`、`list` → `ls`、`remove` → `rm`、`template` → `tpl`）。
 
 ---
 
 ## 核心工作流
+
+> 💡 **不知道如何编写或修改配置文件？**  
+> 请查阅手把手保姆级实战指南：[docs/10-DIRECTORY-STRUCTURE-AND-CONFIGURATION-GUIDE.md](./docs/10-DIRECTORY-STRUCTURE-AND-CONFIGURATION-GUIDE.md)，内含完整目录结构图解、每个文件职责及日常 6 大修改场景（改全局习惯、建新技术栈、接入新项目、配置 MCP、新建 Skill、跨机 Git 备份）。
 
 ### 1. 初始化与换机还原（支持纯个人单库）
 ```bash
@@ -76,7 +87,23 @@ ahub hub init
 ahub hub restore
 ```
 
-### 2. 旧仓迁移与日常双层同步
+### 2. 配置模板脚手架与接入预检
+```bash
+# 查看内置 7 大标准配置模板（overlay / profile / mcp / custom-target / machine / skill / rule）
+ahub template list
+
+# 快速导出标准项目覆盖配置模板
+ahub template show overlay > overlays/my-project/overlay.yaml
+
+# 快速新建规范技术栈基线或模块规则
+ahub template new profile ./profiles/my-stack/profile.yaml
+ahub template new rule ./rules/00-my-rule.md
+
+# 项目接入前技术栈只读预检（自动推荐 Profile 并探测重复提示词）
+ahub advise /path/to/project
+```
+
+### 3. 旧仓迁移与日常双层同步
 ```bash
 # 从旧版升级时：先预览历史重复规则/错放 MCP 清理依据，确认后执行
 ahub sync --prune-legacy --dry-run
@@ -99,7 +126,7 @@ ahub sync shop-web
 ahub sync --system
 ```
 
-### 3. 会话经验学习闭环
+### 4. 会话经验学习闭环
 ```bash
 # 1. 多端增量采集并强制脱敏（Token / 密码 / 凭据）
 ahub learn harvest --since 7d
@@ -114,7 +141,7 @@ ahub learn review --auto
 ahub sync && ahub doctor --all
 ```
 
-### 4. 解绑项目与一键卸载公司域
+### 5. 解绑项目与一键卸载公司域
 ```bash
 # 解绑单个项目并按 Manifest 精确清理（托管块外手写内容与非托管技能 100% 完好保留）
 ahub remove <项目名> --clean

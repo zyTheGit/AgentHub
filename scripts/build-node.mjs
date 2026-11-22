@@ -1,10 +1,11 @@
 /**
  * esbuild 打包：src/main.ts -> dist/ahub.js
  */
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { build } from 'esbuild';
 
 const outfile = 'dist/ahub.js';
+const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf-8'));
 
 await build({
   entryPoints: ['src/main.ts'],
@@ -16,6 +17,9 @@ await build({
   sourcemap: false,
   minify: true,
   keepNames: true,
+  define: {
+    __AHUB_VERSION__: JSON.stringify(pkg.version),
+  },
   banner: {
     js: [
       '#!/usr/bin/env node',
