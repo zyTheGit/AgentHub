@@ -1,130 +1,50 @@
 import path from 'node:path';
-import { readTextIfExists } from '../../infra/fsutil.js';
-import type { HubKind, McpServerConfig, SkillLinkMode, TargetId } from '../../schema/index.js';
+import { pathIdentityKey, readTextIfExists } from '../../infra/fsutil.js';
+import type { McpServerConfig } from '../../schema/index.js';
 import { DEFAULT_TARGETS } from '../../schema/index.js';
 import { AgentHubError } from '../errors.js';
-import { getHubPaths, type HubPaths } from './home.js';
+import { getHubPaths } from './home.js';
 import {
-  listMarkdownFiles,
+  assertPathInsideHubDir,
   loadMachineConfig,
-  loadMcpRegistry,
   loadOverlayConfig,
   loadOverlayMarkdown,
   resolveProfileChain,
 } from './loader.js';
+import {
+  assertIsolation,
+  collectProfileRules,
+  hubDirOf,
+  type InheritedSystemAudit,
+  parseScopedName,
+  type ResolvedAgentRef,
+  type ResolvedProjectConfig,
+  type ResolvedSkillRef,
+  type RuleSegment,
+  resolveMcpRefWithSource,
+  resolveSystemInternal,
+  type SourcedMcpEntry,
+  stableMcpSignature,
+  toRuleSegment,
+} from './system-resolver.js';
 
-/** 合并后的单段规则内容。 */
-export interface RuleSegment {
-  readonly layer: 'global' | 'profile' | 'overlay';
-  readonly source: string;
-  readonly name: string;
-  readonly content: string;
-}
-
-/** 解析后的 Skill 引用（指向源目录）。 */
-export interface ResolvedSkillRef {
-  readonly name: string;
-  readonly sourceHub: HubKind;
-  readonly sourceDir: string;
-}
-
-/** 解析后的 Agent 角色定义引用。 */
-export interface ResolvedAgentRef {
-  readonly name: string;
-  readonly sourceHub: HubKind;
-  readonly sourcePath: string;
-  readonly content: string;
-}
-
-/** 三层 SoT 确定性合并后的项目完整配置。 */
-export interface ResolvedProjectConfig {
-  readonly projectName: string;
-  readonly projectPath: string;
-  readonly hub: HubKind;
-  readonly profile: string;
-  readonly targets: TargetId[];
-  readonly gitExclude: boolean;
-  readonly skillLinkMode: SkillLinkMode;
-  readonly ruleSegments: RuleSegment[];
-  readonly skills: ResolvedSkillRef[];
-  readonly agents: ResolvedAgentRef[];
-  readonly mcpServers: Record<string, McpServerConfig>;
-}
-
-function hubDirOf(paths: HubPaths, hub: HubKind): string {
-  return hub === 'personal' ? paths.personalDir : paths.companyDir;
-}
-
-function assertIsolation(ownerHub: HubKind, ref: string, kind: string): void {
-  if (ownerHub === 'personal' && ref.startsWith('company:')) {
-    throw new AgentHubError(
-      'ISOLATION_VIOLATION',
-      `域隔离违规：personal 项目禁止引用 company 域${kind} "${ref}"`,
-      1,
-    );
-  }
-}
-
-function parseScopedName(ref: string, defaultHub: HubKind): { hub: HubKind; name: string } {
-  const idx = ref.indexOf(':');
-  if (idx === -1) {
-    return { hub: defaultHub, name: ref.trim() };
-  }
-  const prefix = ref.slice(0, idx).trim();
-  const name = ref.slice(idx + 1).trim();
-  if (prefix !== 'personal' && prefix !== 'company') {
-    throw new AgentHubError('CONFIG_VALIDATION_ERROR', `无效的域前缀 "${prefix}": ${ref}`, 2);
-  }
-  return { hub: prefix, name };
-}
-
-async function collectProfileRules(
-  profileDir: string,
-  layer: 'global' | 'profile',
-  sourceLabel: string,
-  declaredRules?: string[],
-): Promise<RuleSegment[]> {
-  const rulesDir = path.join(profileDir, 'rules');
-  const fileNames = declaredRules?.length ? declaredRules : await listMarkdownFiles(rulesDir);
-  const segments: RuleSegment[] = [];
-
-  for (const rawName of fileNames) {
-    const fileName = rawName.endsWith('.md') ? rawName : `${rawName}.md`;
-    const fullPath = path.join(rulesDir, fileName);
-    const content = await readTextIfExists(fullPath);
-    if (content !== undefined && content.trim() !== '') {
-      segments.push({
-        layer,
-        source: sourceLabel,
-        name: fileName,
-        content: content.replace(/\r\n/g, '\n').trimEnd(),
-      });
-    }
-  }
-  return segments;
-}
-
-async function resolveMcpRef(
-  paths: HubPaths,
-  ownerHub: HubKind,
-  ref: string,
-): Promise<Record<string, McpServerConfig>> {
-  assertIsolation(ownerHub, ref, 'MCP');
-  const { hub, name } = parseScopedName(ref, ownerHub);
-  const hubDir = hubDirOf(paths, hub);
-  const candidate = name.endsWith('.yaml')
-    ? path.join(hubDir, name)
-    : path.join(hubDir, 'mcp', `${name}.yaml`);
-  const fallback = path.join(hubDir, 'mcp', `${hub}.yaml`);
-  const text = await readTextIfExists(candidate);
-  const targetPath = text !== undefined ? candidate : fallback;
-  const registry = await loadMcpRegistry(targetPath);
-  return registry.servers;
-}
+export {
+  collectProfileRules,
+  hubDirOf,
+  type InheritedSystemAudit,
+  type ResolvedAgentRef,
+  type ResolvedProjectConfig,
+  type ResolvedSkillRef,
+  type ResolvedSystemConfig,
+  type RuleSegment,
+  resolveSystem,
+} from './system-resolver.js';
 
 /**
- * 确定性合并三层 SoT（Layer 0 personal/global → Layer 1 profile+extends → Layer 2 overlay）。
- * 严格执行域隔离：personal 项目禁止引用任何 company hub 资源。
+ * 确定性合并项目级 SoT（Layer 1 profile+extends → Layer 2 overlay），并严格与系统级正交隔离：
+ * - 兼容旧 Profile 中的 `extends: ["personal:global"]`，但将 `personal:global` 剥离至 `inheritedSystem`
+ * - 自动与 `resolveSystem` 做同源差集过滤（剔除同名同源 Skill 与系统级重复 MCP）
+ * - 强制执行域隔离：personal 项目禁止引用任何 company hub 资源
  */
 export async function resolveProject(
   homeDir: string,
@@ -157,46 +77,44 @@ export async function resolveProject(
     );
   }
 
+  const system = await resolveSystemInternal(paths, machine);
   const effectiveProfile = overlay?.profile ?? binding.profile;
   const profileChain = await resolveProfileChain(paths, ownerHub, effectiveProfile);
-
-  // 严格域隔离：Layer 0 (personal:global) 仅在个人项目或 Profile 显式 extends personal:global 时生效
-  // 公司项目若未显式 extends 个人规则，绝不强行注入个人全局规范
-  const hasPersonalGlobal = profileChain.some((node) => node.key === 'personal:global');
-  const globalDir = path.join(paths.personalDir, 'global');
 
   const ruleSegments: RuleSegment[] = [];
   const skillMap = new Map<string, ResolvedSkillRef>();
   const agentMap = new Map<string, ResolvedAgentRef>();
-  const mcpServers: Record<string, McpServerConfig> = {};
-
-  if (ownerHub === 'personal' && !hasPersonalGlobal) {
-    ruleSegments.push(...(await collectProfileRules(globalDir, 'global', 'personal:global')));
-    const globalMcp = await loadMcpRegistry(path.join(globalDir, 'mcp.yaml'));
-    Object.assign(mcpServers, globalMcp.servers);
-  }
+  const sourcedMcpMap = new Map<string, SourcedMcpEntry>();
+  const strippedProfileKeys: string[] = [];
 
   for (const node of profileChain) {
-    const layer = node.key === 'personal:global' ? 'global' : 'profile';
-    ruleSegments.push(...(await collectProfileRules(node.dir, layer, node.key, node.config.rules)));
-
+    // 兼容旧 extends: ["personal:global"]，但严格剥离至 inheritedSystem，不并入项目级投影
     if (node.key === 'personal:global') {
-      const globalMcp = await loadMcpRegistry(path.join(node.dir, 'mcp.yaml'));
-      Object.assign(mcpServers, globalMcp.servers);
+      strippedProfileKeys.push(node.key);
+      continue;
     }
+
+    const nodeHubDir = hubDirOf(paths, node.hub);
+    ruleSegments.push(
+      ...(await collectProfileRules(node.dir, 'profile', node.key, node.config.rules, nodeHubDir)),
+    );
 
     for (const skillRef of node.config.skills ?? []) {
       assertIsolation(ownerHub, skillRef, 'Skill');
       const parsed = parseScopedName(skillRef, node.hub);
-      const sourceDir = path.join(hubDirOf(paths, parsed.hub), 'skills', parsed.name);
+      const skillHubDir = hubDirOf(paths, parsed.hub);
+      const sourceDir = path.join(skillHubDir, 'skills', parsed.name);
+      await assertPathInsideHubDir(sourceDir, skillHubDir, `Skill "${parsed.name}"`);
       skillMap.set(parsed.name, { name: parsed.name, sourceHub: parsed.hub, sourceDir });
     }
 
     for (const agentRef of node.config.agents ?? []) {
       assertIsolation(ownerHub, agentRef, 'Agent');
       const parsed = parseScopedName(agentRef, node.hub);
+      const agentHubDir = hubDirOf(paths, parsed.hub);
       const fileName = parsed.name.endsWith('.md') ? parsed.name : `${parsed.name}.md`;
-      const sourcePath = path.join(hubDirOf(paths, parsed.hub), 'agents', fileName);
+      const sourcePath = path.join(agentHubDir, 'agents', fileName);
+      await assertPathInsideHubDir(sourcePath, agentHubDir, `Agent "${parsed.name}"`);
       const content = await readTextIfExists(sourcePath);
       if (content !== undefined) {
         agentMap.set(parsed.name, {
@@ -209,30 +127,86 @@ export async function resolveProject(
     }
 
     for (const mcpRef of node.config.mcp ?? []) {
-      Object.assign(mcpServers, await resolveMcpRef(paths, node.hub, mcpRef));
+      const entries = await resolveMcpRefWithSource(paths, ownerHub, node.hub, mcpRef);
+      for (const [serverName, entry] of Object.entries(entries)) {
+        sourcedMcpMap.set(serverName, entry);
+      }
     }
   }
 
   for (const skillRef of overlay?.extra_skills ?? []) {
     assertIsolation(ownerHub, skillRef, 'Skill');
     const parsed = parseScopedName(skillRef, ownerHub);
-    const sourceDir = path.join(hubDirOf(paths, parsed.hub), 'skills', parsed.name);
+    const skillHubDir = hubDirOf(paths, parsed.hub);
+    const sourceDir = path.join(skillHubDir, 'skills', parsed.name);
+    await assertPathInsideHubDir(sourceDir, skillHubDir, `Overlay Skill "${parsed.name}"`);
     skillMap.set(parsed.name, { name: parsed.name, sourceHub: parsed.hub, sourceDir });
   }
 
   for (const mcpRef of overlay?.extra_mcp ?? []) {
-    Object.assign(mcpServers, await resolveMcpRef(paths, ownerHub, mcpRef));
+    const entries = await resolveMcpRefWithSource(paths, ownerHub, ownerHub, mcpRef);
+    for (const [serverName, entry] of Object.entries(entries)) {
+      sourcedMcpMap.set(serverName, entry);
+    }
   }
 
   const overlayMd = await loadOverlayMarkdown(overlayMdPath);
   if (overlayMd !== undefined && overlayMd.trim() !== '') {
-    ruleSegments.push({
-      layer: 'overlay',
-      source: `${ownerHub}:overlays/${projectName}`,
-      name: 'overlay.md',
-      content: overlayMd.replace(/\r\n/g, '\n').trimEnd(),
-    });
+    ruleSegments.push(
+      toRuleSegment(
+        'overlay',
+        `${ownerHub}:overlays/${projectName}`,
+        'overlay.md',
+        overlayMd,
+        overlayMdPath,
+      ),
+    );
   }
+
+  // 与 System Scope 做同源差集过滤（Skills：同名同源剔除，不同源允许项目级覆盖）
+  const systemSkillMap = new Map(system.skills.map((s) => [s.name, s]));
+  const skills: ResolvedSkillRef[] = [];
+  const deduplicatedSkills: ResolvedSkillRef[] = [];
+  for (const skill of skillMap.values()) {
+    const sysSkill = systemSkillMap.get(skill.name);
+    if (
+      sysSkill &&
+      sysSkill.sourceHub === skill.sourceHub &&
+      pathIdentityKey(sysSkill.sourceDir) === pathIdentityKey(skill.sourceDir)
+    ) {
+      deduplicatedSkills.push(skill);
+    } else {
+      skills.push(skill);
+    }
+  }
+
+  // 与 System Scope 做同源差集过滤（MCP：系统级已启用的同源或等价 server 从项目级剔除）
+  const mcpServers: Record<string, McpServerConfig> = {};
+  const deduplicatedMcpServers: string[] = [];
+  for (const [serverName, entry] of sourcedMcpMap.entries()) {
+    const sysServer = system.mcpServers[serverName];
+    if (
+      sysServer &&
+      sysServer.enabled !== false &&
+      (entry.sourceHub === 'personal' ||
+        stableMcpSignature(entry.config) === stableMcpSignature(sysServer))
+    ) {
+      deduplicatedMcpServers.push(serverName);
+      continue;
+    }
+    mcpServers[serverName] = entry.config;
+  }
+
+  const inheritedSystem: InheritedSystemAudit = {
+    declaredInExtends: strippedProfileKeys.length > 0,
+    strippedProfileKeys,
+    systemRuleNames: system.ruleSegments.map((s) => s.name),
+    systemSkillNames: system.skills.map((s) => s.name),
+    systemMcpNames: Object.entries(system.mcpServers)
+      .filter(([, cfg]) => cfg.enabled !== false)
+      .map(([name]) => name)
+      .sort((a, b) => a.localeCompare(b)),
+  };
 
   const targets = overlay?.targets ?? binding.targets ?? [...DEFAULT_TARGETS];
   const gitExclude = overlay?.git_exclude ?? binding.git_exclude ?? ownerHub === 'company';
@@ -246,8 +220,11 @@ export async function resolveProject(
     gitExclude,
     skillLinkMode: machine.skill_link_mode,
     ruleSegments,
-    skills: Array.from(skillMap.values()),
+    skills,
+    deduplicatedSkills,
     agents: Array.from(agentMap.values()),
     mcpServers,
+    deduplicatedMcpServers: deduplicatedMcpServers.sort((a, b) => a.localeCompare(b)),
+    inheritedSystem,
   };
 }

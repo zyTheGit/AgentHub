@@ -1,5 +1,5 @@
 /**
- * 多源会话日志适配器：解析 claude / codex / pi / agy / qoder / trae 原始日志为待脱敏文本片段。
+ * 多源会话日志适配器：解析 claude / codex / pi / agy / qoder / qoder-cn / trae 原始日志为待脱敏文本片段。
  */
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -7,7 +7,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { readTextIfExists } from '../../infra/fsutil.js';
 
-export type HarvestSourceId = 'claude' | 'codex' | 'pi' | 'agy' | 'qoder' | 'trae';
+export type HarvestSourceId = 'claude' | 'codex' | 'pi' | 'agy' | 'qoder' | 'qoder-cn' | 'trae';
 
 export const ALL_HARVEST_SOURCES: readonly HarvestSourceId[] = [
   'claude',
@@ -15,6 +15,7 @@ export const ALL_HARVEST_SOURCES: readonly HarvestSourceId[] = [
   'pi',
   'agy',
   'qoder',
+  'qoder-cn',
   'trae',
 ];
 
@@ -41,6 +42,8 @@ export function defaultSourceRoot(source: HarvestSourceId): string {
       return path.join(home, '.gemini', 'antigravity-cli', 'brain');
     case 'qoder':
       return path.join(home, '.qoder');
+    case 'qoder-cn':
+      return path.join(home, '.qoder-cn');
     case 'trae':
       return path.join(home, '.trae');
   }
@@ -63,6 +66,7 @@ export function matchSourceFile(
     case 'agy':
       return name === 'transcript.jsonl';
     case 'qoder':
+    case 'qoder-cn':
       return name.endsWith('.md') || name.endsWith('.jsonl');
     case 'trae':
       return /^session_memory_.*\.jsonl$/.test(name) || name.endsWith('.md');

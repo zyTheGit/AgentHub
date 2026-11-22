@@ -188,3 +188,18 @@ flowchart TB
 3. **无损清理与迁移验收**：在现网 Hub 全部 11 仓跑 `--prune-legacy` 后，历史重复规则/Skill 链接与错放 MCP 键清理完毕，且 `pms-biz-strategy-web/.claude/skills/vue2-unit-testing`、各仓手写 `AGENTS.md` 内容与 `.claude/settings.local.json` **100% 完好保留**。
 4. **单库还原与离职卸载验收**：临时目录模拟仅含 `personal` 仓运行 `ahub hub restore` 直接成功并在任意临时目录即时生效系统级规则与 Skills；模拟执行 `ahub hub detach company` 后公司痕迹归零且剩余 5 个个人仓 `doctor --all` 0 error 通过。
 5. **工程质量门禁**：新增与改动 TypeScript 文件全部严格 **≤ 500 行**，`npm run typecheck && npm run lint && npm run test && npm run build` 全量通过。
+
+---
+
+## 7. 最佳配置示例与标准命令流速查
+
+完整的双层 SoT 目录树、配置文件模板、客户端产物对照与端到端实操指南详见独立示例手册：[07-BEST-PRACTICES-EXAMPLES.md](./07-BEST-PRACTICES-EXAMPLES.md)。以下为核心片段速查：
+
+| 主题 | 最佳实践要点 | 详细示例章节 |
+| :--- | :--- | :--- |
+| **系统级 SoT 收口** | `personal/global/profile.yaml` 显式列出系统级 `rules` / `skills` / `agents: []`；`personal/global/mcp.yaml` 统一承载通用 MCP | [第 1~2 节](./07-BEST-PRACTICES-EXAMPLES.md#1-完整双层-sot-目录树示例) |
+| **项目级差集与条件规则** | 项目 Profile 移除已上提系统级的个人 Skills；按需用 `activation: scoped` + `globs` 写条件规则；单仓专属技能/MCP 挂在 `overlay.yaml` 的 `extra_skills` / `extra_mcp` | [第 3 节](./07-BEST-PRACTICES-EXAMPLES.md#3-项目级-profile条件规则与-overlay-最佳实践) |
+| **免编译客户端变体** | `custom-targets.yaml` 通过 `extends: qoder` + `home_root: "~/.qoder-cn"` 一行适配 Qoder CN，或通过 `system`/`project` 定义新客户端 | [第 4 节](./07-BEST-PRACTICES-EXAMPLES.md#4-custom-targetsyaml-扩展-qoder-cn-与自定义客户端) |
+| **AGY / Qoder 产物对照** | `agy` 系统级走 `plugins/agenthub-global/`、项目 MCP 走独占 Workspace Plugin（同名 env 自动剥离，非同名转 `variables`）；`qoder` 全局写 `~/.qoder/settings.json`、项目按 `git_exclude` 路由 `.qoder/settings.local.json` 或 `.mcp.json` | [第 5 节](./07-BEST-PRACTICES-EXAMPLES.md#5-客户端投影产物精确对比) |
+| **迁移 / 日常 / 还原 / 离职** | `sync --prune-legacy --dry-run` → `sync --prune-legacy` → `sync` / `sync --system` → `hub restore`（支持纯个人单库）→ `hub detach company --dry-run` | [第 6 节](./07-BEST-PRACTICES-EXAMPLES.md#6-端到端最佳实践命令流) |
+

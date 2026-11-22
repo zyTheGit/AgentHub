@@ -1,8 +1,10 @@
+import { type Dirent, promises as fs } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathIdentityKey } from '../../infra/fsutil.js';
 import type { CustomTargetDefinition, TargetId } from '../../schema/index.js';
+import { getHubPaths } from '../sot/home.js';
 import {
-  cleanJsonMcpFile,
   cleanManagedFile,
   cleanTomlManagedFile,
   type FileCleanAccumulator,
@@ -12,6 +14,11 @@ import {
   safeUnlink,
 } from './clean-helpers.js';
 import { removeGitExclude } from './exclude.js';
+import { getManifestPath, loadManifest } from './manifest.js';
+import { CODEX_MCP_START, removeManagedJsonKeys } from './mcp-matrix.js';
+import { removeManagedSkillTarget } from './skill-linker.js';
+import { hasSourceHeaderSignature } from './stale-cleaner.js';
+import { createTargetRegistry } from './target-registry.js';
 
 export {
   cleanGlobalProjections,
@@ -25,22 +32,36 @@ export interface CleanReport {
   readonly removedDirs: string[];
   readonly excludeCleaned: boolean;
   readonly fingerprintRemoved?: boolean;
+  readonly manifestRemoved?: boolean;
 }
 
 export interface CleanProjectOptions {
   readonly mcpServerNames?: readonly string[];
   readonly homeDir?: string;
   readonly projectName?: string;
+  readonly userHomeDir?: string;
   readonly dryRun?: boolean;
 }
 
+function addUnique(list: string[], value: string): void {
+  const key = pathIdentityKey(value);
+  if (!list.some((item) => pathIdentityKey(item) === key)) {
+    list.push(value);
+  }
+}
+
+function isInsideDir(candidate: string, parent: string): boolean {
+  const p = pathIdentityKey(parent).replace(/\/+$/, '');
+  const c = pathIdentityKey(candidate).replace(/\/+$/, '');
+  return c === p || c.startsWith(`${p}/`);
+}
+
 /**
- * 安全清理指定项目中的 AgentHub 投影生成物：
- * - 对含托管块的文件（AGENTS.md / CLAUDE.md / project_rules.md / 自定义 single_file）：
- *   若块外有用户手写内容则仅移除托管块；若文件为空则安全删除。
- * - 清理各客户端生成的 rules / skills / agents 子目录（若父目录变空则一并清理）。
- * - 清理项目级 MCP 投影（.codex/config.toml 托管块及 JSON MCP 托管 server 键）。
- * - 清理 .git/info/exclude 中的 AGENTHUB 托管块及可选清理状态指纹文件。
+ * 安全精确清理指定项目中的 AgentHub 投影生成物（彻底废除整目录 `rm -rf`）：
+ * 1. 优先依据 `.local/state/manifests/<project>.json` 精确回收托管文件、插件目录、Skill 链接与 JSON 托管键；
+ * 2. 结合 TargetRegistry + 特征校验（托管块、`<!-- Source: ` 首行、Junction/`.agenthub-skill-manifest.json`、
+ *    `agenthub-proj-*` 插件目录）兜底清理无 Manifest 场景；
+ * 3. 绝不误删仓库自有非托管目录与文件（如 `vue2-unit-testing`、`.claude/plans/`）。
  */
 export async function cleanProjectProjections(
   projectPath: string,
@@ -54,134 +75,249 @@ export async function cleanProjectProjections(
   const removedFiles: string[] = [];
   const removedDirs: string[] = [];
   const fileReport: FileCleanAccumulator = { cleanedFiles, removedFiles };
-  const targetSet = new Set<string>(targets);
+  const dirsToPruneIfEmpty = new Set<string>();
 
-  const managedFiles = new Set<string>([
-    path.join(projectPath, 'AGENTS.md'),
-    path.join(projectPath, 'CLAUDE.md'),
-    path.join(projectPath, '.trae', 'rules', 'project_rules.md'),
-  ]);
+  const hubRoots = options.homeDir
+    ? [getHubPaths(options.homeDir).personalDir, getHubPaths(options.homeDir).companyDir]
+    : undefined;
 
-  const dirsToRemove = new Set<string>();
-  const parentDirsToPrune = new Set<string>();
-
-  if (targetSet.has('claude')) {
-    dirsToRemove.add(path.join(projectPath, '.claude', 'rules'));
-    dirsToRemove.add(path.join(projectPath, '.claude', 'skills'));
-    parentDirsToPrune.add(path.join(projectPath, '.claude'));
-  }
-  if (targetSet.has('codex') || targetSet.has('pi') || targetSet.has('agy')) {
-    dirsToRemove.add(path.join(projectPath, '.agents', 'rules'));
-    dirsToRemove.add(path.join(projectPath, '.agents', 'skills'));
-    parentDirsToPrune.add(path.join(projectPath, '.agents'));
-  }
-  if (targetSet.has('codex')) {
-    parentDirsToPrune.add(path.join(projectPath, '.codex'));
-  }
-  if (targetSet.has('pi')) {
-    parentDirsToPrune.add(path.join(projectPath, '.pi'));
-  }
-  if (targetSet.has('qoder')) {
-    dirsToRemove.add(path.join(projectPath, '.qoder', 'rules'));
-    dirsToRemove.add(path.join(projectPath, '.qoder', 'agents'));
-    dirsToRemove.add(path.join(projectPath, '.qoder', 'skills'));
-    parentDirsToPrune.add(path.join(projectPath, '.qoder'));
-  }
-  if (targetSet.has('trae')) {
-    dirsToRemove.add(path.join(projectPath, '.trae', 'rules'));
-    dirsToRemove.add(path.join(projectPath, '.trae', 'skills'));
-    parentDirsToPrune.add(path.join(projectPath, '.trae'));
-  }
-
-  if (customTargets) {
-    for (const [name, def] of Object.entries(customTargets)) {
-      if (!targetSet.has(name)) {
-        continue;
+  // Tier 1: Manifest 精确回收
+  let manifestRemoved: boolean | undefined;
+  if (options.homeDir && options.projectName) {
+    const manifestPath = getManifestPath(options.homeDir, 'project', options.projectName);
+    const manifest = await loadManifest(manifestPath);
+    if (manifest) {
+      for (const block of manifest.managedBlocks) {
+        if (block.startMarker === CODEX_MCP_START) {
+          await cleanTomlManagedFile(block.filePath, fileReport, dryRun);
+        } else {
+          await cleanManagedFile(block.filePath, fileReport, dryRun);
+        }
+        dirsToPruneIfEmpty.add(path.dirname(block.filePath));
       }
-      if (def.rules?.single_file) {
-        const singleFilePath = path.join(projectPath, def.rules.single_file);
-        managedFiles.add(singleFilePath);
-        parentDirsToPrune.add(path.dirname(singleFilePath));
+
+      for (const pluginDir of manifest.pluginDirs) {
+        if (
+          path.basename(pluginDir).startsWith('agenthub-') &&
+          isInsideDir(pluginDir, projectPath) &&
+          (await fileExists(pluginDir))
+        ) {
+          if (dryRun || (await safeRemoveDir(pluginDir))) {
+            addUnique(removedDirs, pluginDir);
+          }
+          dirsToPruneIfEmpty.add(path.dirname(pluginDir));
+          dirsToPruneIfEmpty.add(path.dirname(path.dirname(pluginDir)));
+        }
       }
-      if (def.rules?.dir) {
-        const rulesDir = path.join(projectPath, def.rules.dir);
-        dirsToRemove.add(rulesDir);
-        parentDirsToPrune.add(path.dirname(rulesDir));
+
+      for (const filePath of manifest.managedFiles) {
+        if (isInsideDir(filePath, projectPath) && (await fileExists(filePath))) {
+          if (dryRun || (await safeUnlink(filePath))) {
+            addUnique(removedFiles, filePath);
+          }
+          dirsToPruneIfEmpty.add(path.dirname(filePath));
+        }
       }
-      if (def.skills_dir) {
-        const skillsDir = path.join(projectPath, def.skills_dir);
-        dirsToRemove.add(skillsDir);
-        parentDirsToPrune.add(path.dirname(skillsDir));
+
+      for (const skillLink of manifest.skillLinks) {
+        const res = await removeManagedSkillTarget(skillLink, { hubRoots, dryRun });
+        if (res.removed) {
+          addUnique(removedDirs, skillLink);
+          dirsToPruneIfEmpty.add(path.dirname(skillLink));
+          dirsToPruneIfEmpty.add(path.dirname(path.dirname(skillLink)));
+        }
+      }
+
+      for (const jsonRec of manifest.managedJsonKeys) {
+        const res = await removeManagedJsonKeys(jsonRec.filePath, jsonRec.rootKey, jsonRec.keys, {
+          preserveFileWhenEmpty: jsonRec.preserveFileWhenEmpty,
+          projectPath,
+          dryRun,
+        });
+        if (res.action === 'removed') {
+          addUnique(removedFiles, jsonRec.filePath);
+          dirsToPruneIfEmpty.add(path.dirname(jsonRec.filePath));
+        } else if (res.action === 'updated') {
+          addUnique(cleanedFiles, jsonRec.filePath);
+        }
+      }
+
+      manifestRemoved = dryRun ? true : await safeUnlink(manifestPath);
+    } else {
+      manifestRemoved = false;
+    }
+  }
+
+  // Tier 2: TargetRegistry + 特征校验兜底清理（不执行整目录 rm -rf）
+  const registry = createTargetRegistry({
+    customTargets,
+    userHomeDir: options.userHomeDir ?? os.homedir(),
+  });
+  const descriptors = registry.resolveMany(targets);
+
+  const managedBlockFiles = new Set<string>([path.join(projectPath, 'AGENTS.md')]);
+  const ruleDirsToScan = new Set<string>();
+  const skillDirsToScan = new Set<string>();
+  const pluginRootsToScan = new Map<string, { dir: string; prefix: string }>();
+  const tomlFiles = new Set<string>();
+  const jsonMcpTargets = new Map<string, { filePath: string; rootKey: string }>();
+
+  for (const desc of descriptors) {
+    const { rules, skillsDir, agents, mcp } = desc.project;
+    if (rules.thinShellFile) {
+      const p = path.join(projectPath, rules.thinShellFile);
+      managedBlockFiles.add(p);
+      dirsToPruneIfEmpty.add(path.dirname(p));
+    }
+    if (rules.singleFile) {
+      const p = path.join(projectPath, rules.singleFile);
+      managedBlockFiles.add(p);
+      dirsToPruneIfEmpty.add(path.dirname(p));
+    }
+    if (rules.scopedDir) {
+      const d = path.join(projectPath, rules.scopedDir);
+      ruleDirsToScan.add(d);
+      dirsToPruneIfEmpty.add(d);
+      dirsToPruneIfEmpty.add(path.dirname(d));
+    }
+    for (const legacyDir of rules.legacyRulesDirs ?? []) {
+      const d = path.join(projectPath, legacyDir);
+      ruleDirsToScan.add(d);
+      dirsToPruneIfEmpty.add(d);
+      dirsToPruneIfEmpty.add(path.dirname(d));
+    }
+    if (skillsDir) {
+      const d = path.join(projectPath, skillsDir);
+      skillDirsToScan.add(d);
+      dirsToPruneIfEmpty.add(d);
+      dirsToPruneIfEmpty.add(path.dirname(d));
+    }
+    if (agents?.dir) {
+      const d = path.join(projectPath, agents.dir);
+      dirsToPruneIfEmpty.add(d);
+      dirsToPruneIfEmpty.add(path.dirname(d));
+    }
+    if (mcp) {
+      if (mcp.strategy === 'workspace-plugin') {
+        const pluginsDir = path.join(projectPath, mcp.pluginsDir);
+        pluginRootsToScan.set(pathIdentityKey(pluginsDir), {
+          dir: pluginsDir,
+          prefix: mcp.pluginIdPrefix,
+        });
+        dirsToPruneIfEmpty.add(pluginsDir);
+        dirsToPruneIfEmpty.add(path.dirname(pluginsDir));
+      } else if (mcp.strategy === 'managed-block' || mcp.format === 'toml_mcp_servers') {
+        const p = path.join(projectPath, mcp.sharedPath);
+        tomlFiles.add(p);
+        dirsToPruneIfEmpty.add(path.dirname(p));
+      } else {
+        const rels = [
+          mcp.sharedPath,
+          ...(mcp.localPath ? [mcp.localPath] : []),
+          ...(mcp.legacyPaths ?? []),
+        ];
+        for (const rel of rels) {
+          const p = path.join(projectPath, rel);
+          jsonMcpTargets.set(`${pathIdentityKey(p)}::${mcp.rootKey}`, {
+            filePath: p,
+            rootKey: mcp.rootKey,
+          });
+          dirsToPruneIfEmpty.add(path.dirname(p));
+        }
       }
     }
   }
 
-  for (const filePath of managedFiles) {
+  for (const filePath of managedBlockFiles) {
     await cleanManagedFile(filePath, fileReport, dryRun);
   }
-
-  if (targetSet.has('codex')) {
-    await cleanTomlManagedFile(path.join(projectPath, '.codex', 'config.toml'), fileReport, dryRun);
+  for (const tomlPath of tomlFiles) {
+    await cleanTomlManagedFile(tomlPath, fileReport, dryRun);
   }
 
+  // 逐文件校验 <!-- Source: 特征清理规则文件
+  for (const ruleDir of ruleDirsToScan) {
+    let entries: Dirent[];
+    try {
+      entries = await fs.readdir(ruleDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isFile()) {
+        continue;
+      }
+      const filePath = path.join(ruleDir, entry.name);
+      if (await hasSourceHeaderSignature(filePath)) {
+        if (dryRun || (await safeUnlink(filePath))) {
+          addUnique(removedFiles, filePath);
+        }
+      }
+    }
+  }
+
+  // 逐项校验 agenthub-proj-* 插件目录
+  for (const { dir: pluginsDir, prefix } of pluginRootsToScan.values()) {
+    let entries: Dirent[];
+    try {
+      entries = await fs.readdir(pluginsDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !entry.name.startsWith(prefix)) {
+        continue;
+      }
+      const pluginDir = path.join(pluginsDir, entry.name);
+      if (await fileExists(path.join(pluginDir, 'plugin.json'))) {
+        if (dryRun || (await safeRemoveDir(pluginDir))) {
+          addUnique(removedDirs, pluginDir);
+        }
+      }
+    }
+  }
+
+  // 逐项校验 Skill 链接/带 manifest 副本（绝不误删非托管目录如 vue2-unit-testing）
+  for (const skillDir of skillDirsToScan) {
+    let entries: string[];
+    try {
+      entries = await fs.readdir(skillDir);
+    } catch {
+      continue;
+    }
+    for (const name of entries) {
+      const entryPath = path.join(skillDir, name);
+      const res = await removeManagedSkillTarget(entryPath, { hubRoots, dryRun });
+      if (res.removed) {
+        addUnique(removedDirs, entryPath);
+      }
+    }
+  }
+
+  // 清理项目 JSON MCP 中的已知托管 server 键
   if (mcpServerNames.length > 0) {
-    const jsonMcpTargets: Array<{ target: string; relPath: string }> = [
-      { target: 'claude', relPath: '.mcp.json' },
-      { target: 'pi', relPath: '.pi/settings.json' },
-      { target: 'qoder', relPath: '.qoder/mcp.json' },
-      { target: 'trae', relPath: '.trae/mcp.json' },
-    ];
-    for (const item of jsonMcpTargets) {
-      if (targetSet.has(item.target)) {
-        await cleanJsonMcpFile(
-          path.join(projectPath, item.relPath),
-          mcpServerNames,
-          'mcpServers',
-          fileReport,
-          dryRun,
-        );
+    for (const target of jsonMcpTargets.values()) {
+      const res = await removeManagedJsonKeys(target.filePath, target.rootKey, mcpServerNames, {
+        preserveFileWhenEmpty: false,
+        projectPath,
+        dryRun,
+      });
+      if (res.action === 'removed') {
+        addUnique(removedFiles, target.filePath);
+      } else if (res.action === 'updated') {
+        addUnique(cleanedFiles, target.filePath);
       }
     }
   }
 
-  if (customTargets) {
-    for (const [name, def] of Object.entries(customTargets)) {
-      if (!targetSet.has(name) || !def.mcp) {
-        continue;
-      }
-      const rawPath = def.mcp.path;
-      const isHomePath = rawPath.startsWith('~/') || rawPath.startsWith('~\\');
-      if (isHomePath || path.isAbsolute(rawPath)) {
-        continue;
-      }
-      const mcpFilePath = path.join(projectPath, rawPath);
-      parentDirsToPrune.add(path.dirname(mcpFilePath));
-      if (def.mcp.format === 'toml_mcp_servers') {
-        await cleanTomlManagedFile(mcpFilePath, fileReport, dryRun);
-      } else {
-        await cleanJsonMcpFile(
-          mcpFilePath,
-          mcpServerNames,
-          def.mcp.root_key ?? 'mcpServers',
-          fileReport,
-          dryRun,
-        );
-      }
-    }
-  }
-
-  for (const dirPath of dirsToRemove) {
-    if (await fileExists(dirPath)) {
-      if (dryRun || (await safeRemoveDir(dirPath))) {
-        removedDirs.push(dirPath);
-      }
-    }
-  }
-
+  // 仅当目录已完全变空时自底向上回收空目录
   if (!dryRun) {
-    const sortedParents = [...parentDirsToPrune].sort((a, b) => b.length - a.length);
+    const sortedParents = Array.from(dirsToPruneIfEmpty).sort((a, b) => b.length - a.length);
     for (const parentDir of sortedParents) {
-      if (pathIdentityKey(parentDir) !== pathIdentityKey(projectPath)) {
+      if (
+        isInsideDir(parentDir, projectPath) &&
+        pathIdentityKey(parentDir) !== pathIdentityKey(projectPath)
+      ) {
         await removeDirIfEmpty(parentDir);
       }
     }
@@ -211,5 +347,6 @@ export async function cleanProjectProjections(
     removedDirs,
     excludeCleaned: excludeRes.updated,
     ...(fingerprintRemoved !== undefined ? { fingerprintRemoved } : {}),
+    ...(manifestRemoved !== undefined ? { manifestRemoved } : {}),
   };
 }

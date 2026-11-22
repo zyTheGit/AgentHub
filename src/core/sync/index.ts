@@ -7,11 +7,14 @@ export {
   type GlobalCleanReport,
 } from './cleaner.js';
 export {
+  type SyncAllResult,
   type SyncOptions,
   type SyncReport,
   syncAllProjects,
   syncGlobal,
   syncProject,
+  syncSystem,
+  syncSystemAndAllProjects,
 } from './engine.js';
 export {
   removeGitExclude,
@@ -29,14 +32,102 @@ export {
   removeHub,
 } from './hub-remove.js';
 export {
-  type ProjectMcpOptions,
-  projectMcpConfigs,
-} from './mcp-matrix.js';
-export { buildProjectFiles } from './projectors.js';
+  type BuildManifestInput,
+  buildManifestFromProjection,
+  diffManifest,
+  getManifestPath,
+  loadManifest,
+  type ManagedBlockRecord,
+  type ManagedJsonRecord,
+  type ManagedManifest,
+  type ManifestDiff,
+  type StaleJsonKeyDiff,
+  saveManifest,
+} from './manifest.js';
 export {
+  CODEX_MCP_END,
+  CODEX_MCP_START,
+  type McpProjectionPlan,
+  type ProjectMcpOptions,
+  planProjectMcpProjections,
+  planSystemMcpProjections,
+  projectMcpConfigs,
+  type RemoveManagedJsonKeysOptions,
+  type RemoveManagedJsonKeysResult,
+  removeManagedJsonKeys,
+} from './mcp-matrix.js';
+export {
+  buildAgyGlobalPluginManifest,
+  buildProjectFiles,
+  buildSystemRulesMarkdownBody,
+  hasSubagentFrontmatter,
+  type ProjectProjectionPlan,
+  planProjectProjections,
+} from './projectors.js';
+export {
+  inspectManagedSkillTarget,
   linkSkills,
+  type ManagedSkillInspection,
+  removeManagedSkillTarget,
   SKILL_MANIFEST_FILE,
   type SkillLinkOptions,
   type SkillLinkResult,
 } from './skill-linker.js';
-export type { ProjectedFile, ProjectedWriteStrategy } from './types.js';
+export {
+  type ApplyManifestDiffOptions,
+  applyManifestDiffCleanup,
+  type CleanupSnapshot,
+  hasSourceHeaderSignature,
+  isGitTracked,
+  type PruneLegacyItem,
+  type PruneLegacyOptions,
+  type PruneLegacyReport,
+  pruneLegacyAllProjects,
+  pruneLegacyGlobal,
+  pruneLegacyProject,
+  rollbackCleanupSnapshots,
+} from './stale-cleaner.js';
+export { detectSystemDrift } from './system-sync.js';
+export {
+  BUILTIN_TARGET_IDS,
+  type BuiltinTargetId,
+  buildAgyProjectPluginId,
+  type CreateTargetRegistryOptions,
+  computeProjectHash6,
+  createTargetRegistry,
+  expandUserPath,
+  isBuiltinTargetId,
+  type ParsedRuleFrontmatter,
+  type ProjectAgentsDescriptor,
+  type ProjectAlwaysOnMode,
+  type ProjectMcpDescriptor,
+  type ProjectRulesDescriptor,
+  parseRuleFrontmatter,
+  type RuleActivation,
+  type RuleTriggerMetadata,
+  resolveProjectMcpRelPath,
+  type SystemMcpDescriptor,
+  type SystemRulesDescriptor,
+  slugifyProjectName,
+  type TargetDescriptor,
+  type TargetProjectDescriptor,
+  TargetRegistry,
+  type TargetSystemDescriptor,
+} from './target-registry.js';
+export {
+  type AgyPluginVariableGuide,
+  type AgyPluginVariableSpec,
+  type BudgetMetric,
+  COMBINED_TOKENS_HIGH_WARN_THRESHOLD,
+  COMBINED_TOKENS_WARN_THRESHOLD,
+  type ContextBudgetSummary,
+  estimateTokens,
+  type ManagedJsonKeyMeta,
+  type ProjectedFile,
+  type ProjectedFileKind,
+  type ProjectedWriteStrategy,
+  RULE_BYTES_ERROR_THRESHOLD,
+  RULE_BYTES_WARN_THRESHOLD,
+  type StaleCleanupItem,
+  type SyncNotice,
+} from './types.js';

@@ -7,17 +7,27 @@ export {
   saveBootstrapHome,
 } from './home.js';
 export {
+  type AgyPluginCleanupReminder,
+  collectMissingMcpEnvVars,
+  type DetachCompanyHubOptions,
+  type DetachCompanyHubResult,
+  type DetachedCompanyProject,
+  detachCompanyHub,
   type HubInitResult,
   type HubRestoreResult,
   type InitHubOptions,
   initHub,
+  type MissingMcpEnvVar,
   type RestoreHubOptions,
   restoreHub,
 } from './hub-init.js';
 export {
+  assertPathInsideHubDir,
+  type LoadedGlobalProfile,
   type LoadedProfileNode,
   listMarkdownFiles,
   loadCustomTargets,
+  loadGlobalProfile,
   loadHubManifest,
   loadMachineConfig,
   loadMcpRegistry,
@@ -37,10 +47,19 @@ export {
   removeProject,
 } from './project-manager.js';
 export {
+  collectProfileRules,
+  hubDirOf,
+  type InheritedSystemAudit,
   type ResolvedAgentRef,
   type ResolvedProjectConfig,
   type ResolvedSkillRef,
+  type ResolvedSystemConfig,
   type RuleSegment,
   resolveProject,
+  resolveSystem,
 } from './resolver.js';
-export { type DetectedStack, detectProjectStack } from './stack-detector.js';
+export {
+  type DetectedStack,
+  detectProjectStack,
+  type ProjectTechSignals,
+} from './stack-detector.js';

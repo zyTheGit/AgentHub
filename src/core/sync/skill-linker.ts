@@ -25,6 +25,13 @@ export interface SkillLinkResult {
   readonly reason?: string;
 }
 
+export interface ManagedSkillInspection {
+  readonly managed: boolean;
+  readonly kind: 'missing' | 'symlink' | 'copy' | 'unmanaged';
+  readonly linkTarget?: string;
+  readonly reason?: string;
+}
+
 interface SkillManifest {
   readonly version: 1;
   readonly skillName: string;
@@ -42,6 +49,22 @@ async function isDirectory(dirPath: string): Promise<boolean> {
   }
 }
 
+function normalizeLinkTarget(rawTarget: string, baseDir: string): string {
+  const stripped = rawTarget.replace(/^\\\\\?\\/, '');
+  return path.resolve(baseDir, stripped);
+}
+
+function isPathInsideAny(candidatePath: string, roots: readonly string[]): boolean {
+  const candidateKey = pathIdentityKey(candidatePath).replace(/\/+$/, '');
+  for (const root of roots) {
+    const rootKey = pathIdentityKey(root).replace(/\/+$/, '');
+    if (candidateKey === rootKey || candidateKey.startsWith(`${rootKey}/`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 async function inspectExistingTarget(
   dst: string,
 ): Promise<{ kind: 'missing' } | { kind: 'symlink'; target: string } | { kind: 'other' }> {
@@ -49,8 +72,7 @@ async function inspectExistingTarget(
     const stat = await fs.lstat(dst);
     if (stat.isSymbolicLink()) {
       const rawTarget = await fs.readlink(dst);
-      const resolvedTarget = path.resolve(path.dirname(dst), rawTarget);
-      return { kind: 'symlink', target: resolvedTarget };
+      return { kind: 'symlink', target: normalizeLinkTarget(rawTarget, path.dirname(dst)) };
     }
     return { kind: 'other' };
   } catch (err) {
@@ -58,6 +80,107 @@ async function inspectExistingTarget(
       return { kind: 'missing' };
     }
     throw err;
+  }
+}
+
+/**
+ * 特征校验目标 Skill 目录是否由 AgentHub 托管：
+ * - Junction/Symlink：若提供 hubRoots，必须指向 hubRoots 之内；
+ * - 实体副本目录：必须包含合法的 `.agenthub-skill-manifest.json`（若提供 hubRoots，则校验 sourceDir 归属）。
+ */
+export async function inspectManagedSkillTarget(
+  dst: string,
+  hubRoots?: readonly string[],
+): Promise<ManagedSkillInspection> {
+  const roots = hubRoots?.filter((r) => r.trim() !== '');
+  let st: Awaited<ReturnType<typeof fs.lstat>>;
+  try {
+    st = await fs.lstat(dst);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { managed: false, kind: 'missing' };
+    }
+    throw err;
+  }
+
+  if (st.isSymbolicLink()) {
+    try {
+      const rawTarget = await fs.readlink(dst);
+      const resolvedTarget = normalizeLinkTarget(rawTarget, path.dirname(dst));
+      if (!roots || roots.length === 0 || isPathInsideAny(resolvedTarget, roots)) {
+        return {
+          managed: true,
+          kind: 'symlink',
+          linkTarget: resolvedTarget,
+          reason: 'Junction/Symlink 指向 AgentHub 源码目录',
+        };
+      }
+      return { managed: false, kind: 'unmanaged', linkTarget: resolvedTarget };
+    } catch {
+      return { managed: false, kind: 'unmanaged' };
+    }
+  }
+
+  if (st.isDirectory()) {
+    const manifestRaw = await readTextIfExists(path.join(dst, SKILL_MANIFEST_FILE));
+    if (!manifestRaw) {
+      return { managed: false, kind: 'unmanaged' };
+    }
+    try {
+      const parsed = JSON.parse(manifestRaw) as { version?: unknown; sourceDir?: unknown };
+      if (parsed.version !== 1 || typeof parsed.sourceDir !== 'string') {
+        return { managed: false, kind: 'unmanaged' };
+      }
+      if (!roots || roots.length === 0 || isPathInsideAny(parsed.sourceDir, roots)) {
+        return {
+          managed: true,
+          kind: 'copy',
+          linkTarget: parsed.sourceDir,
+          reason: `目录包含托管清单 ${SKILL_MANIFEST_FILE}`,
+        };
+      }
+    } catch {
+      return { managed: false, kind: 'unmanaged' };
+    }
+  }
+
+  return { managed: false, kind: 'unmanaged' };
+}
+
+/**
+ * 安全移除单个托管 Skill（绝不穿透删除 Hub 源码目录，也绝不误删非托管目录）。
+ */
+export async function removeManagedSkillTarget(
+  dst: string,
+  opts: { readonly hubRoots?: readonly string[]; readonly dryRun?: boolean } = {},
+): Promise<{ readonly removed: boolean; readonly inspection: ManagedSkillInspection }> {
+  const inspection = await inspectManagedSkillTarget(dst, opts.hubRoots);
+  if (!inspection.managed) {
+    return { removed: false, inspection };
+  }
+  if (opts.dryRun) {
+    return { removed: true, inspection };
+  }
+
+  if (inspection.kind === 'symlink') {
+    try {
+      await fs.unlink(dst);
+      return { removed: true, inspection };
+    } catch {
+      try {
+        await fs.rmdir(dst);
+        return { removed: true, inspection };
+      } catch {
+        return { removed: false, inspection };
+      }
+    }
+  }
+
+  try {
+    await fs.rm(dst, { recursive: true, force: true });
+    return { removed: true, inspection };
+  } catch {
+    return { removed: false, inspection };
   }
 }
 
@@ -143,7 +266,9 @@ async function copySkillWithManifest(
     };
   }
 
-  if (existing.kind !== 'missing') {
+  if (existing.kind === 'symlink') {
+    await fs.unlink(dst).catch(() => fs.rmdir(dst));
+  } else if (existing.kind === 'other') {
     await fs.rm(dst, { recursive: true, force: true });
   }
   await ensureDir(path.dirname(dst));
@@ -198,6 +323,19 @@ async function linkSingleSkill(
     };
   }
 
+  if (existing.kind === 'other') {
+    const manifest = await buildSkillManifest(skill);
+    if (await hasMatchingManifest(dst, manifest.rootHash)) {
+      return {
+        skillName: skill.name,
+        sourceDir: skill.sourceDir,
+        targetDir: dst,
+        mode: 'copy',
+        action: 'unchanged',
+      };
+    }
+  }
+
   if (dryRun) {
     return {
       skillName: skill.name,
@@ -217,10 +355,16 @@ async function linkSingleSkill(
       const tmpLink = `${dst}.tmp-link-${Date.now()}`;
       try {
         await fs.symlink(skill.sourceDir, tmpLink, linkType);
-        await fs.rm(dst, { recursive: true, force: true });
+        if (existing.kind === 'symlink') {
+          await fs.unlink(dst).catch(() => fs.rmdir(dst));
+        } else {
+          await fs.rm(dst, { recursive: true, force: true });
+        }
         await fs.rename(tmpLink, dst);
       } catch (innerErr) {
-        await fs.rm(tmpLink, { recursive: true, force: true }).catch(() => {});
+        await fs
+          .unlink(tmpLink)
+          .catch(() => fs.rm(tmpLink, { recursive: true, force: true }).catch(() => {}));
         throw innerErr;
       }
     }

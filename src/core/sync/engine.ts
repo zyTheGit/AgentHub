@@ -1,180 +1,112 @@
-import { readdir, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { normalizeLf, readTextIfExists, writeTextAtomic } from '../../infra/fsutil.js';
+import { pathIdentityKey, readTextIfExists, writeTextAtomic } from '../../infra/fsutil.js';
 import { withDirLock } from '../../infra/lock.js';
-import type { CustomTargetDefinition, TargetId } from '../../schema/index.js';
-import { extractManagedBlock, sha256, upsertManagedBlock } from '../markers.js';
+import type { HubKind, TargetId } from '../../schema/index.js';
+import { AgentHubError, EXIT_CODES } from '../errors.js';
 import { getHubPaths } from '../sot/home.js';
-import { loadCustomTargets, loadMachineConfig, loadMcpRegistry } from '../sot/loader.js';
-import { type ResolvedSkillRef, resolveProject } from '../sot/resolver.js';
+import { loadCustomTargets, loadMachineConfig } from '../sot/loader.js';
+import { type ResolvedSkillRef, resolveProject, resolveSystem } from '../sot/resolver.js';
 import { upsertGitExclude } from './exclude.js';
-import { projectMcpConfigs } from './mcp-matrix.js';
-import { buildProjectFiles } from './projectors.js';
+import {
+  buildManifestFromProjection,
+  diffManifest,
+  getManifestPath,
+  loadManifest,
+  saveManifest,
+} from './manifest.js';
+import { planProjectMcpProjections } from './mcp-matrix.js';
+import { buildSystemRulesMarkdownBody, planProjectProjections } from './projectors.js';
 import { linkSkills, type SkillLinkResult } from './skill-linker.js';
-import type { ProjectedFile } from './types.js';
+import {
+  applyManifestDiffCleanup,
+  type CleanupSnapshot,
+  rollbackCleanupSnapshots,
+} from './stale-cleaner.js';
+import {
+  detectSystemDrift,
+  evaluateRuleBudgets,
+  executeSyncSystem,
+  loadFingerprints,
+  type PreparedWrite,
+  partitionFoldedStaleJsonKeys,
+  prepareProjectedWrite,
+  splitManifestDiffForFoldedJson,
+  syncGlobal,
+  syncSystem,
+} from './system-sync.js';
+import {
+  createTargetRegistry,
+  resolveProjectMcpRelPath,
+  type TargetRegistry,
+} from './target-registry.js';
+import type { ProjectedFile, SyncNotice, SyncOptions, SyncReport } from './types.js';
 
-export interface SyncOptions {
-  readonly dryRun?: boolean;
-  readonly force?: boolean;
-  readonly globalOnly?: boolean;
+export { syncGlobal, syncSystem };
+export type { SyncOptions, SyncReport };
+
+export interface SyncAllResult {
+  readonly systemReport: SyncReport;
+  readonly projectReports: SyncReport[];
 }
 
-export interface SyncReport {
-  readonly scope: 'project' | 'global';
-  readonly projectName?: string;
-  readonly projectPath?: string;
-  readonly dryRun: boolean;
-  readonly writtenFiles: string[];
-  readonly skippedFiles: string[];
-  readonly skillResults: SkillLinkResult[];
-  readonly excludeUpdated: boolean;
-  readonly durationMs: number;
+function isInsideDir(candidatePath: string, rootDir: string): boolean {
+  const rootKey = pathIdentityKey(rootDir).replace(/\/+$/, '');
+  const candKey = pathIdentityKey(candidatePath).replace(/\/+$/, '');
+  return candKey === rootKey || candKey.startsWith(`${rootKey}/`);
 }
 
-interface FileSnapshot {
-  readonly filePath: string;
-  readonly existed: boolean;
-  readonly previousContent: string | undefined;
-}
-
-interface PreparedWrite {
-  readonly filePath: string;
-  readonly relativePath?: string;
-  readonly nextContent: string;
-  readonly changed: boolean;
-  readonly managedHash?: string;
-}
-
-async function loadFingerprints(fingerprintPath: string): Promise<Record<string, string>> {
-  const raw = await readTextIfExists(fingerprintPath);
-  if (!raw) {
-    return {};
+function assertCompanyWritesInsideProject(
+  candidatePath: string,
+  projectPath: string,
+  hub: HubKind,
+  label: string,
+): void {
+  if (hub !== 'company') {
+    return;
   }
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, string>;
-    }
-  } catch {
-    // 指纹文件损坏时视为无历史记录
-  }
-  return {};
-}
-
-async function prepareWrite(
-  file: ProjectedFile,
-  fingerprints: Record<string, string>,
-  force: boolean,
-): Promise<PreparedWrite> {
-  const existing = await readTextIfExists(file.filePath);
-
-  if (file.strategy === 'managed-block') {
-    const fpKey = file.relativePath ?? file.filePath;
-    const expectedHash = fingerprints[fpKey];
-    const existingBlock = existing !== undefined ? extractManagedBlock(existing) : undefined;
-    const nextContent = upsertManagedBlock(existing ?? '', file.content, {
-      force,
-      ...(existingBlock?.found && expectedHash !== undefined ? { expectedHash } : {}),
-    });
-    const changed = existing === undefined || normalizeLf(nextContent) !== normalizeLf(existing);
-    const trimmedBody = file.content.replace(/^\r?\n+/, '').replace(/\r?\n+$/, '');
-    return {
-      filePath: file.filePath,
-      ...(file.relativePath ? { relativePath: file.relativePath } : {}),
-      nextContent,
-      changed,
-      managedHash: sha256(trimmedBody),
-    };
-  }
-
-  const changed = existing === undefined || normalizeLf(file.content) !== normalizeLf(existing);
-  return {
-    filePath: file.filePath,
-    ...(file.relativePath ? { relativePath: file.relativePath } : {}),
-    nextContent: file.content,
-    changed,
-  };
-}
-
-async function captureSnapshot(filePath: string): Promise<FileSnapshot> {
-  const previousContent = await readTextIfExists(filePath);
-  return {
-    filePath,
-    existed: previousContent !== undefined,
-    previousContent,
-  };
-}
-
-async function rollbackSnapshots(snapshots: FileSnapshot[]): Promise<void> {
-  const { unlink } = await import('node:fs/promises');
-  for (let i = snapshots.length - 1; i >= 0; i -= 1) {
-    const snap = snapshots[i];
-    if (!snap) {
-      continue;
-    }
-    try {
-      if (snap.existed && snap.previousContent !== undefined) {
-        await writeTextAtomic(snap.filePath, snap.previousContent);
-      } else if (!snap.existed) {
-        await unlink(snap.filePath);
-      }
-    } catch {
-      // 回滚阶段尽力恢复每个文件
-    }
+  if (!isInsideDir(candidatePath, projectPath)) {
+    throw new AgentHubError(
+      'ISOLATION_VIOLATION',
+      `域隔离阻断：company 项目禁止向项目目录外写入 ${label} (${candidatePath} 不在 ${projectPath} 内)`,
+      EXIT_CODES.ERROR,
+    );
   }
 }
 
 function collectProjectSkillDirs(
   projectPath: string,
-  targets: TargetId[],
-  customTargets?: Record<string, CustomTargetDefinition>,
+  targets: readonly TargetId[],
+  registry: TargetRegistry,
+  hub: HubKind,
 ): string[] {
-  const dirs = new Set<string>();
-  const targetSet = new Set<TargetId>(targets);
-  if (targetSet.has('claude')) {
-    dirs.add(path.join(projectPath, '.claude', 'skills'));
-  }
-  if (targetSet.has('codex') || targetSet.has('pi') || targetSet.has('agy')) {
-    dirs.add(path.join(projectPath, '.agents', 'skills'));
-  }
-  if (targetSet.has('qoder')) {
-    dirs.add(path.join(projectPath, '.qoder', 'skills'));
-  }
-  if (customTargets) {
-    for (const [name, def] of Object.entries(customTargets)) {
-      if (targetSet.has(name) && def.skills_dir) {
-        dirs.add(path.join(projectPath, def.skills_dir));
-      }
-    }
-  }
-  return [...dirs];
-}
-
-function collectGlobalSkillDirs(targets: TargetId[]): string[] {
-  const home = os.homedir();
   const dirs: string[] = [];
-  const targetSet = new Set<TargetId>(targets);
-  if (targetSet.has('claude')) {
-    dirs.push(path.join(home, '.claude', 'skills'));
-  }
-  if (targetSet.has('codex') || targetSet.has('pi') || targetSet.has('agy')) {
-    dirs.push(path.join(home, '.agents', 'skills'));
-  }
-  if (targetSet.has('agy')) {
-    dirs.push(path.join(home, '.gemini', 'config', 'skills'));
-  }
-  if (targetSet.has('qoder')) {
-    dirs.push(path.join(home, '.qoder', 'skills'));
+  const seen = new Set<string>();
+  for (const desc of registry.resolveMany(targets)) {
+    if (!desc.project.skillsDir) {
+      continue;
+    }
+    const absDir = path.join(projectPath, desc.project.skillsDir);
+    assertCompanyWritesInsideProject(
+      absDir,
+      projectPath,
+      hub,
+      `Skills 目录 (${desc.project.skillsDir})`,
+    );
+    const key = pathIdentityKey(absDir);
+    if (!seen.has(key)) {
+      seen.add(key);
+      dirs.push(absDir);
+    }
   }
   return dirs;
 }
 
 function collectExcludeEntries(
-  files: ProjectedFile[],
-  skills: ResolvedSkillRef[],
-  targets: TargetId[],
-  customTargets?: Record<string, CustomTargetDefinition>,
+  files: readonly ProjectedFile[],
+  skills: readonly ResolvedSkillRef[],
+  targets: readonly TargetId[],
+  registry: TargetRegistry,
 ): string[] {
   const entries: string[] = [];
   for (const file of files) {
@@ -182,115 +114,171 @@ function collectExcludeEntries(
       entries.push(file.relativePath);
     }
   }
-  const targetSet = new Set<TargetId>(targets);
-  for (const skill of skills) {
-    if (targetSet.has('claude')) {
-      entries.push(`.claude/skills/${skill.name}`);
+  for (const desc of registry.resolveMany(targets)) {
+    if (!desc.project.skillsDir) {
+      continue;
     }
-    if (targetSet.has('codex') || targetSet.has('pi') || targetSet.has('agy')) {
-      entries.push(`.agents/skills/${skill.name}`);
-    }
-    if (targetSet.has('qoder')) {
-      entries.push(`.qoder/skills/${skill.name}`);
-    }
-    if (customTargets) {
-      for (const [name, def] of Object.entries(customTargets)) {
-        if (targetSet.has(name) && def.skills_dir) {
-          const cleanDir = def.skills_dir.replaceAll('\\', '/').replace(/\/+$/, '');
-          entries.push(`${cleanDir}/${skill.name}`);
-        }
-      }
+    const cleanDir = desc.project.skillsDir.replaceAll('\\', '/').replace(/\/+$/, '');
+    for (const skill of skills) {
+      entries.push(`${cleanDir}/${skill.name}`);
     }
   }
   return entries;
-}
-
-async function applyTransactionalWrites(
-  prepared: PreparedWrite[],
-  fingerprints: Record<string, string>,
-  fingerprintPath: string,
-  extraSnapshotPaths: string[],
-  onAfterWrites: () => Promise<void>,
-): Promise<void> {
-  const snapshots: FileSnapshot[] = [];
-  const changedWrites = prepared.filter((w) => w.changed);
-
-  for (const item of changedWrites) {
-    snapshots.push(await captureSnapshot(item.filePath));
-  }
-  for (const extraPath of extraSnapshotPaths) {
-    snapshots.push(await captureSnapshot(extraPath));
-  }
-
-  try {
-    for (const item of changedWrites) {
-      await writeTextAtomic(item.filePath, item.nextContent);
-    }
-    await onAfterWrites();
-
-    const nextFingerprints: Record<string, string> = { ...fingerprints };
-    for (const item of prepared) {
-      if (item.managedHash !== undefined) {
-        const fpKey = item.relativePath ?? item.filePath;
-        nextFingerprints[fpKey] = item.managedHash;
-      }
-    }
-    await writeTextAtomic(fingerprintPath, `${JSON.stringify(nextFingerprints, null, 2)}\n`);
-  } catch (err) {
-    await rollbackSnapshots(snapshots);
-    throw err;
-  }
 }
 
 async function executeSyncProject(
   homeDir: string,
   projectName: string,
   opts: SyncOptions,
+  checkSystemDrift: boolean,
 ): Promise<SyncReport> {
   const startedAt = Date.now();
   const dryRun = opts.dryRun ?? false;
   const force = opts.force ?? false;
   const globalOnly = opts.globalOnly ?? false;
+  const userHome = opts.userHomeDir ?? os.homedir();
   const paths = getHubPaths(homeDir);
+
   const customTargetsRegistry = await loadCustomTargets(homeDir);
+  const registry = createTargetRegistry({
+    customTargets: customTargetsRegistry.targets,
+    userHomeDir: userHome,
+  });
 
   const resolved = await resolveProject(homeDir, projectName);
-  const projectFiles = globalOnly ? [] : buildProjectFiles(resolved, customTargetsRegistry.targets);
-  const mcpFiles = await projectMcpConfigs(
-    resolved.mcpServers,
-    resolved.projectPath,
-    resolved.targets,
-    { dryRun: true, globalOnly, customTargets: customTargetsRegistry.targets },
+  const system = await resolveSystem(homeDir);
+  const systemAlwaysOnBody =
+    system.ruleSegments.length > 0 ? buildSystemRulesMarkdownBody(system) : '';
+
+  const notices: SyncNotice[] = [];
+  const manifestPath = getManifestPath(homeDir, 'project', projectName);
+  const prevManifest = await loadManifest(manifestPath);
+
+  const rulePlan = globalOnly
+    ? { files: [] as ProjectedFile[], notices: [] as SyncNotice[], alwaysOnBody: '' }
+    : planProjectProjections(resolved, registry);
+  notices.push(...rulePlan.notices);
+
+  // 计算本次项目 MCP 将继续写入的共享 JSON 文件与目标键，以便折叠就地清理旧键
+  const enabledMcpNames = new Set(
+    Object.entries(resolved.mcpServers)
+      .filter(([, cfg]) => cfg.enabled !== false)
+      .map(([name]) => name),
   );
-  const allProjected = [...projectFiles, ...mcpFiles];
+  const activeJsonTargets = new Map<string, ReadonlySet<string>>();
+  if (!globalOnly && enabledMcpNames.size > 0) {
+    for (const desc of registry.resolveMany(resolved.targets)) {
+      const mcp = desc.project.mcp;
+      if (!mcp || mcp.strategy !== 'json-merge-managed') {
+        continue;
+      }
+      const relPath = resolveProjectMcpRelPath(mcp, resolved.gitExclude);
+      const absPath = path.resolve(resolved.projectPath, relPath);
+      activeJsonTargets.set(`${pathIdentityKey(absPath)}::${mcp.rootKey}`, enabledMcpNames);
+    }
+  }
+
+  const { staleKeysByFile, foldedKeyComposites } = partitionFoldedStaleJsonKeys(
+    prevManifest,
+    activeJsonTargets,
+  );
+
+  const mcpPlan = globalOnly
+    ? { files: [] as ProjectedFile[], notices: [] as SyncNotice[], agyPluginGuides: [] }
+    : await planProjectMcpProjections(
+        resolved.mcpServers,
+        resolved.projectPath,
+        resolved.targets,
+        registry,
+        {
+          hub: resolved.hub,
+          projectName: resolved.projectName,
+          gitExclude: resolved.gitExclude,
+          staleKeysByFile,
+        },
+      );
+  notices.push(...mcpPlan.notices);
+
+  const allProjected: ProjectedFile[] = [];
+  const seenFiles = new Set<string>();
+  for (const file of [...rulePlan.files, ...mcpPlan.files]) {
+    assertCompanyWritesInsideProject(
+      file.filePath,
+      resolved.projectPath,
+      resolved.hub,
+      file.relativePath ?? file.filePath,
+    );
+    const key = pathIdentityKey(file.filePath);
+    if (!seenFiles.has(key)) {
+      seenFiles.add(key);
+      allProjected.push(file);
+    }
+  }
 
   const fingerprintPath = path.join(paths.stateDir, 'fingerprints', `${projectName}.json`);
   const fingerprints = await loadFingerprints(fingerprintPath);
   const prepared: PreparedWrite[] = [];
+  const blockHashes = new Map<string, string>();
   for (const file of allProjected) {
-    prepared.push(await prepareWrite(file, fingerprints, force));
+    const item = await prepareProjectedWrite(file, fingerprints, force);
+    prepared.push(item);
+    if (item.managedHash !== undefined) {
+      blockHashes.set(pathIdentityKey(file.filePath), item.managedHash);
+    }
   }
+
+  const budget = evaluateRuleBudgets(prepared, {
+    projectName: resolved.projectName,
+    systemAlwaysOnBody,
+    projectAlwaysOnBody: rulePlan.alwaysOnBody,
+    force,
+    notices,
+  });
+
+  const skillDirs = globalOnly
+    ? []
+    : collectProjectSkillDirs(resolved.projectPath, resolved.targets, registry, resolved.hub);
+  const plannedSkillLinks: string[] = [];
+  for (const dir of skillDirs) {
+    for (const skill of resolved.skills) {
+      plannedSkillLinks.push(path.join(dir, skill.name));
+    }
+  }
+
+  const nextManifest = buildManifestFromProjection({
+    scope: 'project',
+    projectName: resolved.projectName,
+    projectPath: resolved.projectPath,
+    projectedFiles: allProjected,
+    blockHashes,
+    skillLinks: plannedSkillLinks,
+  });
+  const rawDiff = diffManifest(prevManifest, nextManifest);
+  const { remainingDiff, foldedJsonKeys } = splitManifestDiffForFoldedJson(
+    rawDiff,
+    foldedKeyComposites,
+  );
+
+  const excludeEntries =
+    !globalOnly && resolved.gitExclude
+      ? collectExcludeEntries(allProjected, resolved.skills, resolved.targets, registry)
+      : [];
 
   const writtenFiles = prepared.filter((w) => w.changed).map((w) => w.filePath);
   const skippedFiles = prepared.filter((w) => !w.changed).map((w) => w.filePath);
-  const skillDirs = globalOnly
-    ? []
-    : collectProjectSkillDirs(
-        resolved.projectPath,
-        resolved.targets,
-        customTargetsRegistry.targets,
-      );
-  const excludeEntries =
-    !globalOnly && resolved.gitExclude
-      ? collectExcludeEntries(
-          allProjected,
-          resolved.skills,
-          resolved.targets,
-          customTargetsRegistry.targets,
-        )
-      : [];
+  const hubRoots = [paths.personalDir, paths.companyDir];
+  const systemDriftDetected = checkSystemDrift
+    ? await detectSystemDrift(homeDir, { userHomeDir: userHome })
+    : undefined;
 
   if (dryRun) {
+    const removedStaleItems = await applyManifestDiffCleanup(remainingDiff, {
+      rootDir: resolved.projectPath,
+      projectPath: resolved.projectPath,
+      hubRoots,
+      dryRun: true,
+      foldedJsonKeys,
+    });
     const excludePreview =
       !globalOnly && resolved.gitExclude
         ? await upsertGitExclude(resolved.projectPath, excludeEntries, { dryRun: true })
@@ -298,6 +286,7 @@ async function executeSyncProject(
     const skillResults = globalOnly
       ? []
       : await linkSkills(resolved.skills, skillDirs, resolved.skillLinkMode, { dryRun: true });
+
     return {
       scope: 'project',
       projectName: resolved.projectName,
@@ -308,31 +297,82 @@ async function executeSyncProject(
       skillResults,
       excludeUpdated: excludePreview.updated,
       durationMs: Date.now() - startedAt,
+      deduplicatedSkills: resolved.deduplicatedSkills.map((s) => s.name),
+      deduplicatedMcpServers: [...resolved.deduplicatedMcpServers],
+      removedStaleItems,
+      notices,
+      agyPluginGuides: mcpPlan.agyPluginGuides,
+      budget,
+      ...(systemDriftDetected !== undefined ? { systemDriftDetected } : {}),
     };
   }
 
+  const snapshots: CleanupSnapshot[] = [];
+  const changedWrites = prepared.filter((w) => w.changed);
+  const excludePath = path.join(resolved.projectPath, '.git', 'info', 'exclude');
   let excludeUpdated = false;
   let skillResults: SkillLinkResult[] = [];
-  const excludePath = path.join(resolved.projectPath, '.git', 'info', 'exclude');
-  const extraSnapshots = !globalOnly && resolved.gitExclude ? [excludePath] : [];
+  let removedStaleItems = [];
 
-  await applyTransactionalWrites(
-    prepared,
-    fingerprints,
-    fingerprintPath,
-    extraSnapshots,
-    async () => {
-      if (!globalOnly && resolved.gitExclude) {
-        const res = await upsertGitExclude(resolved.projectPath, excludeEntries, { dryRun: false });
-        excludeUpdated = res.updated;
+  try {
+    // 严格顺序 1：先删差集旧产物 / 旧 Junction / 旧托管键
+    removedStaleItems = await applyManifestDiffCleanup(remainingDiff, {
+      rootDir: resolved.projectPath,
+      projectPath: resolved.projectPath,
+      hubRoots,
+      dryRun: false,
+      snapshots,
+      foldedJsonKeys,
+    });
+
+    // 严格顺序 2：再写入新投影与 Skills 链接
+    for (const item of changedWrites) {
+      const prev = await readTextIfExists(item.filePath);
+      snapshots.push({
+        kind: 'file',
+        filePath: item.filePath,
+        existed: prev !== undefined,
+        previousContent: prev,
+      });
+    }
+    if (!globalOnly && resolved.gitExclude) {
+      const prevExclude = await readTextIfExists(excludePath);
+      snapshots.push({
+        kind: 'file',
+        filePath: excludePath,
+        existed: prevExclude !== undefined,
+        previousContent: prevExclude,
+      });
+    }
+
+    for (const item of changedWrites) {
+      await writeTextAtomic(item.filePath, item.nextContent);
+    }
+    if (!globalOnly) {
+      skillResults = await linkSkills(resolved.skills, skillDirs, resolved.skillLinkMode, {
+        dryRun: false,
+      });
+    }
+
+    // 严格顺序 3：最后更新并收缩 .git/info/exclude
+    if (!globalOnly && resolved.gitExclude) {
+      const res = await upsertGitExclude(resolved.projectPath, excludeEntries, { dryRun: false });
+      excludeUpdated = res.updated;
+    }
+
+    // 持久化最新指纹与 Manifest
+    const nextFingerprints: Record<string, string> = {};
+    for (const item of prepared) {
+      if (item.managedHash !== undefined) {
+        nextFingerprints[item.relativePath ?? item.filePath] = item.managedHash;
       }
-      if (!globalOnly) {
-        skillResults = await linkSkills(resolved.skills, skillDirs, resolved.skillLinkMode, {
-          dryRun: false,
-        });
-      }
-    },
-  );
+    }
+    await writeTextAtomic(fingerprintPath, `${JSON.stringify(nextFingerprints, null, 2)}\n`);
+    await saveManifest(manifestPath, nextManifest);
+  } catch (err) {
+    await rollbackCleanupSnapshots(snapshots);
+    throw err;
+  }
 
   return {
     scope: 'project',
@@ -344,113 +384,69 @@ async function executeSyncProject(
     skillResults,
     excludeUpdated,
     durationMs: Date.now() - startedAt,
+    deduplicatedSkills: resolved.deduplicatedSkills.map((s) => s.name),
+    deduplicatedMcpServers: [...resolved.deduplicatedMcpServers],
+    removedStaleItems,
+    notices,
+    agyPluginGuides: mcpPlan.agyPluginGuides,
+    budget,
+    ...(systemDriftDetected !== undefined ? { systemDriftDetected } : {}),
   };
 }
 
-/** 事务化同步单个纳管项目（带目录锁、指纹冲突校验与异常回滚）。 */
+/** 事务化同步单个纳管项目（带目录锁、精确 GC、预算校验、指纹冲突校验与异常回滚）。 */
 export async function syncProject(
   homeDir: string,
   projectName: string,
   opts: SyncOptions = {},
 ): Promise<SyncReport> {
+  if (opts.dryRun) {
+    return executeSyncProject(homeDir, projectName, opts, true);
+  }
   const paths = getHubPaths(homeDir);
   const lockDir = path.join(paths.stateDir, 'sync.lock');
-  return withDirLock(lockDir, () => executeSyncProject(homeDir, projectName, opts));
+  return withDirLock(lockDir, () => executeSyncProject(homeDir, projectName, opts, true));
 }
 
-/** 事务化同步 machine.local.yaml 中全部纳管项目。 */
+/** 事务化批量同步 machine.local.yaml 中全部纳管项目（不触碰系统级主目录）。 */
 export async function syncAllProjects(
   homeDir: string,
   opts: SyncOptions = {},
 ): Promise<SyncReport[]> {
   const paths = getHubPaths(homeDir);
-  const lockDir = path.join(paths.stateDir, 'sync.lock');
-  return withDirLock(lockDir, async () => {
+  const run = async (): Promise<SyncReport[]> => {
     const machine = await loadMachineConfig(paths.machineConfigPath);
     const reports: SyncReport[] = [];
     for (const projectName of Object.keys(machine.projects).sort((a, b) => a.localeCompare(b))) {
-      reports.push(await executeSyncProject(homeDir, projectName, opts));
+      reports.push(await executeSyncProject(homeDir, projectName, opts, false));
     }
     return reports;
-  });
-}
-
-async function listPersonalSkills(personalDir: string): Promise<ResolvedSkillRef[]> {
-  const skillsDir = path.join(personalDir, 'skills');
-  try {
-    const entries = await readdir(skillsDir, { withFileTypes: true });
-    const refs: ResolvedSkillRef[] = [];
-    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      const fullDir = path.join(skillsDir, entry.name);
-      const st = await stat(fullDir);
-      if (st.isDirectory()) {
-        refs.push({ name: entry.name, sourceHub: 'personal', sourceDir: fullDir });
-      }
-    }
-    return refs;
-  } catch {
-    return [];
+  };
+  if (opts.dryRun) {
+    return run();
   }
+  const lockDir = path.join(paths.stateDir, 'sync.lock');
+  return withDirLock(lockDir, run);
 }
 
-/** 同步个人全局 MCP 与通用 Skills 到本机全局客户端目录。 */
-export async function syncGlobal(homeDir: string, opts: SyncOptions = {}): Promise<SyncReport> {
-  const startedAt = Date.now();
-  const dryRun = opts.dryRun ?? false;
-  const force = opts.force ?? false;
+/** 事务化先同步系统级（System Scope），再依次同步全部纳管项目（供 `ahub sync` / `--all` 使用）。 */
+export async function syncSystemAndAllProjects(
+  homeDir: string,
+  opts: SyncOptions = {},
+): Promise<SyncAllResult> {
   const paths = getHubPaths(homeDir);
-  const lockDir = path.join(paths.stateDir, 'sync.lock');
-
-  return withDirLock(lockDir, async () => {
+  const run = async (): Promise<SyncAllResult> => {
+    const systemReport = await executeSyncSystem(homeDir, opts);
     const machine = await loadMachineConfig(paths.machineConfigPath);
-    const globalTargets = Array.isArray(machine.targets) ? machine.targets : machine.targets.global;
-
-    const globalMcp = await loadMcpRegistry(path.join(paths.personalDir, 'global', 'mcp.yaml'));
-    const mcpFiles = await projectMcpConfigs(globalMcp.servers, homeDir, globalTargets, {
-      dryRun: true,
-      globalOnly: true,
-    });
-
-    const fingerprintPath = path.join(paths.stateDir, 'fingerprints', '__global__.json');
-    const fingerprints = await loadFingerprints(fingerprintPath);
-    const prepared: PreparedWrite[] = [];
-    for (const file of mcpFiles) {
-      prepared.push(await prepareWrite(file, fingerprints, force));
+    const projectReports: SyncReport[] = [];
+    for (const projectName of Object.keys(machine.projects).sort((a, b) => a.localeCompare(b))) {
+      projectReports.push(await executeSyncProject(homeDir, projectName, opts, false));
     }
-
-    const skills = await listPersonalSkills(paths.personalDir);
-    const skillDirs = collectGlobalSkillDirs(globalTargets);
-
-    if (dryRun) {
-      const skillResults = await linkSkills(skills, skillDirs, machine.skill_link_mode, {
-        dryRun: true,
-      });
-      return {
-        scope: 'global',
-        dryRun: true,
-        writtenFiles: prepared.filter((w) => w.changed).map((w) => w.filePath),
-        skippedFiles: prepared.filter((w) => !w.changed).map((w) => w.filePath),
-        skillResults,
-        excludeUpdated: false,
-        durationMs: Date.now() - startedAt,
-      };
-    }
-
-    let skillResults: SkillLinkResult[] = [];
-    await applyTransactionalWrites(prepared, fingerprints, fingerprintPath, [], async () => {
-      skillResults = await linkSkills(skills, skillDirs, machine.skill_link_mode, {
-        dryRun: false,
-      });
-    });
-
-    return {
-      scope: 'global',
-      dryRun: false,
-      writtenFiles: prepared.filter((w) => w.changed).map((w) => w.filePath),
-      skippedFiles: prepared.filter((w) => !w.changed).map((w) => w.filePath),
-      skillResults,
-      excludeUpdated: false,
-      durationMs: Date.now() - startedAt,
-    };
-  });
+    return { systemReport, projectReports };
+  };
+  if (opts.dryRun) {
+    return run();
+  }
+  const lockDir = path.join(paths.stateDir, 'sync.lock');
+  return withDirLock(lockDir, run);
 }

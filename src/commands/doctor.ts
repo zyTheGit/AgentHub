@@ -12,8 +12,8 @@ export function registerDoctorCommand(program: Command): void {
   program
     .command('doctor [project]')
     .alias('d')
-    .description('健康体检：规则漂移、虚假脚本与配置巡检 (别名: d)')
-    .option('-a, --all', '体检所有项目（默认行为）')
+    .description('健康体检：系统级/项目级漂移、重复注入、预算门禁与域隔离巡检 (别名: d)')
+    .option('-a, --all', '体检系统级配置与所有项目（默认行为）')
     .option('-j, --json', '以标准 JSON 格式输出体检报告')
     .action(async (project: string | undefined, options: DoctorCliOptions, cmd: Command) => {
       const globalOpts = cmd.optsWithGlobals() as { home?: string };
@@ -35,7 +35,7 @@ export function registerDoctorCommand(program: Command): void {
       console.log('='.repeat(80));
 
       if (report.issues.length === 0) {
-        console.log('🎉 完美！未检测到任何健康问题，所有配置与投影均保持最新且一致。');
+        console.log('🎉 完美！未检测到任何健康问题，所有系统级与项目级投影均保持最新且一致。');
       } else {
         for (const issue of report.issues) {
           const prefix =
@@ -44,8 +44,8 @@ export function registerDoctorCommand(program: Command): void {
               : issue.level === 'warn'
                 ? '⚠ [WARN]'
                 : 'ℹ [INFO]';
-          const proj = issue.project ? `[${issue.project}] ` : '';
-          console.log(`${prefix} ${proj}${issue.message}`);
+          const scopeTag = issue.project ? `[${issue.project}] ` : '[System] ';
+          console.log(`${prefix} ${scopeTag}(${issue.code}) ${issue.message}`);
           if (issue.hint) {
             console.log(`   💡 建议: ${issue.hint}`);
           }

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { stringify as stringifyYaml } from 'yaml';
 import { getHubPaths } from '../../src/core/sot/home.js';
 import { resolveProfileChain } from '../../src/core/sot/loader.js';
-import { resolveProject } from '../../src/core/sot/resolver.js';
+import { resolveProject, resolveSystem } from '../../src/core/sot/resolver.js';
 import { detectProjectStack } from '../../src/core/sot/stack-detector.js';
 
 describe('sot-resolver module', () => {
@@ -167,8 +167,8 @@ describe('sot-resolver module', () => {
     });
   });
 
-  describe('resolveProject deterministic 3-layer merge', () => {
-    it('merges Layer 0 (Global) -> Layer 1 (Profile + extends) -> Layer 2 (Overlay)', async () => {
+  describe('resolveSystem & resolveProject dual-scope deterministic merge', () => {
+    it('separates Layer 0 (System) from Layer 1 (Profile + extends) -> Layer 2 (Overlay)', async () => {
       const paths = getHubPaths(tmpHome);
       const projPath = path.join(tmpHome, 'workspace', 'my-web-app');
       await fs.mkdir(projPath, { recursive: true });
@@ -294,7 +294,18 @@ describe('sot-resolver module', () => {
         }),
       );
 
-      // Run resolveProject
+      // Run resolveSystem (Layer 0) & resolveProject (Layer 1 -> Layer 2, orthogonal to System)
+      const system = await resolveSystem(tmpHome);
+      expect(system.hub).toBe('personal');
+      expect(system.ruleSegments).toHaveLength(1);
+      expect(system.ruleSegments[0]).toMatchObject({
+        layer: 'global',
+        name: '00-global.md',
+        source: 'personal:global',
+        activation: 'always',
+      });
+      expect(Object.keys(system.mcpServers)).toEqual(['global-mcp']);
+
       const resolved = await resolveProject(tmpHome, 'my-web-app');
 
       expect(resolved.projectName).toBe('my-web-app');
@@ -305,28 +316,25 @@ describe('sot-resolver module', () => {
       expect(resolved.gitExclude).toBe(true);
       expect(resolved.skillLinkMode).toBe('junction');
 
-      // Check rule segments ordering (Layer 0 -> Layer 1 base -> Layer 1 web -> Layer 2 overlay)
-      expect(resolved.ruleSegments).toHaveLength(4);
+      // Project rule segments contain ONLY Layer 1 base -> Layer 1 web -> Layer 2 overlay (no Layer 0 global)
+      expect(resolved.ruleSegments).toHaveLength(3);
       expect(resolved.ruleSegments[0]).toMatchObject({
-        layer: 'global',
-        name: '00-global.md',
-        source: 'personal:global',
-      });
-      expect(resolved.ruleSegments[1]).toMatchObject({
         layer: 'profile',
         name: '10-base-coding.md',
         source: 'personal:base',
       });
-      expect(resolved.ruleSegments[2]).toMatchObject({
+      expect(resolved.ruleSegments[1]).toMatchObject({
         layer: 'profile',
         name: '20-web-rules.md',
         source: 'personal:web',
       });
-      expect(resolved.ruleSegments[3]).toMatchObject({
+      expect(resolved.ruleSegments[2]).toMatchObject({
         layer: 'overlay',
         name: 'overlay.md',
         source: 'personal:overlays/my-web-app',
       });
+      expect(resolved.inheritedSystem.systemRuleNames).toEqual(['00-global.md']);
+      expect(resolved.inheritedSystem.systemMcpNames).toEqual(['global-mcp']);
 
       // Check skills
       const skillNames = resolved.skills.map((s) => s.name);
@@ -338,12 +346,8 @@ describe('sot-resolver module', () => {
       expect(resolved.agents[0]?.name).toBe('reviewer');
       expect(resolved.agents[0]?.content).toBe('# Code Reviewer Agent Persona');
 
-      // Check MCP servers merged from global + base + extra
-      expect(Object.keys(resolved.mcpServers).sort()).toEqual([
-        'base-mcp',
-        'extra-mcp',
-        'global-mcp',
-      ]);
+      // Check MCP servers merged from base + extra (global-mcp stays in System Scope)
+      expect(Object.keys(resolved.mcpServers).sort()).toEqual(['base-mcp', 'extra-mcp']);
     });
 
     it('enforces isolation when personal project overlay declares hub: company', async () => {

@@ -107,7 +107,12 @@ export async function addProject(
   const detected = await detectProjectStack(normalizedPath);
   const hub = opts.hub ?? detected.hub;
   const profile = opts.profile?.trim() || detected.profile;
-  const targets = opts.targets?.length ? [...opts.targets] : [...DEFAULT_TARGETS];
+  const globalTargets = Array.isArray(machine.targets) ? machine.targets : machine.targets.global;
+  const targets = opts.targets?.length
+    ? [...opts.targets]
+    : globalTargets.length > 0
+      ? [...globalTargets]
+      : [...DEFAULT_TARGETS];
   const gitExclude = opts.gitExclude ?? (hub === 'company' ? true : detected.gitExclude);
 
   const binding: ProjectBinding = {

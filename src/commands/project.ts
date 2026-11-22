@@ -44,7 +44,9 @@ export function registerProjectCommands(program: Command): void {
           `  已在 ${result.binding.hub} Hub 自动创建 overlays/${result.name}/ 覆盖层模版`,
         );
       }
-      console.log(`  提示：运行 "ahub sync ${result.name}" 完成首轮投影`);
+      console.log(
+        `  提示：运行 "ahub sync ${result.name}" 完成项目投影（或 "ahub sync" 同步系统级+全部项目）`,
+      );
     });
 
   projectCmd

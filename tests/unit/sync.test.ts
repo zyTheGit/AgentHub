@@ -246,9 +246,14 @@ describe('sync core module', () => {
       const allTargets: TargetId[] = ['claude', 'codex', 'pi', 'agy', 'qoder', 'trae'];
       const projected = await projectMcpConfigs(servers, projectPath, allTargets, {
         userHomeDir,
+        hub: 'personal',
+        projectName: 'target-project',
+        gitExclude: true,
       });
 
-      expect(projected.length).toBe(6);
+      // claude(.mcp.json) + codex(.codex/config.toml) + pi(.pi/settings.json)
+      // + agy(plugin.json + mcp_config.json) + qoder(.qoder/settings.local.json) + trae(.trae/mcp.json)
+      expect(projected.length).toBe(7);
 
       // 1. claude: .mcp.json (preserves user-custom-server and adds db-query, remote-api)
       const claudeFile = projected.find((p) => p.target === 'claude');
@@ -275,16 +280,32 @@ describe('sync core module', () => {
       const piParsed = JSON.parse(piFile?.content ?? '{}');
       expect(piParsed.mcpServers['db-query']).toBeDefined();
 
-      // 4. agy: userHome/.gemini/config/mcp_config.json
-      const agyFile = projected.find((p) => p.target === 'agy');
-      expect(agyFile).toBeDefined();
-      expect(agyFile?.filePath).toContain('.gemini');
-      const agyParsed = JSON.parse(agyFile?.content ?? '{}');
+      // 4. agy: isolated Workspace Plugin under .agents/plugins/agenthub-proj-*, NEVER writes ~/.gemini
+      const agyFiles = projected.filter((p) => p.target === 'agy');
+      expect(agyFiles).toHaveLength(2);
+      for (const f of agyFiles) {
+        expect(f.filePath).not.toContain('.gemini');
+        expect(f.relativePath).toMatch(
+          /^\.agents\/plugins\/agenthub-proj-target-project-[0-9a-f]{6}\//,
+        );
+      }
+      const agyMcpFile = agyFiles.find((p) => p.filePath.endsWith('mcp_config.json'));
+      expect(agyMcpFile).toBeDefined();
+      const agyParsed = JSON.parse(agyMcpFile?.content ?? '{}');
       expect(agyParsed.mcpServers['db-query']).toBeDefined();
+      expect(agyParsed.mcpServers['db-query'].type).toBeUndefined();
+      // AGY rejects unsupported SSE transport and extracts non-matching env placeholders into variables
+      expect(agyParsed.mcpServers['remote-api']).toBeUndefined();
+      expect(Array.isArray(agyParsed.variables)).toBe(true);
+      expect(agyParsed.variables.map((v: { name: string }) => v.name).sort()).toEqual([
+        'APP_SECRET',
+        'DATABASE_URL',
+      ]);
 
-      // 5. qoder: .qoder/mcp.json
+      // 5. qoder: routes to .qoder/settings.local.json when gitExclude=true
       const qoderFile = projected.find((p) => p.target === 'qoder');
       expect(qoderFile).toBeDefined();
+      expect(qoderFile?.relativePath).toBe('.qoder/settings.local.json');
       const qoderParsed = JSON.parse(qoderFile?.content ?? '{}');
       expect(qoderParsed.mcpServers['remote-api'].type).toBe('sse');
 

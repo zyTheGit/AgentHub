@@ -1,12 +1,15 @@
-import { createHash } from 'node:crypto';
-import { lstat, readdir, readFile, stat } from 'node:fs/promises';
+import { lstat, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { readTextIfExists, stripBom } from '../../infra/fsutil.js';
+import { pathIdentityKey, readTextIfExists } from '../../infra/fsutil.js';
 import type { MachineConfig, ProjectBinding } from '../../schema/index.js';
 import { extractManagedBlock, sha256 } from '../markers.js';
 import type { HubPaths } from '../sot/home.js';
-import { loadMachineConfig } from '../sot/loader.js';
-import { resolveProject } from '../sot/resolver.js';
+import { loadCustomTargets, loadMachineConfig } from '../sot/loader.js';
+import { resolveProject, resolveSystem } from '../sot/resolver.js';
+import { createTargetRegistry, planProjectProjections } from '../sync/index.js';
+import { isDir, readJsonObj } from './checks-budget.js';
+
+export { checkPendingCards, checkPmsElementUiDocs } from './checks-misc.js';
 
 export type DoctorIssueLevel = 'error' | 'warn' | 'info';
 
@@ -30,12 +33,18 @@ export interface DoctorReport {
   };
 }
 
-async function isDirectory(dirPath: string): Promise<boolean> {
-  try {
-    return (await stat(dirPath)).isDirectory();
-  } catch {
-    return false;
+async function readFingerprintMap(fpPath: string): Promise<Record<string, string>> {
+  const obj = await readJsonObj(fpPath);
+  if (!obj) {
+    return {};
   }
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (typeof v === 'string') {
+      out[k] = v;
+    }
+  }
+  return out;
 }
 
 /** 1. 检查 Hub 目录、machine.local.yaml 与纳管项目路径是否存在 */
@@ -46,7 +55,7 @@ export async function checkHubAndProjects(
 ): Promise<{ issues: DoctorIssue[]; machine?: MachineConfig }> {
   const issues: DoctorIssue[] = [];
 
-  if (!(await isDirectory(paths.homeDir))) {
+  if (!(await isDir(paths.homeDir))) {
     issues.push({
       level: 'error',
       code: 'HUB_HOME_NOT_FOUND',
@@ -56,21 +65,12 @@ export async function checkHubAndProjects(
     return { issues };
   }
 
-  if (!(await isDirectory(paths.personalDir))) {
+  if (!(await isDir(paths.personalDir))) {
     issues.push({
       level: 'error',
       code: 'PERSONAL_HUB_NOT_FOUND',
       message: `Personal Hub 目录不存在: ${paths.personalDir}`,
       hint: '请运行 "ahub hub init" 或 "ahub hub restore" 恢复',
-    });
-  }
-
-  if (!(await isDirectory(paths.companyDir))) {
-    issues.push({
-      level: 'warn',
-      code: 'COMPANY_HUB_NOT_FOUND',
-      message: `Company Hub 目录不存在: ${paths.companyDir}`,
-      hint: '若需公司规范与技能，请挂载或创建 company hub 目录',
     });
   }
 
@@ -86,6 +86,25 @@ export async function checkHubAndProjects(
       hint: '请检查 .local/machine.local.yaml 或运行 "ahub hub restore"',
     });
     return { issues };
+  }
+
+  const hasCompanyProjects = Object.values(machine.projects).some((p) => p.hub === 'company');
+  if (!(await isDir(paths.companyDir))) {
+    if (hasCompanyProjects) {
+      issues.push({
+        level: 'error',
+        code: 'COMPANY_HUB_NOT_FOUND',
+        message: `已注册 company 域项目但 Company Hub 目录缺失: ${paths.companyDir}`,
+        hint: '请恢复 company Hub 目录，或运行 "ahub hub detach company" 卸载公司域',
+      });
+    } else if (machine.hubs.company !== undefined) {
+      issues.push({
+        level: 'info',
+        code: 'COMPANY_HUB_NOT_FOUND',
+        message: `Company Hub 目录未挂载（当前以纯个人单库模式运行）: ${paths.companyDir}`,
+        hint: '如已离职可运行 "ahub hub detach company" 清理残留配置',
+      });
+    }
   }
 
   if (projectFilter && !machine.projects[projectFilter]) {
@@ -105,7 +124,7 @@ export async function checkHubAndProjects(
     : machine.projects;
 
   for (const [name, binding] of Object.entries(projectsToCheck)) {
-    if (!binding.path || !(await isDirectory(binding.path))) {
+    if (!binding.path || !(await isDir(binding.path))) {
       issues.push({
         level: 'error',
         code: 'PROJECT_PATH_NOT_FOUND',
@@ -119,14 +138,21 @@ export async function checkHubAndProjects(
   return { issues, machine };
 }
 
-/** 2. 检查已纳管项目的 AGENTS.md 规则漂移与托管块有效性 */
+/** 2. 检查已纳管项目的 AGENTS.md 托管块有效性及真实 SHA-256 内容漂移 */
 export async function checkRuleDrift(
   projects: Record<string, ProjectBinding>,
+  homeDir?: string,
+  userHomeDir?: string,
 ): Promise<DoctorIssue[]> {
   const issues: DoctorIssue[] = [];
+  const customTargets = homeDir ? await loadCustomTargets(homeDir) : { targets: {} };
+  const registry = createTargetRegistry({
+    customTargets: customTargets.targets,
+    userHomeDir,
+  });
 
   for (const [name, binding] of Object.entries(projects)) {
-    if (!binding.path || !(await isDirectory(binding.path))) {
+    if (!binding.path || !(await isDir(binding.path))) {
       continue;
     }
 
@@ -163,6 +189,44 @@ export async function checkRuleDrift(
         message: `项目 "${name}" 的 AGENTS.md 托管块内容为空`,
         hint: `运行 "ahub sync ${name} --force" 重新同步规则`,
       });
+      continue;
+    }
+
+    if (!homeDir) {
+      continue;
+    }
+
+    const fpPath = path.join(homeDir, '.local', 'state', 'fingerprints', `${name}.json`);
+    const fps = await readFingerprintMap(fpPath);
+    const savedHash = fps['AGENTS.md'] ?? fps[agentsMdPath];
+    let manualDrift = false;
+    if (savedHash && block.hash !== savedHash) {
+      manualDrift = true;
+      issues.push({
+        level: 'warn',
+        code: 'RULE_DRIFT_MANUAL_EDIT',
+        project: name,
+        message: `项目 "${name}" 的 AGENTS.md 托管块与上次同步指纹不一致（疑似被手工修改）`,
+        hint: `请核对本地修改，或运行 "ahub sync ${name} --force" 覆盖刷新`,
+      });
+    }
+
+    try {
+      const resolved = await resolveProject(homeDir, name);
+      const plan = planProjectProjections(resolved, registry);
+      const trimmedExpected = plan.alwaysOnBody.replace(/^\r?\n+/, '').replace(/\r?\n+$/, '');
+      const expectedHash = sha256(trimmedExpected);
+      if (block.hash !== expectedHash && !manualDrift) {
+        issues.push({
+          level: 'warn',
+          code: 'RULE_DRIFT',
+          project: name,
+          message: `项目 "${name}" 的 AGENTS.md 托管块与最新 SoT 预期内容 SHA-256 不一致（已发生漂移）`,
+          hint: `运行 "ahub sync ${name}" 同步最新规则`,
+        });
+      }
+    } catch {
+      // 解析失败时跳过预期内容对比，由其他检查暴露配置问题
     }
   }
 
@@ -178,7 +242,7 @@ export async function checkPackageScripts(
   const scriptRegex = /(?:npm run|yarn run|pnpm run|pnpm)\s+([a-zA-Z0-9_\-:]+)/g;
 
   for (const [name, binding] of Object.entries(projects)) {
-    if (!binding.path || !(await isDirectory(binding.path))) {
+    if (!binding.path || !(await isDir(binding.path))) {
       continue;
     }
 
@@ -238,24 +302,31 @@ export async function checkPackageScripts(
   return issues;
 }
 
-const TARGET_SKILL_DIRS: Record<string, (name: string) => string> = {
-  claude: (name) => path.join('.claude', 'skills', name),
-  codex: (name) => path.join('.agents', 'skills', name),
-  pi: (name) => path.join('.agents', 'skills', name),
-  agy: (name) => path.join('.agents', 'skills', name),
-  qoder: (name) => path.join('.qoder', 'skills', name),
-  trae: (name) => path.join('.trae', 'skills', name),
-};
-
-/** 4. 检查 Skills 来源有效性与项目客户端分发软链/目录有效性 */
+/** 4. 检查项目级增量 Skills 来源有效性与各客户端分发软链/目录有效性（自动剔除系统级已覆盖 Skill） */
 export async function checkSkillsJunctions(
   homeDir: string,
   projects: Record<string, ProjectBinding>,
+  userHomeDir?: string,
 ): Promise<DoctorIssue[]> {
   const issues: DoctorIssue[] = [];
+  const customTargets = await loadCustomTargets(homeDir);
+  const registry = createTargetRegistry({
+    customTargets: customTargets.targets,
+    userHomeDir,
+  });
+
+  const systemSkillOriginMap = new Map<string, string>();
+  try {
+    const sys = await resolveSystem(homeDir);
+    for (const s of sys.skills) {
+      systemSkillOriginMap.set(s.name, pathIdentityKey(s.sourceDir));
+    }
+  } catch {
+    // 忽略系统解析失败，由 checkSystemProjection 报告
+  }
 
   for (const [name, binding] of Object.entries(projects)) {
-    if (!binding.path || !(await isDirectory(binding.path))) {
+    if (!binding.path || !(await isDir(binding.path))) {
       continue;
     }
 
@@ -266,8 +337,20 @@ export async function checkSkillsJunctions(
       continue;
     }
 
+    const projectSkillDirs = new Set<string>();
+    for (const desc of registry.resolveMany(resolved.targets)) {
+      if (desc.project.skillsDir) {
+        projectSkillDirs.add(desc.project.skillsDir);
+      }
+    }
+
     for (const skill of resolved.skills) {
-      if (!(await isDirectory(skill.sourceDir))) {
+      const sysOrigin = systemSkillOriginMap.get(skill.name);
+      if (sysOrigin && sysOrigin === pathIdentityKey(skill.sourceDir)) {
+        continue;
+      }
+
+      if (!(await isDir(skill.sourceDir))) {
         issues.push({
           level: 'error',
           code: 'SKILL_SOURCE_NOT_FOUND',
@@ -278,13 +361,8 @@ export async function checkSkillsJunctions(
         continue;
       }
 
-      for (const target of resolved.targets) {
-        const getRelDir = TARGET_SKILL_DIRS[target];
-        if (!getRelDir) {
-          continue;
-        }
-
-        const relDir = getRelDir(skill.name);
+      for (const skillsRelBase of projectSkillDirs) {
+        const relDir = path.join(skillsRelBase, skill.name);
         const fullDst = path.join(binding.path, relDir);
         try {
           const l = await lstat(fullDst);
@@ -312,151 +390,6 @@ export async function checkSkillsJunctions(
         }
       }
     }
-  }
-
-  return issues;
-}
-
-interface SyncManifest {
-  readonly fileCount?: number;
-  readonly total_files?: number;
-  readonly hashes?: Record<string, string>;
-  readonly files?: Record<string, string>;
-}
-
-/** 5. 检查 pms-element-ui 源文档（examples/docs/zh-CN/*.md）变更情况 */
-export async function checkPmsElementUiDocs(
-  paths: HubPaths,
-  projects: Record<string, ProjectBinding>,
-): Promise<DoctorIssue[]> {
-  const issues: DoctorIssue[] = [];
-  const baseEntry = Object.entries(projects).find(
-    ([name, b]) => name === 'pms-base-element' || b.path.includes('pms-base-element'),
-  );
-  if (!baseEntry) {
-    return issues;
-  }
-
-  const [projName, binding] = baseEntry;
-  const docsDir = path.join(binding.path, 'examples', 'docs', 'zh-CN');
-  if (!(await isDirectory(docsDir))) {
-    return issues;
-  }
-
-  let entries: string[] = [];
-  try {
-    entries = (await readdir(docsDir)).filter((f) => f.endsWith('.md'));
-  } catch {
-    return issues;
-  }
-
-  const locs = [
-    path.join(paths.companyDir, 'skills', 'pms-element-ui', '.sync-manifest.json'),
-    path.join(paths.stateDir, 'pms-element-ui.sync-manifest.json'),
-    path.join(binding.path, '.sync-manifest.json'),
-  ];
-
-  let manifestText: string | undefined;
-  for (const loc of locs) {
-    manifestText = await readTextIfExists(loc);
-    if (manifestText !== undefined) {
-      break;
-    }
-  }
-
-  if (manifestText === undefined) {
-    issues.push({
-      level: 'info',
-      code: 'PMS_DOCS_NO_MANIFEST',
-      project: projName,
-      message: `检测到 pms-base-element 文档库（当前 ${entries.length} 篇 .md），暂无 .sync-manifest.json 记录`,
-      hint: '可通过技能同步工具生成基线清单',
-    });
-    return issues;
-  }
-
-  try {
-    const manifest = JSON.parse(manifestText) as SyncManifest;
-    const hashMap = manifest.hashes ?? manifest.files;
-    const expected =
-      manifest.fileCount ??
-      manifest.total_files ??
-      (hashMap ? Object.keys(hashMap).length : undefined);
-    if (expected !== undefined && expected !== entries.length) {
-      issues.push({
-        level: 'warn',
-        code: 'PMS_DOCS_COUNT_DRIFT',
-        project: projName,
-        message: `pms-element-ui 源文档篇数发生变化: 现有 ${entries.length} 篇，清单记录 ${expected} 篇`,
-        hint: '请重新提取 pms-element-ui 文档并更新技能清单',
-      });
-      return issues;
-    }
-
-    if (hashMap) {
-      let changed = 0;
-      for (const file of entries) {
-        const expectedHash = hashMap[file];
-        if (!expectedHash) {
-          continue;
-        }
-        try {
-          const rawBuf = await readFile(path.join(docsDir, file));
-          const rawHash = createHash('sha256').update(rawBuf).digest('hex');
-          if (expectedHash === rawHash) {
-            continue;
-          }
-          const normalizedTextHash = sha256(stripBom(rawBuf.toString('utf8')));
-          if (expectedHash !== normalizedTextHash) {
-            changed += 1;
-          }
-        } catch {
-          // 无法读取文档时跳过计数，避免误报
-        }
-      }
-      if (changed > 0) {
-        issues.push({
-          level: 'warn',
-          code: 'PMS_DOCS_CONTENT_DRIFT',
-          project: projName,
-          message: `pms-element-ui 检测到 ${changed} 篇文档内容发生变更`,
-          hint: '建议同步刷新 pms-element-ui 技能内容',
-        });
-      }
-    }
-  } catch {
-    issues.push({
-      level: 'warn',
-      code: 'PMS_MANIFEST_INVALID',
-      project: projName,
-      message: '.sync-manifest.json 格式解析失败',
-    });
-  }
-
-  return issues;
-}
-
-/** 6. 检查 .local/pending/ 待审核经验卡数量 */
-export async function checkPendingCards(paths: HubPaths): Promise<DoctorIssue[]> {
-  const issues: DoctorIssue[] = [];
-  if (!(await isDirectory(paths.pendingDir))) {
-    return issues;
-  }
-
-  try {
-    const files = (await readdir(paths.pendingDir)).filter(
-      (f) => f.endsWith('.yaml') || f.endsWith('.yml') || f.endsWith('.json'),
-    );
-    if (files.length > 0) {
-      issues.push({
-        level: 'info',
-        code: 'PENDING_CARDS_AWAITING_REVIEW',
-        message: `发现 ${files.length} 张待审核经验卡（位于 .local/pending/）`,
-        hint: '运行 "ahub learn review" 审核并晋升至对应 Hub',
-      });
-    }
-  } catch {
-    // 忽略无法读取
   }
 
   return issues;

@@ -1,4 +1,5 @@
 import { Command } from 'commander';
+import { registerAdviseCommand } from './commands/advise.js';
 import { registerDoctorCommand } from './commands/doctor.js';
 import { registerHubCommands } from './commands/hub.js';
 import { registerLearnCommands } from './commands/learn.js';
@@ -12,12 +13,13 @@ export function buildCli(): Command {
   program
     .name('ahub')
     .description('AgentHub — 跨机器 AI Agent 配置同步、事务化投影与经验学习枢纽')
-    .version('0.1.0')
+    .version('0.2.0')
     .option('-H, --home <dir>', '覆盖默认 AgentHub 根目录 (~/.config/agent-hub)')
     .addHelpText(
       'after',
       `
 常用命令速查:
+  ahub advise [项目或路径]         只读预检配置与探测技术栈，定位跨层重复提示词 (别名: adv)
   ahub sync --all                  一键全项目、全端规则与技能同步 (日常最高频, 简写: -a)
   ahub sync <项目名>               仅同步指定的一个项目 (别名: ahub s)
   ahub doctor                      全项目健康体检与配置巡检 (别名: ahub d)
@@ -36,6 +38,7 @@ export function buildCli(): Command {
   // 注册各功能子模块
   registerHubCommands(program);
   registerProjectCommands(program);
+  registerAdviseCommand(program);
   registerRemoveCommand(program);
   registerSyncCommand(program);
   registerDoctorCommand(program);

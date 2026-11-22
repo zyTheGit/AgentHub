@@ -44,7 +44,7 @@ export const MachineConfigSchema = z.object({
   home: z.string().min(1).optional(),
   hubs: z.object({
     personal: z.string().min(1),
-    company: z.string().min(1),
+    company: z.string().min(1).optional(),
   }),
   targets: z
     .union([MachineTargetsSchema, z.array(TargetIdSchema)])

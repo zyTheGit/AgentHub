@@ -2,9 +2,17 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { checkPendingCards, checkPmsElementUiDocs } from '../../src/core/doctor/index.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stringify as stringifyYaml } from 'yaml';
+import {
+  checkPendingCards,
+  checkPmsElementUiDocs,
+  checkRuleDrift,
+  checkSkillsJunctions,
+} from '../../src/core/doctor/index.js';
 import { getHubPaths, type HubPaths } from '../../src/core/sot/home.js';
+import { initHub, loadMachineConfig } from '../../src/core/sot/index.js';
+import { syncProject, syncSystem } from '../../src/core/sync/index.js';
 import type { ProjectBinding } from '../../src/schema/index.js';
 
 function rawSha256(buf: Buffer): string {
@@ -107,5 +115,112 @@ describe('doctor checks', () => {
     const countDriftIssues = await checkPmsElementUiDocs(paths, projects);
     expect(countDriftIssues).toHaveLength(1);
     expect(countDriftIssues[0]?.code).toBe('PMS_DOCS_COUNT_DRIFT');
+  });
+
+  it('checkRuleDrift detects both SoT SHA-256 drift and manual edits, and checkSkillsJunctions skips system-covered skills', async () => {
+    const hubHome = path.join(tmpRoot, 'hub-drift');
+    const fakeUserHome = path.join(tmpRoot, 'user-home');
+    const projDir = path.join(tmpRoot, 'demo-proj');
+    await fs.mkdir(fakeUserHome, { recursive: true });
+    await fs.mkdir(projDir, { recursive: true });
+    const prevCfg = process.env.AGENT_HUB_CONFIG_ROOT;
+    process.env.AGENT_HUB_CONFIG_ROOT = path.join(fakeUserHome, '.config', 'agent-hub');
+    const homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(fakeUserHome);
+
+    try {
+      await initHub({ home: hubHome });
+      const hubPaths = getHubPaths(hubHome);
+
+      const sysSkillDir = path.join(hubPaths.personalDir, 'skills', 'sys-skill');
+      const projSkillDir = path.join(hubPaths.personalDir, 'skills', 'proj-skill');
+      await fs.mkdir(sysSkillDir, { recursive: true });
+      await fs.mkdir(projSkillDir, { recursive: true });
+      await fs.writeFile(
+        path.join(sysSkillDir, 'SKILL.md'),
+        '---\nname: sys-skill\ndescription: sys\n---\n# Sys\n',
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(projSkillDir, 'SKILL.md'),
+        '---\nname: proj-skill\ndescription: proj\n---\n# Proj\n',
+        'utf8',
+      );
+
+      await fs.writeFile(
+        path.join(hubPaths.personalDir, 'global', 'profile.yaml'),
+        stringifyYaml({ id: 'global', rules: ['00-core-habits'], skills: ['sys-skill'] }),
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(hubPaths.personalDir, 'profiles', 'personal-dev', 'profile.yaml'),
+        stringifyYaml({
+          id: 'personal-dev',
+          rules: ['10-dev.md'],
+          skills: ['sys-skill', 'proj-skill'],
+        }),
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(hubPaths.personalDir, 'profiles', 'personal-dev', 'rules', '10-dev.md'),
+        '# Dev Rules v1\n',
+        'utf8',
+      );
+      await fs.writeFile(
+        hubPaths.machineConfigPath,
+        stringifyYaml({
+          version: 1,
+          home: hubHome,
+          hubs: { personal: hubPaths.personalDir },
+          targets: { global: ['agy', 'qoder'] },
+          skill_link_mode: 'copy',
+          projects: {
+            'demo-proj': {
+              hub: 'personal',
+              path: projDir,
+              profile: 'personal-dev',
+              targets: ['agy', 'qoder'],
+              git_exclude: false,
+            },
+          },
+        }),
+        'utf8',
+      );
+
+      await syncSystem(hubHome, { userHomeDir: fakeUserHome });
+      await syncProject(hubHome, 'demo-proj', { userHomeDir: fakeUserHome });
+
+      const machine = await loadMachineConfig(hubPaths.machineConfigPath);
+      expect(await checkRuleDrift(machine.projects, hubHome, fakeUserHome)).toEqual([]);
+      // sys-skill is deduplicated into system scope, so checkSkillsJunctions must NOT false-alarm on it
+      expect(await checkSkillsJunctions(hubHome, machine.projects, fakeUserHome)).toEqual([]);
+
+      // 1. Modify SoT rule -> detects SHA-256 RULE_DRIFT
+      await fs.writeFile(
+        path.join(hubPaths.personalDir, 'profiles', 'personal-dev', 'rules', '10-dev.md'),
+        '# Dev Rules v2 (updated in SoT)\n',
+        'utf8',
+      );
+      const sotDrift = await checkRuleDrift(machine.projects, hubHome, fakeUserHome);
+      expect(sotDrift.some((i) => i.code === 'RULE_DRIFT')).toBe(true);
+
+      // 2. Restore SoT & manually tamper with project AGENTS.md -> detects RULE_DRIFT_MANUAL_EDIT
+      await fs.writeFile(
+        path.join(hubPaths.personalDir, 'profiles', 'personal-dev', 'rules', '10-dev.md'),
+        '# Dev Rules v1\n',
+        'utf8',
+      );
+      const agentsPath = path.join(projDir, 'AGENTS.md');
+      const current = await fs.readFile(agentsPath, 'utf8');
+      await fs.writeFile(agentsPath, current.replace('# Dev Rules v1', '# Tampered'), 'utf8');
+      const manualDrift = await checkRuleDrift(machine.projects, hubHome, fakeUserHome);
+      expect(manualDrift.some((i) => i.code === 'RULE_DRIFT_MANUAL_EDIT')).toBe(true);
+    } finally {
+      homedirSpy.mockRestore();
+      if (prevCfg === undefined) {
+        delete process.env.AGENT_HUB_CONFIG_ROOT;
+      } else {
+        process.env.AGENT_HUB_CONFIG_ROOT = prevCfg;
+      }
+    }
   });
 });

@@ -21,7 +21,11 @@ import {
   loadMachineConfig,
   restoreHub,
 } from '../../src/core/sot/index.js';
-import { syncAllProjects } from '../../src/core/sync/index.js';
+import {
+  buildAgyProjectPluginId,
+  syncAllProjects,
+  syncSystemAndAllProjects,
+} from '../../src/core/sync/index.js';
 
 async function exists(targetPath: string): Promise<boolean> {
   try {
@@ -321,24 +325,44 @@ describe('AgentHub full lifecycle E2E', () => {
     const forgedContent = await readFile(forgeRes.skillPath, 'utf8');
     expect(forgedContent.split(/\r?\n/).length).toBeLessThanOrEqual(120);
 
-    // 4. syncAllProjects（验证全端产物生成）
-    const firstSyncReports = await syncAllProjects(hubHome);
+    // 4. syncSystemAndAllProjects（验证双层零重叠全端产物生成）
+    const { systemReport, projectReports: firstSyncReports } = await syncSystemAndAllProjects(
+      hubHome,
+      { userHomeDir: fakeUserHome },
+    );
+    expect(systemReport.scope).toBe('global');
     expect(firstSyncReports).toHaveLength(3);
 
-    // 验证 Vue2 公司项目产物
+    // 验证系统级规则产物落盘（AGY 独占插件 + Qoder 用户级 AGENTS.md）
+    expect(
+      await exists(
+        path.join(
+          fakeUserHome,
+          '.gemini',
+          'config',
+          'plugins',
+          'agenthub-global',
+          'rules',
+          'AGENTS.md',
+        ),
+      ),
+    ).toBe(true);
+    expect(await exists(path.join(fakeUserHome, '.qoder', 'AGENTS.md'))).toBe(true);
+
+    // 验证 Vue2 公司项目产物（Always-On 单槽位写 AGENTS.md，不向 .claude/.agents/.qoder/rules 复制常驻规则）
+    const vuePluginId = buildAgyProjectPluginId('company', 'fe-vue2-subapp');
     for (const relPath of [
       'AGENTS.md',
       'CLAUDE.md',
-      '.claude/rules/01-10-vue2.md',
-      '.agents/rules/01-10-vue2.md',
-      '.qoder/rules/01-10-vue2.md',
       '.trae/rules/01-10-vue2.md',
       '.trae/rules/project_rules.md',
       '.mcp.json',
       '.pi/settings.json',
-      '.qoder/mcp.json',
+      '.qoder/settings.local.json',
       '.trae/mcp.json',
       '.codex/config.toml',
+      `.agents/plugins/${vuePluginId}/plugin.json`,
+      `.agents/plugins/${vuePluginId}/mcp_config.json`,
       '.claude/skills/fe-helper/SKILL.md',
       '.agents/skills/fe-helper/SKILL.md',
       '.qoder/skills/fe-helper/SKILL.md',
@@ -346,33 +370,41 @@ describe('AgentHub full lifecycle E2E', () => {
       expect(await exists(path.join(vueProjectDir, relPath)), `${relPath} should exist`).toBe(true);
     }
 
-    // 验证环境变量占位符保留与 ~/.gemini/config/mcp_config.json 生成
+    // 验证常驻规则未双写到模块化条件目录
+    expect(await exists(path.join(vueProjectDir, '.claude', 'rules', '01-10-vue2.md'))).toBe(false);
+    expect(await exists(path.join(vueProjectDir, '.agents', 'rules', '01-10-vue2.md'))).toBe(false);
+    expect(await exists(path.join(vueProjectDir, '.qoder', 'rules', '01-10-vue2.md'))).toBe(false);
+
+    // 验证环境变量占位符保留，且公司项目 MCP 绝不泄漏至全局 ~/.gemini/config/mcp_config.json
     const vueMcpJson = await readFile(path.join(vueProjectDir, '.mcp.json'), 'utf8');
     expect(vueMcpJson).toContain(apiTokenPlaceholder);
-    expect(await exists(path.join(fakeUserHome, '.gemini', 'config', 'mcp_config.json'))).toBe(
-      true,
-    );
+    const agyGlobalMcpPath = path.join(fakeUserHome, '.gemini', 'config', 'mcp_config.json');
+    if (await exists(agyGlobalMcpPath)) {
+      const globalMcp = await readFile(agyGlobalMcpPath, 'utf8');
+      expect(globalMcp).not.toContain('context7');
+    }
 
     // 验证 .git/info/exclude 托管块（company 项目启用，personal 项目未启用）
     const vueExclude = await readFile(path.join(vueProjectDir, '.git', 'info', 'exclude'), 'utf8');
     expect(extractManagedBlock(vueExclude, '# BEGIN AGENTHUB', '# END AGENTHUB').found).toBe(true);
     expect(vueExclude).toContain('AGENTS.md');
 
-    // 验证 TS 个人项目包含晋升后的规则
+    // 验证 TS 个人项目包含晋升后的规则，且未重复内联系统级 [global] 规则
     const tsAgentsMd = await readFile(path.join(tsProjectDir, 'AGENTS.md'), 'utf8');
     expect(tsAgentsMd).toContain('TS 严格类型检查规范');
+    expect(tsAgentsMd).not.toContain('## [global]');
     expect(
       await exists(path.join(tsProjectDir, '.claude', 'skills', 'ts-helper', 'SKILL.md')),
     ).toBe(true);
 
     // 5. 幂等性验证（二次 syncAllProjects 无多余修改）
-    const secondSyncReports = await syncAllProjects(hubHome);
+    const secondSyncReports = await syncAllProjects(hubHome, { userHomeDir: fakeUserHome });
     for (const report of secondSyncReports) {
       expect(report.writtenFiles).toEqual([]);
       expect(report.excludeUpdated).toBe(false);
     }
 
-    // 6. doctor 验证（检出规则中虚假 npm run test 引用，修正后 0 error）
+    // 6. doctor 验证（检出规则中虚假 npm run test 引用，修正后 0 error 且 0 重复注入）
     const fakeScriptRulePath = path.join(
       paths.personalDir,
       'profiles',
@@ -385,9 +417,9 @@ describe('AgentHub full lifecycle E2E', () => {
       '# Test Gate\n\n- 提交前必须运行 `npm run test`。\n',
       'utf8',
     );
-    await syncAllProjects(hubHome);
+    await syncAllProjects(hubHome, { userHomeDir: fakeUserHome });
 
-    const doctorWithFakeScript = await runDoctor(hubHome);
+    const doctorWithFakeScript = await runDoctor(hubHome, { userHomeDir: fakeUserHome });
     expect(
       doctorWithFakeScript.issues.some(
         (i) => i.code === 'SCRIPT_NOT_FOUND_IN_PACKAGE_JSON' && i.project === 'personal-ts-app',
@@ -399,14 +431,23 @@ describe('AgentHub full lifecycle E2E', () => {
     for (const card of await listPendingCards(hubHome)) {
       await discardCard(hubHome, card.id);
     }
-    await syncAllProjects(hubHome);
+    await syncSystemAndAllProjects(hubHome, { userHomeDir: fakeUserHome });
 
-    const cleanDoctor = await runDoctor(hubHome);
+    const cleanDoctor = await runDoctor(hubHome, { userHomeDir: fakeUserHome });
     expect(cleanDoctor.summary.errors).toBe(0);
     expect(cleanDoctor.summary.passed).toBe(true);
     expect(cleanDoctor.issues.some((i) => i.code === 'SCRIPT_NOT_FOUND_IN_PACKAGE_JSON')).toBe(
       false,
     );
+    expect(
+      cleanDoctor.issues.some((i) =>
+        [
+          'SYSTEM_RULES_INLINED',
+          'DUPLICATE_ALWAYS_ON_RULES',
+          'DUPLICATE_CROSS_LAYER_SKILL',
+        ].includes(i.code),
+      ),
+    ).toBe(false);
 
     // 7. 模拟换新电脑：清空 .local 后执行 restoreHub + 绑定新机路径 + syncAllProjects 完整恢复
     await rm(paths.localDir, { recursive: true, force: true });

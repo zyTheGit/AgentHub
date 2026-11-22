@@ -43,7 +43,7 @@ async function isGitRepoDir(projectPath: string): Promise<boolean> {
 
 /**
  * 在 <projectPath>/.git/info/exclude 中维护 `# BEGIN AGENTHUB` / `# END AGENTHUB` 托管块。
- * 若非 git 仓库则静默跳过，绝不修改团队共享 .gitignore。
+ * 若条目集合收缩为空则移除托管块；若非 git 仓库则静默跳过，绝不修改团队共享 .gitignore。
  */
 export async function upsertGitExclude(
   projectPath: string,
@@ -55,8 +55,13 @@ export async function upsertGitExclude(
     return { updated: false, filePath };
   }
 
+  const normalizedEntries = normalizeExcludeEntries(entries);
+  if (normalizedEntries.length === 0) {
+    return removeGitExclude(projectPath, opts);
+  }
+
   const existing = (await readTextIfExists(filePath)) ?? '';
-  const body = normalizeExcludeEntries(entries).join('\n');
+  const body = normalizedEntries.join('\n');
   const nextContent = upsertManagedBlock(existing, body, {
     startMarker: EXCLUDE_START,
     endMarker: EXCLUDE_END,

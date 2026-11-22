@@ -16,7 +16,18 @@ import {
   resolveHubHome,
   saveBootstrapHome,
 } from './home.js';
+import { collectMissingMcpEnvVars, type MissingMcpEnvVar } from './hub-detach.js';
 import { loadHubManifest, loadMachineConfig, loadOverlayConfig } from './loader.js';
+
+export {
+  type AgyPluginCleanupReminder,
+  collectMissingMcpEnvVars,
+  type DetachCompanyHubOptions,
+  type DetachCompanyHubResult,
+  type DetachedCompanyProject,
+  detachCompanyHub,
+  type MissingMcpEnvVar,
+} from './hub-detach.js';
 
 export interface InitHubOptions {
   readonly home?: string;
@@ -32,20 +43,24 @@ export interface HubInitResult {
 
 export interface RestoreHubOptions {
   readonly home?: string;
+  /** 可选环境变量表（默认 process.env），用于校验已启用 MCP 的 ${ENV_VAR} 占位符 */
+  readonly env?: NodeJS.ProcessEnv;
 }
 
 export interface HubRestoreResult {
   readonly homeDir: string;
   readonly paths: HubPaths;
+  readonly hasPersonalHub: boolean;
+  readonly hasCompanyHub: boolean;
   readonly projectCount: number;
   readonly missingProjectPaths: Array<{ name: string; path: string }>;
+  readonly missingEnvVars: MissingMcpEnvVar[];
   readonly bootstrapPath: string;
 }
 
 async function dirExists(dirPath: string): Promise<boolean> {
   try {
-    const s = await stat(dirPath);
-    return s.isDirectory();
+    return (await stat(dirPath)).isDirectory();
   } catch {
     return false;
   }
@@ -106,7 +121,6 @@ export async function initHub(options: InitHubOptions = {}): Promise<HubInitResu
     force,
     createdFiles,
   );
-
   await writeIfMissingOrForce(
     path.join(paths.companyDir, 'hub.yaml'),
     stringifyYaml({
@@ -117,7 +131,18 @@ export async function initHub(options: InitHubOptions = {}): Promise<HubInitResu
     force,
     createdFiles,
   );
-
+  await writeIfMissingOrForce(
+    path.join(paths.personalDir, 'global', 'profile.yaml'),
+    stringifyYaml({
+      id: 'global',
+      description: 'Layer 0 system-wide personal baseline',
+      rules: ['00-core-habits'],
+      skills: [],
+      agents: [],
+    }),
+    force,
+    createdFiles,
+  );
   await writeIfMissingOrForce(
     path.join(paths.personalDir, 'global', 'rules', '00-core-habits.md'),
     [
@@ -131,27 +156,24 @@ export async function initHub(options: InitHubOptions = {}): Promise<HubInitResu
     force,
     createdFiles,
   );
-
   await writeIfMissingOrForce(
     path.join(paths.personalDir, 'global', 'mcp.yaml'),
     stringifyYaml({ servers: {} }),
     force,
     createdFiles,
   );
-
   await writeIfMissingOrForce(
     path.join(paths.personalDir, 'profiles', 'personal-dev', 'profile.yaml'),
     stringifyYaml({
       id: 'personal-dev',
       description: '个人通用开发技术栈（TypeScript / Python）',
-      extends: ['global'],
+      extends: [],
       rules: [],
       skills: [],
     }),
     force,
     createdFiles,
   );
-
   await writeIfMissingOrForce(
     path.join(paths.companyDir, 'mcp', 'company.yaml'),
     stringifyYaml({ servers: {} }),
@@ -179,13 +201,7 @@ export async function initHub(options: InitHubOptions = {}): Promise<HubInitResu
   );
 
   const bootstrapPath = await saveBootstrapHome(paths.homeDir);
-
-  return {
-    homeDir: paths.homeDir,
-    paths,
-    createdFiles,
-    bootstrapPath,
-  };
+  return { homeDir: paths.homeDir, paths, createdFiles, bootstrapPath };
 }
 
 async function scanHubOverlays(
@@ -208,8 +224,7 @@ async function scanHubOverlays(
       continue;
     }
     const overlay = await loadOverlayConfig(overlayYamlPath);
-    const existing = projects[overlay.name];
-    if (!existing) {
+    if (!projects[overlay.name]) {
       projects[overlay.name] = {
         hub: hubKind,
         path: '',
@@ -222,7 +237,8 @@ async function scanHubOverlays(
 }
 
 /**
- * 新机克隆 SoT 仓库后，根据已有 personal/company 目录重建 .local/machine.local.yaml 并校验路径。
+ * 新机克隆 SoT 仓库后重建 `.local/machine.local.yaml` 并校验路径与 MCP 环境变量。
+ * 支持纯 `personal` 单库还原（不再强要求 `company/` 目录同时存在）。
  */
 export async function restoreHub(options: RestoreHubOptions = {}): Promise<HubRestoreResult> {
   const homeDir = options.home ? normalizeHubPath(options.home) : await resolveHubHome();
@@ -230,19 +246,17 @@ export async function restoreHub(options: RestoreHubOptions = {}): Promise<HubRe
 
   const hasPersonal = await dirExists(paths.personalDir);
   const hasCompany = await dirExists(paths.companyDir);
-  if (!hasPersonal || !hasCompany) {
-    throw new AgentHubError(
-      'HUB_NOT_FOUND',
-      `还原失败：${paths.homeDir} 下缺少 personal/ 或 company/ 目录`,
-      2,
-    );
+  if (!hasPersonal) {
+    throw new AgentHubError('HUB_NOT_FOUND', `还原失败：${paths.homeDir} 下缺少 personal/ 目录`, 2);
   }
 
-  // 校验 hub.yaml（若存在）
   if ((await readTextIfExists(path.join(paths.personalDir, 'hub.yaml'))) !== undefined) {
     await loadHubManifest(paths.personalDir);
   }
-  if ((await readTextIfExists(path.join(paths.companyDir, 'hub.yaml'))) !== undefined) {
+  if (
+    hasCompany &&
+    (await readTextIfExists(path.join(paths.companyDir, 'hub.yaml'))) !== undefined
+  ) {
     await loadHubManifest(paths.companyDir);
   }
 
@@ -260,7 +274,9 @@ export async function restoreHub(options: RestoreHubOptions = {}): Promise<HubRe
   };
 
   await scanHubOverlays(paths.personalDir, 'personal', mergedProjects);
-  await scanHubOverlays(paths.companyDir, 'company', mergedProjects);
+  if (hasCompany) {
+    await scanHubOverlays(paths.companyDir, 'company', mergedProjects);
+  }
 
   const missingProjectPaths: Array<{ name: string; path: string }> = [];
   for (const [name, binding] of Object.entries(mergedProjects)) {
@@ -272,10 +288,9 @@ export async function restoreHub(options: RestoreHubOptions = {}): Promise<HubRe
   const rebuilt: MachineConfig = {
     version: existingMachine?.version ?? 1,
     home: paths.homeDir,
-    hubs: {
-      personal: paths.personalDir,
-      company: paths.companyDir,
-    },
+    hubs: hasCompany
+      ? { personal: paths.personalDir, company: paths.companyDir }
+      : { personal: paths.personalDir },
     targets: existingMachine?.targets ?? { global: [...DEFAULT_TARGETS] },
     skill_link_mode: existingMachine?.skill_link_mode ?? 'junction',
     projects: mergedProjects,
@@ -283,12 +298,16 @@ export async function restoreHub(options: RestoreHubOptions = {}): Promise<HubRe
 
   await writeTextAtomic(paths.machineConfigPath, stringifyYaml(rebuilt));
   const bootstrapPath = await saveBootstrapHome(paths.homeDir);
+  const missingEnvVars = await collectMissingMcpEnvVars(paths.homeDir, options.env ?? process.env);
 
   return {
     homeDir: paths.homeDir,
     paths,
+    hasPersonalHub: true,
+    hasCompanyHub: hasCompany,
     projectCount: Object.keys(mergedProjects).length,
     missingProjectPaths,
+    missingEnvVars,
     bootstrapPath,
   };
 }

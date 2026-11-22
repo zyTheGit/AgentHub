@@ -1,8 +1,8 @@
-import { readdir } from 'node:fs/promises';
+import { readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import type { z } from 'zod';
-import { readTextIfExists } from '../../infra/fsutil.js';
+import { pathIdentityKey, readTextIfExists } from '../../infra/fsutil.js';
 import {
   type CustomTargetsRegistry,
   CustomTargetsRegistrySchema,
@@ -28,6 +28,13 @@ export interface LoadedProfileNode {
   readonly id: string;
   readonly dir: string;
   readonly config: ProfileConfig;
+}
+
+/** personal/global/profile.yaml 加载结果（允许文件缺失以兼容旧版目录结构）。 */
+export interface LoadedGlobalProfile {
+  readonly exists: boolean;
+  readonly filePath: string;
+  readonly config?: ProfileConfig;
 }
 
 /** 通用 YAML 文件加载与 Zod 校验。 */
@@ -64,6 +71,44 @@ export async function loadYamlWithSchema<T>(
   return result.data;
 }
 
+/**
+ * Fail-Closed 物理路径归属校验：
+ * 确认 candidatePath（词法路径 + 真实符号链接目标）严格位于 hubDir 之内，否则抛出 ISOLATION_VIOLATION。
+ */
+export async function assertPathInsideHubDir(
+  candidatePath: string,
+  hubDir: string,
+  label: string,
+): Promise<void> {
+  const rootKey = pathIdentityKey(hubDir).replace(/\/+$/, '');
+  const candKey = pathIdentityKey(candidatePath).replace(/\/+$/, '');
+  if (candKey !== rootKey && !candKey.startsWith(`${rootKey}/`)) {
+    throw new AgentHubError(
+      'ISOLATION_VIOLATION',
+      `域隔离违规：${label}路径溢出允许的 Hub 目录 (${candidatePath} 不在 ${hubDir} 内)`,
+      1,
+    );
+  }
+
+  try {
+    const [realRoot, realCand] = await Promise.all([realpath(hubDir), realpath(candidatePath)]);
+    const realRootKey = pathIdentityKey(realRoot).replace(/\/+$/, '');
+    const realCandKey = pathIdentityKey(realCand).replace(/\/+$/, '');
+    if (realCandKey !== realRootKey && !realCandKey.startsWith(`${realRootKey}/`)) {
+      throw new AgentHubError(
+        'ISOLATION_VIOLATION',
+        `域隔离违规：${label}真实路径通过链接溢出 Hub 目录 (${realCand} 不在 ${realRoot} 内)`,
+        1,
+      );
+    }
+  } catch (err) {
+    if (err instanceof AgentHubError) {
+      throw err;
+    }
+    // 路径尚未创建或不存在时，词法校验已足够拦截路径穿越
+  }
+}
+
 /** 加载本机配置 machine.local.yaml。 */
 export async function loadMachineConfig(machineConfigPath: string): Promise<MachineConfig> {
   return loadYamlWithSchema(machineConfigPath, MachineConfigSchema, 'machine.local.yaml');
@@ -93,6 +138,19 @@ export async function loadCustomTargets(homeDir: string): Promise<CustomTargetsR
   }
   return loadYamlWithSchema(filePath, CustomTargetsRegistrySchema, 'custom-targets.yaml');
 }
+
+/** 加载系统级个人 Profile（personal/global/profile.yaml，文件缺失返回 exists=false）。 */
+export async function loadGlobalProfile(personalDir: string): Promise<LoadedGlobalProfile> {
+  const filePath = path.join(personalDir, 'global', 'profile.yaml');
+  const raw = await readTextIfExists(filePath);
+  if (raw === undefined) {
+    return { exists: false, filePath };
+  }
+  const config = await loadProfileConfig(filePath);
+  return { exists: true, filePath, config };
+}
+
+/** 加载 MCP 注册表 YAML（不存在或为空返回空表）。 */
 export async function loadMcpRegistry(mcpYamlPath: string): Promise<McpRegistry> {
   const raw = await readTextIfExists(mcpYamlPath);
   if (raw === undefined || raw.trim() === '') {
@@ -199,6 +257,7 @@ export async function resolveProfileChain(
       parsed.id === 'global'
         ? path.join(hubDir, 'global')
         : path.join(hubDir, 'profiles', parsed.id);
+    await assertPathInsideHubDir(profileDir, hubDir, `Profile "${key}"`);
     const profileYamlPath = path.join(profileDir, 'profile.yaml');
 
     let config: ProfileConfig;

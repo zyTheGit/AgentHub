@@ -235,7 +235,7 @@ describe('remove commands & cleanup', () => {
     expect(await exists(fpPath)).toBe(true);
     expect(await exists(path.join(projectDir, '.cursorrules'))).toBe(true);
     expect(await exists(path.join(projectDir, '.cursor', 'mcp.json'))).toBe(true);
-    expect(await exists(path.join(projectDir, '.qoder', 'mcp.json'))).toBe(true);
+    expect(await exists(path.join(projectDir, '.qoder', 'settings.local.json'))).toBe(true);
     expect(await exists(path.join(projectDir, '.trae', 'mcp.json'))).toBe(true);
 
     const logs = await runCli(['node', 'ahub', '--home', hubHome, 'remove', 'demo-app', '--clean']);
@@ -337,12 +337,21 @@ describe('remove commands & cleanup', () => {
     await initHub({ home: hubHome });
     const paths = getHubPaths(hubHome);
 
-    // 准备 personal 技能与全局 MCP（含与 company 同名的 sharedMcp）
+    // 准备 personal 技能（在 global/profile.yaml 显式声明，废除盲扫）与全局 MCP（含与 company 同名的 sharedMcp）
     const personalSkillDir = path.join(paths.personalDir, 'skills', 'personal-skill');
     await mkdir(personalSkillDir, { recursive: true });
     await writeFile(
       path.join(personalSkillDir, 'SKILL.md'),
       '---\nname: personal-skill\ndescription: personal\n---\n# Personal\n',
+      'utf8',
+    );
+    await writeFile(
+      path.join(paths.personalDir, 'global', 'profile.yaml'),
+      stringifyYaml({
+        id: 'global',
+        rules: ['00-core-habits'],
+        skills: ['personal-skill'],
+      }),
       'utf8',
     );
     await writeFile(

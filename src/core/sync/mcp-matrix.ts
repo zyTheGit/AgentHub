@@ -1,157 +1,289 @@
 import os from 'node:os';
 import path from 'node:path';
-import { readTextIfExists, writeTextAtomic } from '../../infra/fsutil.js';
-import type { CustomTargetDefinition, McpServerConfig, TargetId } from '../../schema/index.js';
+import { pathIdentityKey, writeTextAtomic } from '../../infra/fsutil.js';
+import type {
+  CustomTargetDefinition,
+  HubKind,
+  McpServerConfig,
+  TargetId,
+} from '../../schema/index.js';
 import { AgentHubError, EXIT_CODES } from '../errors.js';
-import { upsertManagedBlock } from '../markers.js';
-import type { ProjectedFile } from './types.js';
+import {
+  buildAgyWorkspacePlugin,
+  CODEX_MCP_END,
+  CODEX_MCP_START,
+  filterEnabledServers,
+  filterServersForTarget,
+  mergeCodexTomlFile,
+  mergeJsonMcpFile,
+} from './mcp-formats.js';
+import {
+  buildAgyProjectPluginId,
+  createTargetRegistry,
+  type ProjectMcpDescriptor,
+  resolveProjectMcpRelPath,
+  type TargetRegistry,
+} from './target-registry.js';
+import type { AgyPluginVariableGuide, ProjectedFile, SyncNotice } from './types.js';
+
+export {
+  CODEX_MCP_END,
+  CODEX_MCP_START,
+  type RemoveManagedJsonKeysOptions,
+  type RemoveManagedJsonKeysResult,
+  removeManagedJsonKeys,
+} from './mcp-formats.js';
 
 export interface ProjectMcpOptions {
   readonly dryRun?: boolean;
   readonly globalOnly?: boolean;
   readonly userHomeDir?: string;
   readonly customTargets?: Record<string, CustomTargetDefinition>;
+  readonly registry?: TargetRegistry;
+  readonly hub?: HubKind;
+  readonly projectName?: string;
+  readonly gitExclude?: boolean;
+  readonly staleKeysByFile?: ReadonlyMap<string, readonly string[]>;
 }
 
-interface JsonMcpEntry {
-  readonly type?: string;
-  readonly command?: string;
-  readonly args?: string[];
-  readonly url?: string;
-  readonly env?: Record<string, string>;
+export interface McpProjectionPlan {
+  readonly files: ProjectedFile[];
+  readonly notices: SyncNotice[];
+  readonly agyPluginGuides: AgyPluginVariableGuide[];
 }
 
-const CODEX_START = '# BEGIN AGENTHUB';
-const CODEX_END = '# END AGENTHUB';
+function isInsideRoot(candidatePath: string, rootDir: string): boolean {
+  const rootKey = pathIdentityKey(rootDir).replace(/\/+$/, '');
+  const candKey = pathIdentityKey(candidatePath).replace(/\/+$/, '');
+  return candKey === rootKey || candKey.startsWith(`${rootKey}/`);
+}
 
-function filterEnabledServers(
+function assertCompanyProjectWriteBoundary(
+  filePath: string,
+  projectPath: string,
+  hub: HubKind,
+  label: string,
+): void {
+  if (hub !== 'company') {
+    return;
+  }
+  if (!isInsideRoot(filePath, projectPath)) {
+    throw new AgentHubError(
+      'ISOLATION_VIOLATION',
+      `域隔离阻断：company 项目禁止向项目目录外写入 ${label} (${filePath} 不在 ${projectPath} 内)`,
+      EXIT_CODES.ERROR,
+    );
+  }
+}
+
+/** 规划系统级（User/System Scope）MCP 投影，按规范化 filePath 去重合并。 */
+export async function planSystemMcpProjections(
   servers: Record<string, McpServerConfig>,
-): Array<[string, McpServerConfig]> {
-  return Object.entries(servers)
-    .filter(([, cfg]) => cfg.enabled !== false)
-    .sort(([a], [b]) => a.localeCompare(b));
-}
+  targets: readonly TargetId[],
+  registry: TargetRegistry,
+  opts: { readonly staleKeysByFile?: ReadonlyMap<string, readonly string[]> } = {},
+): Promise<McpProjectionPlan> {
+  const enabledServers = filterEnabledServers(servers);
+  if (enabledServers.length === 0) {
+    return { files: [], notices: [], agyPluginGuides: [] };
+  }
 
-function toJsonMcpEntry(cfg: McpServerConfig): JsonMcpEntry {
-  const entry: Record<string, unknown> = {};
-  if (cfg.transport) {
-    entry.type = cfg.transport;
-  }
-  if (cfg.command) {
-    entry.command = cfg.command;
-  }
-  if (cfg.args && cfg.args.length > 0) {
-    entry.args = [...cfg.args];
-  }
-  if (cfg.url) {
-    entry.url = cfg.url;
-  }
-  if (cfg.env && Object.keys(cfg.env).length > 0) {
-    entry.env = { ...cfg.env };
-  }
-  return entry as JsonMcpEntry;
-}
+  const files: ProjectedFile[] = [];
+  const notices: SyncNotice[] = [];
+  const seenFiles = new Set<string>();
 
-async function mergeJsonMcpFile(
-  filePath: string,
-  servers: Array<[string, McpServerConfig]>,
-  rootKey = 'mcpServers',
-): Promise<string> {
-  const raw = await readTextIfExists(filePath);
-  let root: Record<string, unknown> = {};
+  for (const desc of registry.resolveMany(targets)) {
+    const mcp = desc.system.mcp;
+    if (!mcp) {
+      continue;
+    }
+    const key = pathIdentityKey(mcp.filePath);
+    if (seenFiles.has(key)) {
+      continue;
+    }
+    seenFiles.add(key);
 
-  if (raw !== undefined && raw.trim() !== '') {
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        root = { ...(parsed as Record<string, unknown>) };
-      } else {
-        throw new Error('Top-level JSON value must be an object');
-      }
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      throw new AgentHubError(
-        'CONFIG_PARSE_ERROR',
-        `MCP JSON 解析失败 (${filePath}): ${reason}`,
-        EXIT_CODES.USAGE,
-      );
+    const filtered = filterServersForTarget(
+      enabledServers,
+      desc.id,
+      Boolean(mcp.rejectSse),
+      notices,
+    );
+    if (filtered.length === 0) {
+      continue;
+    }
+
+    if (mcp.strategy === 'managed-block' || mcp.format === 'toml_mcp_servers') {
+      const content = await mergeCodexTomlFile(mcp.filePath, filtered);
+      files.push({
+        filePath: mcp.filePath,
+        strategy: 'overwrite',
+        content,
+        target: desc.id,
+        kind: 'mcp',
+        startMarker: CODEX_MCP_START,
+        endMarker: CODEX_MCP_END,
+      });
+    } else {
+      const staleKeys = opts.staleKeysByFile?.get(`${key}::${mcp.rootKey}`);
+      const content = await mergeJsonMcpFile(mcp.filePath, filtered, mcp.rootKey, {
+        stripType: mcp.stripType,
+        staleKeysToRemove: staleKeys,
+      });
+      files.push({
+        filePath: mcp.filePath,
+        strategy: 'overwrite',
+        content,
+        target: desc.id,
+        kind: 'mcp',
+        managedJson: {
+          rootKey: mcp.rootKey,
+          keys: filtered.map(([name]) => name),
+          preserveFileWhenEmpty: true,
+        },
+      });
     }
   }
 
-  const currentMap = root[rootKey];
-  const existingServers =
-    currentMap && typeof currentMap === 'object' && !Array.isArray(currentMap)
-      ? { ...(currentMap as Record<string, unknown>) }
-      : {};
-
-  for (const [name, cfg] of servers) {
-    existingServers[name] = toJsonMcpEntry(cfg);
-  }
-
-  const nextRoot = {
-    ...root,
-    [rootKey]: existingServers,
-  };
-
-  return `${JSON.stringify(nextRoot, null, 2)}\n`;
-}
-
-function formatTomlKey(key: string): string {
-  return /^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key);
-}
-
-function serializeCodexTomlBody(servers: Array<[string, McpServerConfig]>): string {
-  if (servers.length === 0) {
-    return '';
-  }
-
-  const blocks: string[] = [];
-  for (const [name, cfg] of servers) {
-    const lines: string[] = [`[mcp_servers.${formatTomlKey(name)}]`];
-    if (cfg.command) {
-      lines.push(`command = ${JSON.stringify(cfg.command)}`);
-    }
-    if (cfg.args && cfg.args.length > 0) {
-      const argsList = cfg.args.map((arg) => JSON.stringify(arg)).join(', ');
-      lines.push(`args = [${argsList}]`);
-    }
-    if (cfg.url) {
-      lines.push(`url = ${JSON.stringify(cfg.url)}`);
-    }
-    if (cfg.env && Object.keys(cfg.env).length > 0) {
-      const envEntries = Object.entries(cfg.env)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([k, v]) => `${formatTomlKey(k)} = ${JSON.stringify(v)}`)
-        .join(', ');
-      lines.push(`env = { ${envEntries} }`);
-    }
-    blocks.push(lines.join('\n'));
-  }
-
-  return blocks.join('\n\n');
-}
-
-async function mergeCodexTomlFile(
-  filePath: string,
-  servers: Array<[string, McpServerConfig]>,
-): Promise<string> {
-  const existing = (await readTextIfExists(filePath)) ?? '';
-  const body = serializeCodexTomlBody(servers);
-  return upsertManagedBlock(existing, body, {
-    startMarker: CODEX_START,
-    endMarker: CODEX_END,
-    force: true,
-  });
+  return { files, notices, agyPluginGuides: [] };
 }
 
 /**
- * 按多端矩阵投影 MCP 配置（保留 ${ENV_VAR} 占位符，非破坏性合并已有键）。
- * - claude: .mcp.json (mcpServers)
- * - codex: .codex/config.toml (mcp_servers 托管块)
- * - pi: .pi/settings.json (mcpServers)
- * - agy: 全局 ~/.gemini/config/mcp_config.json (mcpServers)
- * - qoder: .qoder/mcp.json (mcpServers)
- * - trae: .trae/mcp.json (mcpServers)
+ * 规划项目级 MCP 投影：
+ * - 彻底切断 P0 漏洞：绝不写入 `~/.gemini/config/mcp_config.json`，company 项目严禁越界写盘；
+ * - AGY 投影至独占 Workspace Plugin（`.agents/plugins/agenthub-proj-<slug>-<hash6>/`）；
+ * - Qoder 按 `git_exclude` 路由 `.qoder/settings.local.json` / `.mcp.json` 并按规范化路径去重合并。
+ */
+export async function planProjectMcpProjections(
+  servers: Record<string, McpServerConfig>,
+  projectPath: string,
+  targets: readonly TargetId[],
+  registry: TargetRegistry,
+  opts: {
+    readonly hub: HubKind;
+    readonly projectName: string;
+    readonly gitExclude: boolean;
+    readonly staleKeysByFile?: ReadonlyMap<string, readonly string[]>;
+  },
+): Promise<McpProjectionPlan> {
+  const enabledServers = filterEnabledServers(servers);
+  if (enabledServers.length === 0) {
+    return { files: [], notices: [], agyPluginGuides: [] };
+  }
+
+  const files: ProjectedFile[] = [];
+  const notices: SyncNotice[] = [];
+  const agyPluginGuides: AgyPluginVariableGuide[] = [];
+  const seenFileKeys = new Set<string>();
+  const seenPluginDirs = new Set<string>();
+
+  type NonPluginMcp = Exclude<ProjectMcpDescriptor, { strategy: 'workspace-plugin' }>;
+  const nonPluginTargets: Array<{ target: TargetId; relPath: string; mcp: NonPluginMcp }> = [];
+
+  for (const desc of registry.resolveMany(targets)) {
+    const mcp = desc.project.mcp;
+    if (!mcp) {
+      continue;
+    }
+
+    if (mcp.strategy === 'workspace-plugin') {
+      const pluginId = buildAgyProjectPluginId(opts.hub, opts.projectName);
+      const pluginAbsDir = path.join(projectPath, mcp.pluginsDir, pluginId);
+      const pluginKey = pathIdentityKey(pluginAbsDir);
+      if (seenPluginDirs.has(pluginKey)) {
+        continue;
+      }
+      seenPluginDirs.add(pluginKey);
+
+      assertCompanyProjectWriteBoundary(
+        pluginAbsDir,
+        projectPath,
+        opts.hub,
+        'AGY Workspace Plugin',
+      );
+      const built = buildAgyWorkspacePlugin(
+        enabledServers,
+        projectPath,
+        opts.hub,
+        opts.projectName,
+        mcp.pluginsDir,
+        desc.id,
+        notices,
+      );
+      for (const f of built.files) {
+        assertCompanyProjectWriteBoundary(
+          f.filePath,
+          projectPath,
+          opts.hub,
+          'AGY Workspace Plugin',
+        );
+        files.push(f);
+      }
+      if (built.guide) {
+        agyPluginGuides.push(built.guide);
+      }
+      continue;
+    }
+
+    const relPath = resolveProjectMcpRelPath(mcp, opts.gitExclude);
+    nonPluginTargets.push({ target: desc.id, relPath, mcp });
+  }
+
+  // 输出前按规范化 filePath 去重合并（防止 claude + qoder 双写 .mcp.json）
+  for (const item of nonPluginTargets) {
+    const filePath = path.resolve(projectPath, item.relPath);
+    const key = pathIdentityKey(filePath);
+    if (seenFileKeys.has(key)) {
+      continue;
+    }
+    seenFileKeys.add(key);
+
+    assertCompanyProjectWriteBoundary(
+      filePath,
+      projectPath,
+      opts.hub,
+      `MCP 配置 (${item.relPath})`,
+    );
+
+    if (item.mcp.strategy === 'managed-block' || item.mcp.format === 'toml_mcp_servers') {
+      const content = await mergeCodexTomlFile(filePath, enabledServers);
+      files.push({
+        filePath,
+        relativePath: item.relPath,
+        strategy: 'overwrite',
+        content,
+        target: item.target,
+        kind: 'mcp',
+        startMarker: CODEX_MCP_START,
+        endMarker: CODEX_MCP_END,
+      });
+    } else {
+      const staleKeys = opts.staleKeysByFile?.get(`${key}::${item.mcp.rootKey}`);
+      const content = await mergeJsonMcpFile(filePath, enabledServers, item.mcp.rootKey, {
+        staleKeysToRemove: staleKeys,
+      });
+      files.push({
+        filePath,
+        relativePath: item.relPath,
+        strategy: 'overwrite',
+        content,
+        target: item.target,
+        kind: 'mcp',
+        managedJson: {
+          rootKey: item.mcp.rootKey,
+          keys: enabledServers.map(([name]) => name),
+          preserveFileWhenEmpty: false,
+        },
+      });
+    }
+  }
+
+  return { files, notices, agyPluginGuides };
+}
+
+/**
+ * 按多端矩阵投影 MCP 配置（保留 `${ENV_VAR}` 占位符，非破坏性合并已有键）。
+ * 统一经 TargetRegistry 路由；项目级绝不写入 `~/.gemini/config/mcp_config.json`。
  */
 export async function projectMcpConfigs(
   servers: Record<string, McpServerConfig>,
@@ -159,99 +291,29 @@ export async function projectMcpConfigs(
   targets: TargetId[],
   opts: ProjectMcpOptions = {},
 ): Promise<ProjectedFile[]> {
-  const enabledServers = filterEnabledServers(servers);
-  if (enabledServers.length === 0) {
-    return [];
-  }
-
-  const targetSet = new Set<TargetId>(targets);
-  const projected: ProjectedFile[] = [];
-  const userHome = opts.userHomeDir ?? os.homedir();
-
-  if (!opts.globalOnly) {
-    const jsonProjectTargets: Array<{ target: TargetId; relPath: string }> = [
-      { target: 'claude', relPath: '.mcp.json' },
-      { target: 'pi', relPath: '.pi/settings.json' },
-      { target: 'qoder', relPath: '.qoder/mcp.json' },
-      { target: 'trae', relPath: '.trae/mcp.json' },
-    ];
-
-    for (const item of jsonProjectTargets) {
-      if (!targetSet.has(item.target)) {
-        continue;
-      }
-      const filePath = path.join(projectPath, item.relPath);
-      const content = await mergeJsonMcpFile(filePath, enabledServers);
-      projected.push({
-        filePath,
-        relativePath: item.relPath,
-        strategy: 'overwrite',
-        content,
-        target: item.target,
-      });
-    }
-
-    if (targetSet.has('codex')) {
-      const relPath = '.codex/config.toml';
-      const filePath = path.join(projectPath, relPath);
-      const content = await mergeCodexTomlFile(filePath, enabledServers);
-      projected.push({
-        filePath,
-        relativePath: relPath,
-        strategy: 'overwrite',
-        content,
-        target: 'codex',
-      });
-    }
-  }
-
-  if (targetSet.has('agy')) {
-    const filePath = path.join(userHome, '.gemini', 'config', 'mcp_config.json');
-    const content = await mergeJsonMcpFile(filePath, enabledServers);
-    projected.push({
-      filePath,
-      strategy: 'overwrite',
-      content,
-      target: 'agy',
+  const registry =
+    opts.registry ??
+    createTargetRegistry({
+      customTargets: opts.customTargets,
+      userHomeDir: opts.userHomeDir ?? os.homedir(),
     });
-  }
 
-  if (opts.customTargets) {
-    for (const [targetName, def] of Object.entries(opts.customTargets)) {
-      if (!targetSet.has(targetName) || !def.mcp) {
-        continue;
-      }
-      const rawPath = def.mcp.path;
-      const isHomePath = rawPath.startsWith('~/') || rawPath.startsWith('~\\');
-      if (opts.globalOnly && !isHomePath) {
-        continue;
-      }
-      const filePath = isHomePath
-        ? path.join(userHome, rawPath.slice(2))
-        : path.isAbsolute(rawPath)
-          ? rawPath
-          : path.join(projectPath, rawPath);
-      const relativePath =
-        !isHomePath && !path.isAbsolute(rawPath) ? rawPath.replaceAll('\\', '/') : undefined;
-      const content =
-        def.mcp.format === 'toml_mcp_servers'
-          ? await mergeCodexTomlFile(filePath, enabledServers)
-          : await mergeJsonMcpFile(filePath, enabledServers, def.mcp.root_key);
-      projected.push({
-        filePath,
-        ...(relativePath ? { relativePath } : {}),
-        strategy: 'overwrite',
-        content,
-        target: targetName,
+  const plan = opts.globalOnly
+    ? await planSystemMcpProjections(servers, targets, registry, {
+        staleKeysByFile: opts.staleKeysByFile,
+      })
+    : await planProjectMcpProjections(servers, projectPath, targets, registry, {
+        hub: opts.hub ?? 'personal',
+        projectName: opts.projectName ?? path.basename(projectPath),
+        gitExclude: opts.gitExclude ?? false,
+        staleKeysByFile: opts.staleKeysByFile,
       });
-    }
-  }
 
   if (!opts.dryRun) {
-    for (const file of projected) {
+    for (const file of plan.files) {
       await writeTextAtomic(file.filePath, file.content);
     }
   }
 
-  return projected;
+  return plan.files;
 }

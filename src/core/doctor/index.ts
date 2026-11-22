@@ -11,29 +11,54 @@ import {
   type DoctorIssueLevel,
   type DoctorReport,
 } from './checks.js';
+import {
+  CONTEXT_BYTE_ERROR_LIMIT,
+  CONTEXT_BYTE_WARN_LIMIT,
+  CONTEXT_TOKEN_HIGH_WARN_LIMIT,
+  CONTEXT_TOKEN_WARN_LIMIT,
+  checkContextBudget,
+  checkDomainIsolationAudit,
+  checkDuplicateInjection,
+  checkSystemProjection,
+  estimateRuleTokens,
+} from './checks-system.js';
 
 export type { DoctorIssue, DoctorIssueLevel, DoctorReport };
 export {
+  CONTEXT_BYTE_ERROR_LIMIT,
+  CONTEXT_BYTE_WARN_LIMIT,
+  CONTEXT_TOKEN_HIGH_WARN_LIMIT,
+  CONTEXT_TOKEN_WARN_LIMIT,
+  checkContextBudget,
+  checkDomainIsolationAudit,
+  checkDuplicateInjection,
   checkHubAndProjects,
   checkPackageScripts,
   checkPendingCards,
   checkPmsElementUiDocs,
   checkRuleDrift,
   checkSkillsJunctions,
+  checkSystemProjection,
+  estimateRuleTokens,
 };
 
 export interface RunDoctorOptions {
   readonly project?: string;
+  readonly userHomeDir?: string;
 }
 
 /**
- * 执行 AgentHub 全套 6 项健康体检：
+ * 执行 AgentHub 全套 10 项双层健康体检：
  * 1. Hub 目录、machine.local.yaml 完整性与纳管项目路径可达性
- * 2. 规则漂移检测（AGENTS.md 托管块存在与内容校验）
- * 3. 规则声明的 `npm run <script>` 真实性门禁校验
- * 4. Skills 来源目录与各客户端分发软链/目录有效性检查
- * 5. pms-element-ui 组件库源文档变更检测
- * 6. .local/pending/ 待审核经验卡堆积提醒
+ * 2. 系统级投影完整性、SHA-256 漂移、Skill Junction 与遗留冲突（checkSystemProjection）
+ * 3. 项目级规则漂移检测（AGENTS.md 托管块 + 真实 SHA-256 漂移对比）
+ * 4. 规则声明的 `npm run <script>` 真实性门禁校验
+ * 5. 项目级增量 Skills 来源与软链有效性（自动剔除系统级覆盖项）
+ * 6. 重复注入检测（AGENTS.md 内联 / rules/ 常驻双写 / 跨层同源 Skill）
+ * 7. 上下文体积（22KB/24KB）与系统+项目合并估算 Token（8K/15K）预算门禁
+ * 8. 域隔离与安全合规审计（GLOBAL_COMPANY_LEAK / PROJECT_STALE_MCP_KEY / SKILL_SECRET_FILE 等 6 项）
+ * 9. pms-element-ui 组件库源文档变更检测
+ * 10. .local/pending/ 待审核经验卡堆积提醒
  */
 export async function runDoctor(
   homeDir: string,
@@ -42,11 +67,9 @@ export async function runDoctor(
   const paths = getHubPaths(homeDir);
   const issues: DoctorIssue[] = [];
 
-  // 1. Hub 目录与项目配置检查
   const step1 = await checkHubAndProjects(homeDir, paths, opts.project);
   issues.push(...step1.issues);
 
-  // 若 Hub 根本不可用或 machine.local.yaml 损坏，提前生成汇总返回
   if (!step1.machine) {
     return buildReport(homeDir, issues);
   }
@@ -63,16 +86,39 @@ export async function runDoctor(
     }
   }
 
-  // 并行执行其余 5 项检查
-  const [driftIssues, scriptIssues, skillIssues, pmsIssues, pendingIssues] = await Promise.all([
-    checkRuleDrift(projectsToCheck),
+  const [
+    systemIssues,
+    driftIssues,
+    scriptIssues,
+    skillIssues,
+    duplicateIssues,
+    budgetIssues,
+    isolationIssues,
+    pmsIssues,
+    pendingIssues,
+  ] = await Promise.all([
+    checkSystemProjection(homeDir, paths, step1.machine, opts.userHomeDir),
+    checkRuleDrift(projectsToCheck, homeDir, opts.userHomeDir),
     checkPackageScripts(homeDir, projectsToCheck),
-    checkSkillsJunctions(homeDir, projectsToCheck),
+    checkSkillsJunctions(homeDir, projectsToCheck, opts.userHomeDir),
+    checkDuplicateInjection(homeDir, paths, projectsToCheck, opts.userHomeDir),
+    checkContextBudget(homeDir, paths, projectsToCheck, opts.userHomeDir),
+    checkDomainIsolationAudit(homeDir, paths, step1.machine, projectsToCheck, opts.userHomeDir),
     checkPmsElementUiDocs(paths, projectsToCheck),
     checkPendingCards(paths),
   ]);
 
-  issues.push(...driftIssues, ...scriptIssues, ...skillIssues, ...pmsIssues, ...pendingIssues);
+  issues.push(
+    ...systemIssues,
+    ...driftIssues,
+    ...scriptIssues,
+    ...skillIssues,
+    ...duplicateIssues,
+    ...budgetIssues,
+    ...isolationIssues,
+    ...pmsIssues,
+    ...pendingIssues,
+  );
 
   return buildReport(homeDir, issues);
 }
