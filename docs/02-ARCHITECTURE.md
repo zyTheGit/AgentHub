@@ -67,7 +67,7 @@ system/
 └── mcp.yaml                        # 系统级无状态通用 MCP 注册表 (禁止放置内网/单仓服务)
 ```
 
-> 💡 **平滑回退机制**：若未配置独立的 `system/` 根目录，AgentHub 默认将 `hubs/personal/global/`（即 `personal/global/`）作为 Layer 0 系统级的物理资产目录。
+> 💡 **平滑回退机制**：若未配置独立的 `system/` 根目录，AgentHub 默认将 `personal/global/` 作为 Layer 0 系统级的物理资产目录。
 
 ### 2.2 `ai-hub-personal/` 目录结构（个人私有 Git）
 
@@ -120,10 +120,10 @@ ai-hub-company/
 version: 1
 home: "${AGENT_HUB_HOME}"
 hubs:
-  personal: "${AGENT_HUB_HOME}/hubs/personal"
-  company:  "${AGENT_HUB_HOME}/hubs/company"
+  personal: "${AGENT_HUB_HOME}/personal"
+  company:  "${AGENT_HUB_HOME}/company"
   # 可选：挂载独立系统底座根目录
-  system:   "${AGENT_HUB_HOME}/hubs/system"
+  system:   "${AGENT_HUB_HOME}/system"
 
 targets:
   global: [agy, claude, cursor, qoder, codex]

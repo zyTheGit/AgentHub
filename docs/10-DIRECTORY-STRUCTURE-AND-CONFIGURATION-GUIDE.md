@@ -43,48 +43,52 @@ AgentHub 在本机运行时的**总配置根目录**（简称 `<AGENT_HUB_HOME>`
 
 ## 二、目录结构全景图（一图看清每个文件）
 
-执行 `ahub hub init` 后，AgentHub 根目录下会呈现标准的三层结构：
+执行 `ahub hub init` 后，根目录 **`agent-hub/`** 下会直接生成以下结构（**注意：磁盘上没有 `hubs` 这一层文件夹，`personal`、`company`、`.local` 直接平铺在 `agent-hub` 根目录下**）：
 
 ```text
-~/.config/agent-hub/
+~/.config/agent-hub/                    # ★ 根目录名称为 agent-hub
+│
+├── README.md                           # ★ 配置中心开箱说明与高频命令速查 (ahub hub init 自动生成)
 │
 ├── .local/                             # [本机独占私有状态] 严禁提交至 Git
 │   ├── machine.local.yaml              # ★ 本机路径映射、启用的客户端与项目注册表
-│   └── pending/                        # learn 自学习子系统采集的待审核经验卡片
+│   ├── pending/                        # learn 自学习子系统采集的待审核经验卡片
+│   └── state/                          # 投影 Manifest 与指纹缓存目录
 │
-├── hubs/                               # [规范资产库] 建议各自初始化为独立 Git 仓库
-│   │
-│   ├── personal/                       # 【个人私有 Hub】个人规范、技术栈与个人项目覆盖
-│   │   ├── hub.yaml                    # Hub 标识元信息 (id: personal)
-│   │   ├── global/                     # 系统级回退底座（未配独立 system 时作为 Layer 0）
-│   │   │   ├── profile.yaml            # 系统底座清单 (声明 rules/skills/mcp)
-│   │   │   ├── rules/                  # 通用核心习惯 (如 00-core-habits.md)
-│   │   │   └── mcp.yaml                # 全局通用无状态 MCP
-│   │   ├── profiles/                   # Layer 1：个人技术栈规范目录
-│   │   │   └── personal-dev/           # 示例技术栈 Profile
-│   │   │       ├── profile.yaml        # 继承关系与规则清单
-│   │   │       └── rules/              # 对应技术栈规则 (如 python-uv.md, ts-biome.md)
-│   │   ├── skills/                     # 个人专属 Skill 资产池 (一处维护, 软链分发)
-│   │   │   └── agent-hub-workflow/
-│   │   └── overlays/                   # Layer 2：个人各项目单仓覆盖层
-│   │       └── my-blog/                # 对应名为 my-blog 的项目
-│   │           ├── overlay.yaml        # 单项目薄覆盖定义
-│   │           └── rules/              # 项目专属规则 (如 00-facts.md)
-│   │
-│   ├── company/                        # 【企业/公司 Hub】物理单向隔离，严禁外泄个人
-│   │   ├── hub.yaml                    # Hub 标识元信息 (id: company)
-│   │   ├── profiles/                   # Layer 1：企业技术栈 (如 company-web-app)
-│   │   ├── skills/                     # 企业内部专属技能 (如 acme-ui-docs)
-│   │   ├── mcp/                        # 企业受控 MCP (如 company.yaml 内部数据库)
-│   │   └── overlays/                   # Layer 2：企业各微服务/前端项目覆盖层
-│   │       └── shop-web/
-│   │           └── overlay.yaml
-│   │
-│   └── system/                         # 【可选：独立纯净系统底座】(推荐自包含部署)
-│       ├── profile.yaml                # Layer 0 规范定义
-│       ├── rules/                      # 00-core-habits.md 等
-│       ├── skills/                     # daily-report 等全局通用技能
-│       └── mcp.yaml                    # 全局通用 MCP
+├── personal/                           # 【个人私有 Hub】建议直接初始化为个人 Git 仓库
+│   ├── README.md                       # 个人 Hub 仓库说明与使用导引
+│   ├── hub.yaml                        # Hub 标识元信息 (id: personal)
+│   ├── global/                         # 系统级回退底座（未配独立 system 时作为 Layer 0）
+│   │   ├── profile.yaml                # 系统底座清单 (声明 rules/skills/mcp)
+│   │   ├── rules/                      # 通用核心习惯 (如 00-core-habits.md)
+│   │   └── mcp.yaml                    # 全局通用无状态 MCP
+│   ├── profiles/                       # Layer 1：个人技术栈规范目录
+│   │   └── personal-dev/               # 示例技术栈 Profile
+│   │       ├── profile.yaml            # 继承关系与规则清单
+│   │       └── rules/                  # 对应技术栈规则 (如 python-uv.md, ts-biome.md)
+│   ├── skills/                         # 个人专属 Skill 资产池 (一处维护, 软链分发)
+│   │   └── agent-hub-workflow/
+│   └── overlays/                       # Layer 2：个人各项目单仓覆盖层
+│       └── my-blog/                    # 对应名为 my-blog 的项目
+│           ├── overlay.yaml            # 单项目薄覆盖定义
+│           └── rules/                  # 项目专属规则 (如 00-facts.md)
+│
+├── company/                            # 【企业/公司 Hub】建议直接初始化为公司内网私有 Git 仓库
+│   ├── README.md                       # 企业 Hub 仓库说明与安全合规红线警示
+│   ├── hub.yaml                        # Hub 标识元信息 (id: company)
+│   ├── profiles/                       # Layer 1：企业技术栈 (如 company-web-app)
+│   ├── skills/                         # 企业内部专属技能 (如 acme-ui-docs)
+│   ├── agents/                         # 企业专属角色定义
+│   ├── mcp/                            # 企业受控 MCP (如 company.yaml 内部数据库)
+│   └── overlays/                       # Layer 2：企业各微服务/前端项目覆盖层
+│       └── shop-web/
+│           └── overlay.yaml
+│
+├── system/                             # 【可选：独立纯净系统底座】(未配置时默认回退到 personal/global/)
+│   ├── profile.yaml                    # Layer 0 规范定义
+│   ├── rules/                          # 00-core-habits.md 等
+│   ├── skills/                         # daily-report 等全局通用技能
+│   └── mcp.yaml                        # 全局通用 MCP
 │
 └── custom-targets.yaml                 # [可选] 扩展未知 AI 客户端投影映射 (如 Cursor/Windsurf)
 ```
@@ -102,9 +106,9 @@ AgentHub 在本机运行时的**总配置根目录**（简称 `<AGENT_HUB_HOME>`
   version: 1
   home: "~/.config/agent-hub"
   hubs:
-    personal: "~/.config/agent-hub/hubs/personal"
-    company:  "~/.config/agent-hub/hubs/company"
-    system:   "~/.config/agent-hub/hubs/system"     # 可选：独立系统根目录
+    personal: "~/.config/agent-hub/personal"
+    company:  "~/.config/agent-hub/company"
+    system:   "~/.config/agent-hub/system"          # 可选：独立系统根目录
   targets:
     global: [agy, claude, cursor, qoder, codex]    # 本机默认全局同步的客户端
   skill_link_mode: junction                         # 软链模式：Windows 用 junction，类 Unix 用 symlink
@@ -121,7 +125,7 @@ AgentHub 在本机运行时的**总配置根目录**（简称 `<AGENT_HUB_HOME>`
 
 ### 2. System 根（或 `personal/global/`：系统通用底座）
 
-- **路径**：`hubs/system/` 或 `hubs/personal/global/`
+- **路径**：`system/` 或 `personal/global/`
 - **作用**：**Layer 0 机器级全局底座**。凡是这里的规则与技能，在当前机器上的**所有项目目录、甚至临时新开的无项目目录**都会生效。
 - **准入准则**：
   - **必须中立**：仅放置跨语言跨项目的沟通纪律（中文回复、读后改、禁擅自提交）；
@@ -131,7 +135,7 @@ AgentHub 在本机运行时的**总配置根目录**（简称 `<AGENT_HUB_HOME>`
 
 ### 3. Profiles 目录（Layer 1：技术栈规范基线）
 
-- **路径**：`hubs/<hub>/profiles/<profile-id>/`
+- **路径**：`<hub>/profiles/<profile-id>/`（如 `personal/profiles/...`、`company/profiles/...`）
 - **作用**：沉淀某一类特定技术栈的通用规范，供多个同类项目复用（例如前端通用规范、Go 后端通用规范）。
 - **文件组成**：
   - `profile.yaml`：配置文件。声明继承父 Profile（`extends`）及包含哪些 rules、skills、mcp。
@@ -153,7 +157,7 @@ AgentHub 在本机运行时的**总配置根目录**（简称 `<AGENT_HUB_HOME>`
 
 ### 4. Overlays 目录（Layer 2：单项目薄覆盖层）
 
-- **路径**：`hubs/<hub>/overlays/<project-name>/`
+- **路径**：`<hub>/overlays/<project-name>/`（如 `personal/overlays/...`、`company/overlays/...`）
 - **作用**：每个纳管项目的专属定制层。遵循“薄覆盖”原则（通常 ≤60 行），仅补充当前项目特定的端口、架构边界、专属 MCP。
 - **配置示例 (`overlay.yaml`)**：
   ```yaml
@@ -175,7 +179,7 @@ AgentHub 在本机运行时的**总配置根目录**（简称 `<AGENT_HUB_HOME>`
 
 - **全局通用 MCP**：写在 `system/mcp.yaml` 或 `personal/global/mcp.yaml`。
 - **受控业务 MCP**：写在 `company/mcp/company.yaml`，必须由各项目的 `overlay.yaml` 显式按需引用，**绝不流入全局**。
-- **Skills 物理池**：放置于 `hubs/<hub>/skills/<skill-name>/`，每个技能包含标准的 `SKILL.md`，由 AgentHub 自动以软链分发至各客户端目录。
+- **Skills 物理池**：放置于 `<hub>/skills/<skill-name>/`（如 `personal/skills/`、`company/skills/`），每个技能包含标准的 `SKILL.md`，由 AgentHub 自动以软链分发至各客户端目录。
 
 ---
 
@@ -193,7 +197,7 @@ AgentHub 在本机运行时的**总配置根目录**（简称 `<AGENT_HUB_HOME>`
 > **目标**：让所有项目（个人和公司）的 AI 助手都遵守这一条核心纪律。
 
 1. **找到文件**：
-   - 打开 `hubs/personal/global/rules/00-core-habits.md`（或 `hubs/system/rules/00-core-habits.md`）；
+   - 打开 `personal/global/rules/00-core-habits.md`（或 `system/rules/00-core-habits.md`）；
 2. **编辑规则**：
    直接使用 Markdown 编写或追加你的要求，例如：
    ```markdown
@@ -216,7 +220,7 @@ AgentHub 在本机运行时的**总配置根目录**（简称 `<AGENT_HUB_HOME>`
 1. **使用模板命令快速生成 Profile 骨架**：
    ```bash
    # 进入 personal 或 company 的 profiles 目录
-   cd ~/.config/agent-hub/hubs/personal/profiles
+   cd ~/.config/agent-hub/personal/profiles
    mkdir -p vue-frontend/rules
 
    # 使用脚手架生成 profile.yaml
@@ -250,9 +254,9 @@ AgentHub 在本机运行时的**总配置根目录**（简称 `<AGENT_HUB_HOME>`
    ```bash
    ahub project add D:/projects/my-app --hub personal
    ```
-   > AgentHub 会自动探测项目语言，绑定最匹配的 Profile，并在 `hubs/personal/overlays/my-app/` 自动生成覆盖层模板。
+   > AgentHub 会自动探测项目语言，绑定最匹配的 Profile，并在 `personal/overlays/my-app/` 自动生成覆盖层模板。
 2. **定制当前项目的专属覆盖（可选）**：
-   打开 `hubs/personal/overlays/my-app/overlay.yaml`，如果需要补充专属事实，在 `overlays/my-app/rules/00-project-facts.md` 补充端口、模块边界等信息。
+   打开 `personal/overlays/my-app/overlay.yaml`，如果需要补充专属事实，在 `overlays/my-app/rules/00-project-facts.md` 补充端口、模块边界等信息。
 3. **一键同步投影进项目**：
    ```bash
    ahub sync my-app
@@ -266,7 +270,7 @@ AgentHub 在本机运行时的**总配置根目录**（简称 `<AGENT_HUB_HOME>`
 > **目标**：让项目能使用 Filesystem 或 SQLite 等 MCP 辅助开发。
 
 1. **若是全局通用工具**（个人所有目录都可用）：
-   - 打开 `hubs/personal/global/mcp.yaml`，按以下格式配置：
+   - 打开 `personal/global/mcp.yaml`（或 `system/mcp.yaml`），按以下格式配置：
      ```yaml
      servers:
        filesystem:
@@ -279,7 +283,7 @@ AgentHub 在本机运行时的**总配置根目录**（简称 `<AGENT_HUB_HOME>`
      ```
    - 执行 `ahub sync --system` 生效。
 2. **若是公司内网/单项目专用工具**（严禁进入全局）：
-   - 打开 `hubs/company/mcp/company.yaml`，定义 `company-order-db`；
+   - 打开 `company/mcp/company.yaml`，定义 `company-order-db`；
    - 打开该项目的 `overlay.yaml`，在 `mcp:` 字段下列入 `- "company-order-db"`；
    - 执行 `ahub sync <项目名>` 生效。
    > AgentHub 会为该项目生成专享工作区插件，绝不向系统全局 `mcp_config.json` 写入，彻底切断内网信息泄漏。
@@ -292,14 +296,14 @@ AgentHub 在本机运行时的**总配置根目录**（简称 `<AGENT_HUB_HOME>`
 
 1. **生成技能模板骨架**：
    ```bash
-   cd ~/.config/agent-hub/hubs/personal/skills
+   cd ~/.config/agent-hub/personal/skills
    mkdir -p api-changelog
    ahub template new skill ./api-changelog/SKILL.md
    ```
 2. **编写 `SKILL.md`**：
    根据模板说明，填写 `description`、触发时机与标准执行步骤；确定性执行逻辑（如 Python / Node 脚本）放置于 `api-changelog/scripts/` 下。
 3. **挂载技能**：
-   - 若要全局可用：在 `hubs/personal/global/profile.yaml` 的 `skills:` 列表中加入 `- "api-changelog"`；
+   - 若要全局可用：在 `personal/global/profile.yaml` 的 `skills:` 列表中加入 `- "api-changelog"`；
    - 若仅某个技术栈可用：在对应 `profiles/<id>/profile.yaml` 的 `skills:` 加入；
 4. **执行同步**：
    ```bash
@@ -313,13 +317,13 @@ AgentHub 在本机运行时的**总配置根目录**（简称 `<AGENT_HUB_HOME>`
 > **目标**：换了一台新电脑，如何在 1 分钟内完全还原所有规则与软链？
 
 1. **平时备份配置（在原电脑）**：
-   - 将 `hubs/personal` 关联到个人的私有 GitHub/GitLab 仓库并定期提交；
-   - 将 `hubs/company` 关联到公司的内网私有 GitLab 仓库并定期提交；
+   - 将 `personal` 目录关联到个人的私有 GitHub/GitLab 仓库并定期提交；
+   - 将 `company` 目录关联到公司的内网私有 GitLab 仓库并定期提交；
    - **注意**：`.local/` 目录不需要提交（由系统自动生成）。
 2. **新电脑一键还原（在新电脑）**：
    ```bash
    # 1. 克隆你的个人 SoT 仓库
-   git clone git@github.com:yourname/ai-hub-personal.git ~/.config/agent-hub/hubs/personal
+   git clone git@github.com:yourname/ai-hub-personal.git ~/.config/agent-hub/personal
 
    # 2. 运行一键还原命令（纯个人库也能成功还原）
    ahub hub restore

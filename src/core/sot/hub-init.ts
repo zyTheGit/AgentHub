@@ -181,6 +181,82 @@ export async function initHub(options: InitHubOptions = {}): Promise<HubInitResu
     createdFiles,
   );
 
+  await writeIfMissingOrForce(
+    path.join(paths.homeDir, 'README.md'),
+    [
+      '# AgentHub 本机配置中心',
+      '',
+      '欢迎使用 AgentHub（`ahub`）！本目录是当前机器的 AI Agent 规范、技能与项目投影配置中心。',
+      '',
+      '## 目录结构速览',
+      '',
+      '- **`personal/`**：【个人私有 Hub】个人全局习惯（Layer 0 `global/`）、个人技术栈 Profile（Layer 1）、专属技能与个人项目薄覆盖层。建议初始化为个人私有 Git 仓库。',
+      '- **`company/`**：【企业/公司 Hub】企业内部技术栈、业务专属组件库与受控 MCP。物理单向隔离，严禁将内部术语与内网地址外泄。建议初始化为内网私有 GitLab 仓库。',
+      '- **`.local/`**：【本机私有状态】包含 `machine.local.yaml`（本机路径映射与项目绑定）、`.pending/`（自学习经验池）。**严禁提交至 Git**。',
+      '- **`custom-targets.yaml`**：（可选）扩展未知第三方 AI 客户端适配映射。',
+      '',
+      '## 日常高频命令速查',
+      '',
+      '- **日常全量同步**（修改规则后批量推送到各端）：`ahub sync`',
+      '- **仅更新全局习惯 / 通用 Skill / 系统级 MCP**：`ahub sync --system`',
+      '- **纳管本地新项目并自动侦测技术栈**：`ahub project add /path/to/my-project`',
+      '- **全量健康体检与域隔离巡检**：`ahub doctor`',
+      '- **查看与生成规范配置模板**：`ahub template list` / `ahub template show <type>`',
+      '',
+    ].join('\n'),
+    force,
+    createdFiles,
+  );
+
+  await writeIfMissingOrForce(
+    path.join(paths.personalDir, 'README.md'),
+    [
+      '# Personal AI Agent Hub',
+      '',
+      '本仓库是个人专用的 AI Agent 统一规范、技术栈 Profile 与技能资产库。',
+      '',
+      '## 目录组织',
+      '',
+      '- **`global/`**：Layer 0 机器级全局底座。包含跨所有项目的通用沟通习惯（`rules/00-core-habits.md`）及全局无状态 MCP。所有纳管项目开箱即用。',
+      '- **`profiles/`**：Layer 1 个人技术栈基线（如 `personal-dev/`，配置 Python/Node/Rust 等规范）。',
+      '- **`skills/`**：通用技能资产池（如 `agent-hub-workflow/`），通过软链自动分发至各 AI 客户端。',
+      '- **`overlays/`**：Layer 2 个人项目单仓薄覆盖层（按项目名划分，如 `my-blog/overlay.yaml`）。',
+      '',
+      '## 同步生效',
+      '',
+      '- 刷新全局习惯：`ahub sync --system`',
+      '- 刷新全部项目：`ahub sync`',
+      '',
+    ].join('\n'),
+    force,
+    createdFiles,
+  );
+
+  await writeIfMissingOrForce(
+    path.join(paths.companyDir, 'README.md'),
+    [
+      '# Company AI Agent Hub',
+      '',
+      '本仓库是企业/公司专用的 AI Agent 内部规范、领域技术栈与受控 MCP 资产库。',
+      '',
+      '> ⚠️ **安全合规红线**：',
+      '> 1. 本仓库仅限在公司内部 GitLab 托管，严格物理隔离，严禁推送到公开外网；',
+      `> 2. 严禁在任何配置文件中硬编码生产数据库密码或内部 Token，一律使用 \`\${ENV_VAR}\` 环境变量引用；`,
+      '> 3. 本仓库资产遵循单向隔离原则，绝不流入系统全局或个人项目。',
+      '',
+      '## 目录组织',
+      '',
+      '- **`profiles/`**：Layer 1 企业技术栈规范（如前端应用、后端服务、UI 组件库规范）。',
+      '- **`skills/`**：企业内部专属技能（如组件库文档速查、内部流水线同步）。',
+      '- **`agents/`**：企业审查/开发专属角色定义。',
+      '- **`mcp/`**：企业受控 MCP 注册表（`company.yaml`），仅供授权项目按需引入。',
+      '- **`overlays/`**：Layer 2 企业各项目覆盖层。',
+      '',
+    ].join('\n'),
+    force,
+    createdFiles,
+  );
+
   const defaultMachine: MachineConfig = {
     version: 1,
     home: paths.homeDir,

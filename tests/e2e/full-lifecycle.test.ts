@@ -135,6 +135,9 @@ go 1.23
     expect(initRes.homeDir).toBe(hubHome.replace(/\\/g, '/'));
     expect(await exists(path.join(hubHome, 'personal', 'hub.yaml'))).toBe(true);
     expect(await exists(path.join(hubHome, 'company', 'hub.yaml'))).toBe(true);
+    expect(await exists(path.join(hubHome, 'README.md'))).toBe(true);
+    expect(await exists(path.join(hubHome, 'personal', 'README.md'))).toBe(true);
+    expect(await exists(path.join(hubHome, 'company', 'README.md'))).toBe(true);
     expect(await exists(path.join(hubHome, '.local', 'machine.local.yaml'))).toBe(true);
     expect(await exists(initRes.bootstrapPath)).toBe(true);
 
