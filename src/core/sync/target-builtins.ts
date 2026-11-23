@@ -75,6 +75,7 @@ export function buildBuiltinDescriptor(
             legacyRulesDirs: ['.agents/rules'],
           },
           skillsDir: '.agents/skills',
+          skillLinkMode: process.platform === 'win32' ? 'copy' : undefined,
           agents: {
             dir: '.agents/agents',
             mode: 'conditional-subagent',

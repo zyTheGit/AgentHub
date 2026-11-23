@@ -2,11 +2,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathIdentityKey, readTextIfExists, writeTextAtomic } from '../../infra/fsutil.js';
 import { withDirLock } from '../../infra/lock.js';
-import type { HubKind, TargetId } from '../../schema/index.js';
+import type { HubKind, SkillLinkMode, TargetId } from '../../schema/index.js';
 import { AgentHubError, EXIT_CODES } from '../errors.js';
 import { getHubPaths } from '../sot/home.js';
 import { loadCustomTargets, loadMachineConfig } from '../sot/loader.js';
-import { type ResolvedSkillRef, resolveProject, resolveSystem } from '../sot/resolver.js';
+import {
+  type ResolvedProjectConfig,
+  type ResolvedSkillRef,
+  resolveProject,
+  resolveSystem,
+} from '../sot/resolver.js';
 import { upsertGitExclude } from './exclude.js';
 import {
   buildManifestFromProjection,
@@ -38,6 +43,7 @@ import {
 import {
   createTargetRegistry,
   resolveProjectMcpRelPath,
+  type TargetDescriptor,
   type TargetRegistry,
 } from './target-registry.js';
 import type { ProjectedFile, SyncNotice, SyncOptions, SyncReport } from './types.js';
@@ -74,14 +80,32 @@ function assertCompanyWritesInsideProject(
   }
 }
 
-function collectProjectSkillDirs(
+export interface ProjectSkillDirectoryPlan {
+  readonly dir: string;
+  readonly mode: SkillLinkMode;
+}
+
+export function resolveTargetSkillLinkMode(
+  desc: TargetDescriptor,
+  resolved: ResolvedProjectConfig,
+): SkillLinkMode {
+  return (
+    resolved.targetOverrides?.[desc.id]?.skill_link_mode ??
+    resolved.explicitProjectSkillLinkMode ??
+    desc.project.skillLinkMode ??
+    resolved.skillLinkMode
+  );
+}
+
+function collectProjectSkillPlans(
   projectPath: string,
   targets: readonly TargetId[],
   registry: TargetRegistry,
   hub: HubKind,
-): string[] {
-  const dirs: string[] = [];
-  const seen = new Set<string>();
+  resolved: ResolvedProjectConfig,
+): ProjectSkillDirectoryPlan[] {
+  const plans: ProjectSkillDirectoryPlan[] = [];
+  const planByDir = new Map<string, ProjectSkillDirectoryPlan>();
   for (const desc of registry.resolveMany(targets)) {
     if (!desc.project.skillsDir) {
       continue;
@@ -94,12 +118,22 @@ function collectProjectSkillDirs(
       `Skills 目录 (${desc.project.skillsDir})`,
     );
     const key = pathIdentityKey(absDir);
-    if (!seen.has(key)) {
-      seen.add(key);
-      dirs.push(absDir);
+    const mode = resolveTargetSkillLinkMode(desc, resolved);
+    const existing = planByDir.get(key);
+    if (!existing) {
+      const plan: ProjectSkillDirectoryPlan = { dir: absDir, mode };
+      planByDir.set(key, plan);
+      plans.push(plan);
+    } else if (existing.mode !== 'copy' && mode === 'copy') {
+      const upgraded: ProjectSkillDirectoryPlan = { dir: absDir, mode: 'copy' };
+      planByDir.set(key, upgraded);
+      const idx = plans.findIndex((p) => pathIdentityKey(p.dir) === key);
+      if (idx >= 0) {
+        plans[idx] = upgraded;
+      }
     }
   }
-  return dirs;
+  return plans;
 }
 
 function collectExcludeEntries(
@@ -235,15 +269,18 @@ async function executeSyncProject(
     notices,
   });
 
-  const skillDirs = globalOnly
+  const skillPlans = globalOnly
     ? []
-    : collectProjectSkillDirs(resolved.projectPath, resolved.targets, registry, resolved.hub);
-  const plannedSkillLinks: string[] = [];
-  for (const dir of skillDirs) {
-    for (const skill of resolved.skills) {
-      plannedSkillLinks.push(path.join(dir, skill.name));
-    }
-  }
+    : collectProjectSkillPlans(
+        resolved.projectPath,
+        resolved.targets,
+        registry,
+        resolved.hub,
+        resolved,
+      );
+  const plannedSkillLinks = skillPlans.flatMap((plan) =>
+    resolved.skills.map((skill) => path.join(plan.dir, skill.name)),
+  );
 
   const nextManifest = buildManifestFromProjection({
     scope: 'project',
@@ -283,9 +320,13 @@ async function executeSyncProject(
       !globalOnly && resolved.gitExclude
         ? await upsertGitExclude(resolved.projectPath, excludeEntries, { dryRun: true })
         : { updated: false, filePath: '' };
-    const skillResults = globalOnly
-      ? []
-      : await linkSkills(resolved.skills, skillDirs, resolved.skillLinkMode, { dryRun: true });
+    const skillResults: SkillLinkResult[] = [];
+    if (!globalOnly) {
+      for (const plan of skillPlans) {
+        const res = await linkSkills(resolved.skills, [plan.dir], plan.mode, { dryRun: true });
+        skillResults.push(...res);
+      }
+    }
 
     return {
       scope: 'project',
@@ -311,7 +352,7 @@ async function executeSyncProject(
   const changedWrites = prepared.filter((w) => w.changed);
   const excludePath = path.join(resolved.projectPath, '.git', 'info', 'exclude');
   let excludeUpdated = false;
-  let skillResults: SkillLinkResult[] = [];
+  const skillResults: SkillLinkResult[] = [];
   let removedStaleItems = [];
 
   try {
@@ -349,9 +390,12 @@ async function executeSyncProject(
       await writeTextAtomic(item.filePath, item.nextContent);
     }
     if (!globalOnly) {
-      skillResults = await linkSkills(resolved.skills, skillDirs, resolved.skillLinkMode, {
-        dryRun: false,
-      });
+      for (const plan of skillPlans) {
+        const res = await linkSkills(resolved.skills, [plan.dir], plan.mode, {
+          dryRun: false,
+        });
+        skillResults.push(...res);
+      }
     }
 
     // 严格顺序 3：最后更新并收缩 .git/info/exclude

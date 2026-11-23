@@ -6,6 +6,7 @@ import type {
   McpServerConfig,
   SkillLinkMode,
   TargetId,
+  TargetOptions,
 } from '../../schema/index.js';
 import { AgentHubError } from '../errors.js';
 import {
@@ -89,6 +90,8 @@ export interface ResolvedProjectConfig {
   readonly targets: TargetId[];
   readonly gitExclude: boolean;
   readonly skillLinkMode: SkillLinkMode;
+  readonly explicitProjectSkillLinkMode?: SkillLinkMode;
+  readonly targetOverrides?: Record<string, TargetOptions>;
   readonly ruleSegments: RuleSegment[];
   readonly skills: ResolvedSkillRef[];
   /** 因与系统级同名同源而被剔除的 Skill 列表（供 --dry-run 与 doctor 审计） */

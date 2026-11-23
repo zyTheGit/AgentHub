@@ -38,6 +38,8 @@ export {
   SkillLinkModeSchema,
   type TargetId,
   TargetIdSchema,
+  type TargetOptions,
+  TargetOptionsSchema,
 } from './machine.js';
 export {
   type McpRegistry,

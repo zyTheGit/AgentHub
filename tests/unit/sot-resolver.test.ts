@@ -13,12 +13,20 @@ import { readTextIfExists } from '../../src/infra/fsutil.js';
 
 describe('sot-resolver module', () => {
   let tmpHome: string;
+  let prevConfigRoot: string | undefined;
 
   beforeEach(async () => {
     tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), 'ahub-sot-test-'));
+    prevConfigRoot = process.env.AGENT_HUB_CONFIG_ROOT;
+    process.env.AGENT_HUB_CONFIG_ROOT = path.join(tmpHome, '.config', 'agent-hub');
   });
 
   afterEach(async () => {
+    if (prevConfigRoot !== undefined) {
+      process.env.AGENT_HUB_CONFIG_ROOT = prevConfigRoot;
+    } else {
+      delete process.env.AGENT_HUB_CONFIG_ROOT;
+    }
     await fs.rm(tmpHome, { recursive: true, force: true });
   });
 

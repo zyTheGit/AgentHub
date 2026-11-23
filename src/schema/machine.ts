@@ -22,6 +22,11 @@ export const DEFAULT_TARGETS: readonly TargetId[] = [
   'trae',
 ];
 
+export const TargetOptionsSchema = z.object({
+  skill_link_mode: SkillLinkModeSchema.optional(),
+});
+export type TargetOptions = z.infer<typeof TargetOptionsSchema>;
+
 /** 单个纳管项目的本机绑定配置。 */
 export const ProjectBindingSchema = z.object({
   hub: HubKindSchema,
@@ -29,6 +34,8 @@ export const ProjectBindingSchema = z.object({
   profile: z.string().min(1),
   targets: z.array(TargetIdSchema).default([...DEFAULT_TARGETS]),
   git_exclude: z.boolean().default(false),
+  skill_link_mode: SkillLinkModeSchema.optional(),
+  target_overrides: z.record(TargetIdSchema, TargetOptionsSchema).optional(),
 });
 export type ProjectBinding = z.infer<typeof ProjectBindingSchema>;
 

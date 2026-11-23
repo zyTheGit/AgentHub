@@ -2,10 +2,12 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { ResolvedSkillRef } from '../../src/core/sot/resolver.js';
+import type { ResolvedProjectConfig, ResolvedSkillRef } from '../../src/core/sot/resolver.js';
+import { resolveTargetSkillLinkMode } from '../../src/core/sync/engine.js';
 import { upsertGitExclude } from '../../src/core/sync/exclude.js';
 import { projectMcpConfigs } from '../../src/core/sync/mcp-matrix.js';
 import { linkSkills, SKILL_MANIFEST_FILE } from '../../src/core/sync/skill-linker.js';
+import type { TargetDescriptor } from '../../src/core/sync/target-types.js';
 import type { McpServerConfig, TargetId } from '../../src/schema/index.js';
 
 describe('sync core module', () => {
@@ -322,6 +324,81 @@ describe('sync core module', () => {
       };
       const result = await projectMcpConfigs(servers, tmpDir, ['claude']);
       expect(result).toEqual([]);
+    });
+  });
+
+  describe('resolveTargetSkillLinkMode cascade', () => {
+    const mockTarget = (id: string, skillLinkMode?: 'junction' | 'copy'): TargetDescriptor => ({
+      id,
+      builtin: true,
+      description: '',
+      system: { homeRoot: '' },
+      project: {
+        readsAgentsMd: true,
+        rules: { alwaysOnMode: 'agents-md-only' },
+        skillsDir: '.agents/skills',
+        skillLinkMode,
+      },
+    });
+
+    const baseResolved = (overrides?: Partial<ResolvedProjectConfig>): ResolvedProjectConfig => ({
+      projectName: 'demo',
+      projectPath: '/path',
+      hub: 'personal',
+      profile: 'dev',
+      targets: ['agy'],
+      gitExclude: false,
+      skillLinkMode: 'junction',
+      ruleSegments: [],
+      skills: [],
+      deduplicatedSkills: [],
+      agents: [],
+      mcpServers: {},
+      deduplicatedMcpServers: [],
+      inheritedSystem: {
+        declaredInExtends: false,
+        strippedProfileKeys: [],
+        systemRuleNames: [],
+        systemSkillNames: [],
+        systemMcpNames: [],
+      },
+      ...overrides,
+    });
+
+    it('prioritizes target_overrides over project and machine defaults', () => {
+      const target = mockTarget('agy', 'copy');
+      const resolved = baseResolved({
+        skillLinkMode: 'junction',
+        explicitProjectSkillLinkMode: 'junction',
+        targetOverrides: { agy: { skill_link_mode: 'copy' } },
+      });
+      expect(resolveTargetSkillLinkMode(target, resolved)).toBe('copy');
+    });
+
+    it('prioritizes explicit project-level mode over target builtin preference', () => {
+      const target = mockTarget('agy', 'copy');
+      const resolved = baseResolved({
+        skillLinkMode: 'junction',
+        explicitProjectSkillLinkMode: 'junction',
+      });
+      expect(resolveTargetSkillLinkMode(target, resolved)).toBe('junction');
+    });
+
+    it('uses target builtin preference when project level has no explicit override', () => {
+      const target = mockTarget('agy', 'copy');
+      const resolved = baseResolved({
+        skillLinkMode: 'junction', // machine default fallback
+        explicitProjectSkillLinkMode: undefined,
+      });
+      expect(resolveTargetSkillLinkMode(target, resolved)).toBe('copy');
+    });
+
+    it('falls back to machine skillLinkMode when neither target nor project specify mode', () => {
+      const target = mockTarget('claude');
+      const resolved = baseResolved({
+        skillLinkMode: 'junction',
+      });
+      expect(resolveTargetSkillLinkMode(target, resolved)).toBe('junction');
     });
   });
 });

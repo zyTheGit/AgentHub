@@ -111,7 +111,7 @@ AgentHub 在本机运行时的**总配置根目录**（简称 `<AGENT_HUB_HOME>`
     system:   "~/.config/agent-hub/system"          # 可选：独立系统根目录
   targets:
     global: [agy, claude, cursor, qoder, codex]    # 本机默认全局同步的客户端
-  skill_link_mode: junction                         # 软链模式：Windows 用 junction，类 Unix 用 symlink
+  skill_link_mode: junction                         # 全局默认软链模式：junction（免管理员软链）或 copy（实体哈希拷贝）
   projects:                                         # 本机所有纳管项目映射表
     shop-web:
       hub: company                                  # 归属 Hub
@@ -119,6 +119,12 @@ AgentHub 在本机运行时的**总配置根目录**（简称 `<AGENT_HUB_HOME>`
       profile: company-web-app                      # 继承的技术栈 Profile
       targets: [agy, qoder, claude]
       git_exclude: true                             # 自动将投影文件加至 .git/info/exclude
+      skill_link_mode: junction                     # 可选：项目级统一软链模式覆盖
+      target_overrides:                             # 可选：单 Target 细粒度配置覆盖
+        agy:
+          skill_link_mode: copy                     # agy 在 Windows 下自动默认 copy（避开 Go IsDir 缺陷），亦可显式指定
+        qoder:
+          skill_link_mode: junction                 # 其余 Target 保持使用 junction 享受实时改动联动
   ```
 
 ---

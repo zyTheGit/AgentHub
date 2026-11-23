@@ -6,6 +6,7 @@ import type {
   CustomTargetDefinition,
   CustomTargetMcpFormat,
   HubKind,
+  SkillLinkMode,
   TargetId,
 } from '../../schema/index.js';
 
@@ -141,6 +142,8 @@ export interface TargetProjectDescriptor {
   readonly rules: ProjectRulesDescriptor;
   /** 项目级 Skills 相对目录 */
   readonly skillsDir?: string;
+  /** 客户端项目级技能链接偏好模式（如 Windows 下 agy 默认 copy） */
+  readonly skillLinkMode?: SkillLinkMode;
   readonly agents?: ProjectAgentsDescriptor;
   readonly mcp?: ProjectMcpDescriptor;
 }

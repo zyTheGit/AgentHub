@@ -9,15 +9,15 @@ dist/
 .agent-hub/
 
 # local agent projections (managed by ahub sync)
-AGENTS.md
 CLAUDE.md
-.agents/
 .claude/
 .qoder/
 .trae/
 .codex/
 .pi/
 .mcp.json
+.agents
+AGENTS.md
 
 # misc
 *.tsbuildinfo
