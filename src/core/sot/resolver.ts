@@ -208,7 +208,8 @@ export async function resolveProject(
       .sort((a, b) => a.localeCompare(b)),
   };
 
-  const targets = overlay?.targets ?? binding.targets ?? [...DEFAULT_TARGETS];
+  const globalTargets = Array.isArray(machine.targets) ? machine.targets : machine.targets.global;
+  const targets = overlay?.targets ?? binding.targets ?? globalTargets ?? [...DEFAULT_TARGETS];
   const gitExclude = overlay?.git_exclude ?? binding.git_exclude ?? ownerHub === 'company';
 
   return {

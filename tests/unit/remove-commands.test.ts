@@ -333,6 +333,27 @@ describe('remove commands & cleanup', () => {
     ).toBe(false);
   });
 
+  it('supports ahub remove --purge-overlay to completely clean overlays directory', async () => {
+    await initHub({ home: hubHome });
+    const paths = getHubPaths(hubHome);
+    const projectDir = path.join(tmpRoot, 'purge-overlay-app');
+    await mkdir(projectDir, { recursive: true });
+
+    await addProject(hubHome, {
+      path: projectDir,
+      name: 'purge-app',
+      hub: 'personal',
+      profile: 'personal-dev',
+    });
+
+    const overlayDir = path.join(paths.personalDir, 'overlays', 'purge-app');
+    expect(await exists(overlayDir)).toBe(true);
+
+    await runCli(['node', 'ahub', '--home', hubHome, 'rm', 'purge-app', '--purge-overlay']);
+
+    expect(await exists(overlayDir)).toBe(false);
+  });
+
   it('hub remove supports dry-run, hub-scoped isolation (company vs personal), safe symlink removal, and hub remove all', async () => {
     await initHub({ home: hubHome });
     const paths = getHubPaths(hubHome);

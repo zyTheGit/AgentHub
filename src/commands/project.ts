@@ -17,7 +17,7 @@ export function registerProjectCommands(program: Command): void {
 
   projectCmd
     .command('add <path>')
-    .description('纳管新项目并自动侦测技术栈与生成覆盖层')
+    .description('纳管新项目并自动侦测技术栈绑定')
     .option('--hub <hub>', '归属 Hub (personal | company)')
     .option('--profile <id>', '指定规则 Profile')
     .option('--name <name>', '项目逻辑名（默认取目录名）')
@@ -82,12 +82,14 @@ export function registerProjectCommands(program: Command): void {
     .alias('rm')
     .description('解绑指定项目并可选清理投影生成物 (别名: rm)')
     .option('-c, --clean', '同时清理目标工程中的托管块、生成目录、项目级 MCP 投影与指纹状态')
+    .option('--purge-overlay', '同时彻底清理 Hub 中的 overlays/<name>/ 覆盖层目录')
     .addHelpText(
       'after',
       `
 示例:
-  ahub project remove my-web-app     仅从 machine.local.yaml 解绑，保留项目中的现有文件
-  ahub project remove my-web-app -c  解绑并安全抹去项目中的 AGENTHUB 托管块、生成目录与 MCP 投影 (别名: rm)
+  ahub project remove my-web-app                    仅从 machine.local.yaml 解绑，保留项目中的现有文件
+  ahub project remove my-web-app -c                 解绑并安全抹去项目中的 AGENTHUB 托管块、生成目录与 MCP 投影 (别名: rm)
+  ahub project remove my-web-app -c --purge-overlay 彻底注销并连同 Hub overlays/ 模版一并清理
 `,
     )
     .action(async (name: string, options: RemoveProjectCliOptions, cmd: Command) => {

@@ -1,4 +1,4 @@
-import { stat, unlink } from 'node:fs/promises';
+import { rm, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { stringify as stringifyYaml } from 'yaml';
 import {
@@ -45,10 +45,16 @@ export interface ProjectListItem {
   readonly pathExists: boolean;
 }
 
+export interface RemoveProjectOptions {
+  readonly purgeOverlay?: boolean;
+}
+
 export interface RemovedProjectInfo {
   readonly name: string;
   readonly binding: ProjectBinding;
   readonly fingerprintRemoved?: boolean;
+  readonly overlayPurged?: boolean;
+  readonly overlayExisted?: boolean;
 }
 
 async function assertDirectoryExists(dirPath: string): Promise<void> {
@@ -134,7 +140,6 @@ export async function addProject(
       name: projectName,
       hub,
       profile,
-      targets,
       git_exclude: gitExclude,
     };
     await writeTextAtomic(overlayYamlPath, stringifyYaml(overlayDoc));
@@ -194,8 +199,12 @@ export async function listProjects(homeDir: string): Promise<ProjectListItem[]> 
   return items.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** 从 machine.local.yaml 解绑指定项目（保留 SoT overlay 文件以便后续恢复），并清理状态指纹。 */
-export async function removeProject(homeDir: string, name: string): Promise<RemovedProjectInfo> {
+/** 从 machine.local.yaml 解绑指定项目（可选清理 SoT overlay 覆盖层），并清理状态指纹。 */
+export async function removeProject(
+  homeDir: string,
+  name: string,
+  opts: RemoveProjectOptions = {},
+): Promise<RemovedProjectInfo> {
   const paths = getHubPaths(homeDir);
   const machine = await loadMachineConfig(paths.machineConfigPath);
   let resolvedName = name;
@@ -242,9 +251,27 @@ export async function removeProject(homeDir: string, name: string): Promise<Remo
     }
   }
 
+  const hubDir = existing.hub === 'personal' ? paths.personalDir : paths.companyDir;
+  const overlayDir = path.join(hubDir, 'overlays', resolvedName);
+  let overlayExisted = false;
+  let overlayPurged = false;
+  try {
+    const s = await stat(overlayDir);
+    overlayExisted = s.isDirectory();
+  } catch {
+    // 目录不存在
+  }
+
+  if (overlayExisted && opts.purgeOverlay) {
+    await rm(overlayDir, { recursive: true, force: true });
+    overlayPurged = true;
+  }
+
   return {
     name: resolvedName,
     binding: existing,
     fingerprintRemoved,
+    overlayExisted,
+    overlayPurged,
   };
 }

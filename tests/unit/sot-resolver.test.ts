@@ -2,11 +2,14 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { stringify as stringifyYaml } from 'yaml';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { getHubPaths } from '../../src/core/sot/home.js';
-import { resolveProfileChain } from '../../src/core/sot/loader.js';
+import { initHub } from '../../src/core/sot/hub-init.js';
+import { loadMachineConfig, resolveProfileChain } from '../../src/core/sot/loader.js';
+import { addProject } from '../../src/core/sot/project-manager.js';
 import { resolveProject, resolveSystem } from '../../src/core/sot/resolver.js';
 import { detectProjectStack } from '../../src/core/sot/stack-detector.js';
+import { readTextIfExists } from '../../src/infra/fsutil.js';
 
 describe('sot-resolver module', () => {
   let tmpHome: string;
@@ -493,6 +496,46 @@ describe('sot-resolver module', () => {
       expect(resolved.globalDir).toBe(path.join(paths.personalDir, 'global'));
       expect(resolved.ruleSegments).toHaveLength(1);
       expect(resolved.ruleSegments[0]?.source).toBe('personal:global');
+    });
+
+    it('addProject does not write targets to overlay.yaml and honors machine.local.yaml target changes', async () => {
+      const projDir = path.join(tmpHome, 'sample-app');
+      await fs.mkdir(projDir, { recursive: true });
+      await fs.writeFile(
+        path.join(projDir, 'package.json'),
+        JSON.stringify({ name: 'sample-app' }),
+      );
+
+      await initHub({ home: tmpHome });
+      const paths = getHubPaths(tmpHome);
+
+      // 1. addProject 纳管项目
+      await addProject(tmpHome, { path: projDir, name: 'sample-app' });
+
+      // 2. 检查生成的 overlay.yaml 绝不包含 targets 属性
+      const overlayYamlPath = path.join(
+        paths.personalDir,
+        'overlays',
+        'sample-app',
+        'overlay.yaml',
+      );
+      const overlayContent = await readTextIfExists(overlayYamlPath);
+      expect(overlayContent).toBeDefined();
+      const parsedOverlay = parseYaml(overlayContent ?? '');
+      expect(parsedOverlay.targets).toBeUndefined();
+
+      // 3. 用户在 machine.local.yaml 中调整 targets 仅保留 agy
+      const machine = await loadMachineConfig(paths.machineConfigPath);
+      const projBinding = machine.projects['sample-app'];
+      expect(projBinding).toBeDefined();
+      if (projBinding) {
+        projBinding.targets = ['agy'];
+      }
+      await fs.writeFile(paths.machineConfigPath, stringifyYaml(machine), 'utf8');
+
+      // 4. resolveProject 能够直接生效 machine.local.yaml 中的设定
+      const resolved = await resolveProject(tmpHome, 'sample-app');
+      expect(resolved.targets).toEqual(['agy']);
     });
   });
 });

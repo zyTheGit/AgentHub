@@ -96,8 +96,13 @@ export async function analyzeSingleProject(
   }
 
   const effectiveProfile = overlayCfg?.profile ?? item.profile;
-  const effectiveTargets = overlayCfg?.targets ? [...overlayCfg.targets] : [...item.targets];
-  const effectiveGitExclude = overlayCfg?.git_exclude ?? item.gitExclude;
+  const effectiveTargets =
+    item.targets && item.targets.length > 0
+      ? [...item.targets]
+      : overlayCfg?.targets
+        ? [...overlayCfg.targets]
+        : [...globalTargets];
+  const effectiveGitExclude = item.gitExclude ?? overlayCfg?.git_exclude;
 
   let recHub: HubKind = item.registered ? item.hub : detected.hub;
   if (item.registered && detected.confidence === 'high' && item.hub !== detected.hub) {
