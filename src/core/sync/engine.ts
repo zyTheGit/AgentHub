@@ -2,10 +2,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathIdentityKey, readTextIfExists, writeTextAtomic } from '../../infra/fsutil.js';
 import { withDirLock } from '../../infra/lock.js';
-import type { HubKind, SkillLinkMode, TargetId } from '../../schema/index.js';
+import type { SkillLinkMode, TargetId } from '../../schema/index.js';
 import { AgentHubError, EXIT_CODES } from '../errors.js';
 import { getHubPaths } from '../sot/home.js';
-import { loadCustomTargets, loadMachineConfig } from '../sot/loader.js';
+import { discoverHubs, loadCustomTargets, loadMachineConfig } from '../sot/loader.js';
 import {
   type ResolvedProjectConfig,
   type ResolvedSkillRef,
@@ -62,19 +62,19 @@ function isInsideDir(candidatePath: string, rootDir: string): boolean {
   return candKey === rootKey || candKey.startsWith(`${rootKey}/`);
 }
 
-function assertCompanyWritesInsideProject(
+function assertIsolatedWritesInsideProject(
   candidatePath: string,
   projectPath: string,
-  hub: HubKind,
+  isolated: boolean,
   label: string,
 ): void {
-  if (hub !== 'company') {
+  if (!isolated) {
     return;
   }
   if (!isInsideDir(candidatePath, projectPath)) {
     throw new AgentHubError(
       'ISOLATION_VIOLATION',
-      `域隔离阻断：company 项目禁止向项目目录外写入 ${label} (${candidatePath} 不在 ${projectPath} 内)`,
+      `域隔离阻断：受控隔离项目禁止向项目目录外写入 ${label} (${candidatePath} 不在 ${projectPath} 内)`,
       EXIT_CODES.ERROR,
     );
   }
@@ -101,7 +101,7 @@ function collectProjectSkillPlans(
   projectPath: string,
   targets: readonly TargetId[],
   registry: TargetRegistry,
-  hub: HubKind,
+  isolated: boolean,
   resolved: ResolvedProjectConfig,
 ): ProjectSkillDirectoryPlan[] {
   const plans: ProjectSkillDirectoryPlan[] = [];
@@ -111,10 +111,10 @@ function collectProjectSkillPlans(
       continue;
     }
     const absDir = path.join(projectPath, desc.project.skillsDir);
-    assertCompanyWritesInsideProject(
+    assertIsolatedWritesInsideProject(
       absDir,
       projectPath,
-      hub,
+      isolated,
       `Skills 目录 (${desc.project.skillsDir})`,
     );
     const key = pathIdentityKey(absDir);
@@ -217,6 +217,9 @@ async function executeSyncProject(
     activeJsonTargets,
   );
 
+  const machine = await loadMachineConfig(paths.machineConfigPath).catch(() => undefined);
+  const hubMap = await discoverHubs(paths, machine?.external_hubs);
+  const isIsolatedHub = Boolean(hubMap.get(resolved.hub)?.manifest.isolated);
   const mcpPlan = globalOnly
     ? { files: [] as ProjectedFile[], notices: [] as SyncNotice[], agyPluginGuides: [] }
     : await planProjectMcpProjections(
@@ -226,6 +229,7 @@ async function executeSyncProject(
         registry,
         {
           hub: resolved.hub,
+          isolated: isIsolatedHub,
           projectName: resolved.projectName,
           gitExclude: resolved.gitExclude,
           staleKeysByFile,
@@ -236,10 +240,10 @@ async function executeSyncProject(
   const allProjected: ProjectedFile[] = [];
   const seenFiles = new Set<string>();
   for (const file of [...rulePlan.files, ...mcpPlan.files]) {
-    assertCompanyWritesInsideProject(
+    assertIsolatedWritesInsideProject(
       file.filePath,
       resolved.projectPath,
-      resolved.hub,
+      isIsolatedHub,
       file.relativePath ?? file.filePath,
     );
     const key = pathIdentityKey(file.filePath);
@@ -275,7 +279,7 @@ async function executeSyncProject(
         resolved.projectPath,
         resolved.targets,
         registry,
-        resolved.hub,
+        isIsolatedHub,
         resolved,
       );
   const plannedSkillLinks = skillPlans.flatMap((plan) =>
@@ -303,7 +307,7 @@ async function executeSyncProject(
 
   const writtenFiles = prepared.filter((w) => w.changed).map((w) => w.filePath);
   const skippedFiles = prepared.filter((w) => !w.changed).map((w) => w.filePath);
-  const hubRoots = [paths.personalDir, paths.companyDir];
+  const hubRoots = [paths.systemDir, ...Array.from(hubMap.values()).map((h) => h.dir)];
   const systemDriftDetected = checkSystemDrift
     ? await detectSystemDrift(homeDir, { userHomeDir: userHome })
     : undefined;
@@ -452,7 +456,7 @@ export async function syncProject(
   return withDirLock(lockDir, () => executeSyncProject(homeDir, projectName, opts, true));
 }
 
-/** 事务化批量同步 machine.local.yaml 中全部纳管项目（不触碰系统级主目录）。 */
+/** 事务化批量同步 .local/machine.yaml 中全部纳管项目（不触碰系统级主目录）。 */
 export async function syncAllProjects(
   homeDir: string,
   opts: SyncOptions = {},

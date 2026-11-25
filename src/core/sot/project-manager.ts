@@ -9,19 +9,20 @@ import {
 } from '../../infra/fsutil.js';
 import {
   DEFAULT_TARGETS,
-  type HubKind,
+  type HubId,
+  HubIdSchema,
   type OverlayConfig,
   type ProjectBinding,
   type TargetId,
 } from '../../schema/index.js';
 import { AgentHubError } from '../errors.js';
-import { getHubPaths, normalizeHubPath } from './home.js';
-import { loadMachineConfig } from './loader.js';
+import { getHubPaths, getNamedHubDir, normalizeHubPath } from './home.js';
+import { discoverHubs, loadMachineConfig } from './loader.js';
 
 export interface AddProjectOptions {
   readonly path: string;
   readonly name?: string;
-  readonly hub?: HubKind;
+  readonly hub?: HubId;
   readonly profile?: string;
   readonly targets?: TargetId[];
   readonly gitExclude?: boolean;
@@ -35,7 +36,7 @@ export interface AddProjectResult {
 
 export interface ProjectListItem {
   readonly name: string;
-  readonly hub: HubKind;
+  readonly hub: HubId;
   readonly path: string;
   readonly profile: string;
   readonly targets: TargetId[];
@@ -77,7 +78,7 @@ async function dirExists(dirPath: string): Promise<boolean> {
   }
 }
 
-/** 纳管项目：自动探测技术栈、生成薄 Overlay 并写入 machine.local.yaml。 */
+/** 纳管项目：生成薄 Overlay 并写入 .local/machine.yaml。 */
 export async function addProject(
   homeDir: string,
   opts: AddProjectOptions,
@@ -92,7 +93,7 @@ export async function addProject(
   if (machine.projects[projectName]) {
     throw new AgentHubError(
       'PROJECT_ALREADY_EXISTS',
-      `项目名称 "${projectName}" 已注册在 machine.local.yaml 中`,
+      `项目名称 "${projectName}" 已注册在 machine.yaml 中`,
       2,
     );
   }
@@ -108,15 +109,23 @@ export async function addProject(
     }
   }
 
-  const hub = opts.hub ?? 'personal';
-  const profile = opts.profile?.trim() || 'personal-dev';
-  const globalTargets = Array.isArray(machine.targets) ? machine.targets : machine.targets.global;
+  const hubMap = await discoverHubs(paths, machine.external_hubs);
+  const fallbackHub = hubMap.has('default')
+    ? 'default'
+    : (Array.from(hubMap.keys())[0] ?? 'default');
+  const hub = opts.hub?.trim() || fallbackHub;
+  if (!HubIdSchema.safeParse(hub).success) {
+    throw new AgentHubError('CONFIG_VALIDATION_ERROR', `无效的 Hub ID: "${hub}"`, 2);
+  }
+
+  const discoveredHub = hubMap.get(hub);
+  const profile = opts.profile?.trim() || 'default';
   const targets = opts.targets?.length
     ? [...opts.targets]
-    : globalTargets.length > 0
-      ? [...globalTargets]
+    : machine.global_targets.length > 0
+      ? [...machine.global_targets]
       : [...DEFAULT_TARGETS];
-  const gitExclude = opts.gitExclude ?? hub === 'company';
+  const gitExclude = opts.gitExclude ?? Boolean(discoveredHub?.manifest.isolated);
 
   const binding: ProjectBinding = {
     hub,
@@ -126,7 +135,7 @@ export async function addProject(
     git_exclude: gitExclude,
   };
 
-  const hubDir = hub === 'personal' ? paths.personalDir : paths.companyDir;
+  const hubDir = discoveredHub?.dir ?? getNamedHubDir(paths, hub, machine.external_hubs);
   const overlayDir = path.join(hubDir, 'overlays', projectName);
   await ensureDir(overlayDir);
 
@@ -134,6 +143,7 @@ export async function addProject(
   const overlayYamlPath = path.join(overlayDir, 'overlay.yaml');
   if ((await readTextIfExists(overlayYamlPath)) === undefined) {
     const overlayDoc: OverlayConfig = {
+      version: 1,
       name: projectName,
       hub,
       profile,
@@ -150,7 +160,7 @@ export async function addProject(
       [
         `# ${projectName} 项目覆盖规则`,
         '',
-        '<!-- 仅记录本项目特有事实（端口、环境变量、模块边界），严格控制 ≤60 行 -->',
+        '<!-- 仅记录本项目特有事实（端口、环境变量、模块边界），严格控制 <= 60 行 -->',
         '',
       ].join('\n'),
     );
@@ -195,7 +205,7 @@ export async function listProjects(homeDir: string): Promise<ProjectListItem[]> 
   return items.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** 从 machine.local.yaml 解绑指定项目（可选清理 SoT overlay 覆盖层），并清理状态指纹。 */
+/** 从 .local/machine.yaml 解绑指定项目（可选清理 SoT overlay 覆盖层），并清理状态指纹。 */
 export async function removeProject(
   homeDir: string,
   name: string,
@@ -220,7 +230,7 @@ export async function removeProject(
   if (!existing) {
     throw new AgentHubError(
       'PROJECT_NOT_FOUND',
-      `项目 "${name}" 未在 machine.local.yaml 中注册`,
+      `项目 "${name}" 未在 machine.yaml 中注册`,
       2,
     );
   }
@@ -247,7 +257,7 @@ export async function removeProject(
     }
   }
 
-  const hubDir = existing.hub === 'personal' ? paths.personalDir : paths.companyDir;
+  const hubDir = getNamedHubDir(paths, existing.hub, machine.external_hubs);
   const overlayDir = path.join(hubDir, 'overlays', resolvedName);
   let overlayExisted = false;
   let overlayPurged = false;

@@ -2,6 +2,7 @@ import { Command, CommanderError } from 'commander';
 import { registerDetachCommand } from './commands/detach.js';
 import { registerDoctorCommand } from './commands/doctor.js';
 import { registerHubCommands } from './commands/hub.js';
+import { registerInitCommand } from './commands/init.js';
 import { registerProjectCommands } from './commands/project.js';
 import { registerSyncCommand } from './commands/sync.js';
 import { VERSION } from './version.js';
@@ -19,13 +20,14 @@ export function buildCli(): Command {
       'after',
       `
 常用命令速查:
+  ahub init [--global]             初始化项目 .agenthub/ 或 Global Home 中心库
   ahub sync --all                  一键全项目、全端规则与技能同步 (日常最高频, 简写: -a)
   ahub sync <项目名>               仅同步指定的一个项目 (别名: ahub s)
   ahub doctor                      全项目健康体检、3-gram 去重与隔离门禁 (别名: ahub d)
   ahub project list                列出已纳管的所有项目 (别名: ls)
   ahub project add <项目路径>      纳管新项目并绑定配置库与 Profile
   ahub detach <项目名>             解绑项目并安全清理托管块、MCP 投影与技能软链
-  ahub detach --hub <hub>          按 Hub (personal|company|all) 卸载并清理投影
+  ahub detach --hub <id>           按 Hub ID（或 all）卸载并清理投影
 `,
     );
 
@@ -45,6 +47,7 @@ export function buildCli(): Command {
     });
 
   // 注册各功能子模块
+  registerInitCommand(program);
   registerHubCommands(program);
   registerProjectCommands(program);
   registerDetachCommand(program);

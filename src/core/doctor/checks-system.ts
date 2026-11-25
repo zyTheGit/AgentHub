@@ -187,7 +187,7 @@ async function verifySystemSkillDir(
         level: 'error',
         code: 'SYSTEM_SKILL_SOURCE_NOT_FOUND',
         message: `系统级 Skill "${skill.name}" 源目录不存在: ${skill.sourceDir}`,
-        hint: '检查 personal/skills/ 目录或修正 personal/global/profile.yaml',
+        hint: '检查 system/skills/ 目录或修正 system/config.yaml',
       });
       continue;
     }
@@ -265,17 +265,17 @@ export async function checkSystemProjection(
       level: 'error',
       code: 'SYSTEM_RESOLVE_FAILED',
       message: `系统级配置解析失败: ${err instanceof Error ? err.message : String(err)}`,
-      hint: '检查 personal/global/profile.yaml 与 mcp.yaml 配置及域隔离合规性',
+      hint: '检查 system/config.yaml 与 mcp.yaml 配置及域隔离合规性',
     });
     return issues;
   }
 
-  if (!system.hasGlobalProfile) {
+  if (!system.hasSystemConfig) {
     issues.push({
       level: 'info',
-      code: 'SYSTEM_PROFILE_MISSING',
-      message: '未找到 personal/global/profile.yaml（当前以兼容模式仅加载 global/rules/*.md）',
-      hint: '建议创建 personal/global/profile.yaml 显式声明系统级 rules 与 skills',
+      code: 'SYSTEM_CONFIG_MISSING',
+      message: '未找到 system/config.yaml（当前以兼容模式仅加载 system/rules/*.md）',
+      hint: '建议创建 system/config.yaml 显式声明系统级 rules 与 skills',
     });
   }
 
@@ -311,7 +311,7 @@ export async function checkSystemProjection(
             level: 'warn',
             code: 'AGY_LEGACY_GEMINI_MD_CONFLICT',
             message: `检测到非空遗留文件 ${normalizeHubPath(legacyPath)}，可能与 ${desc.id} 系统级插件规则产生叠加冲突`,
-            hint: '建议将有效规则迁入 personal/global/rules/ 后清理该遗留文件',
+            hint: '建议将有效规则迁入 system/rules/ 后清理该遗留文件',
           });
         }
       }

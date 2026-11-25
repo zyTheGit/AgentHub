@@ -3,9 +3,16 @@ import path from 'node:path';
 import { pathIdentityKey, readTextIfExists, writeTextAtomic } from '../../infra/fsutil.js';
 import { withDirLock } from '../../infra/lock.js';
 import { AgentHubError, EXIT_CODES } from '../errors.js';
-import { getHubPaths } from '../sot/home.js';
-import { assertPathInsideHubDir, loadCustomTargets } from '../sot/loader.js';
-import { type ResolvedSystemConfig, resolveSystem } from '../sot/resolver.js';
+import { getHubPaths, type HubPaths } from '../sot/home.js';
+import {
+  assertHubReferenceAllowed,
+  assertPathInsideHubDir,
+  type DiscoveredHub,
+  discoverHubs,
+  loadCustomTargets,
+  loadMachineConfig,
+} from '../sot/loader.js';
+import { hubDirOf, type ResolvedSystemConfig, resolveSystem } from '../sot/resolver.js';
 import {
   buildManifestFromProjection,
   diffManifest,
@@ -45,45 +52,34 @@ export {
   splitManifestDiffForFoldedJson,
 } from './sync-helpers.js';
 
-async function assertSystemPersonalIsolation(
+async function assertSystemScopeIsolation(
   system: ResolvedSystemConfig,
-  personalDir: string,
+  paths: HubPaths,
+  hubMap: ReadonlyMap<string, DiscoveredHub>,
+  externalHubs?: Record<string, string>,
 ): Promise<void> {
-  if (system.hub !== 'personal' && system.hub !== 'system') {
+  if (system.hub !== 'system') {
     throw new AgentHubError(
       'ISOLATION_VIOLATION',
-      `系统级隔离违规：system scope 仅允许 personal 或 system 域（当前 ${String(system.hub)}）`,
+      `系统级隔离违规：system scope 仅允许 system 域（当前 ${String(system.hub)}）`,
       EXIT_CODES.ERROR,
     );
   }
-  const allowedDir = system.hub === 'system' ? system.globalDir : personalDir;
-  await assertPathInsideHubDir(system.globalDir, allowedDir, '系统级 global 目录');
+  await assertPathInsideHubDir(system.globalDir, paths.systemDir, '系统级 system 目录');
   for (const seg of system.ruleSegments) {
     if (seg.sourcePath) {
-      await assertPathInsideHubDir(seg.sourcePath, allowedDir, `系统级规则 "${seg.name}"`);
+      await assertPathInsideHubDir(seg.sourcePath, paths.systemDir, `系统级规则 "${seg.name}"`);
     }
   }
   for (const skill of system.skills) {
-    if (skill.sourceHub !== 'personal' && skill.sourceHub !== 'system') {
-      throw new AgentHubError(
-        'ISOLATION_VIOLATION',
-        `系统级隔离违规：Skill "${skill.name}" 非 personal 或 system 域资产 (${skill.sourceHub})`,
-        EXIT_CODES.ERROR,
-      );
-    }
-    const skillDir = skill.sourceHub === 'system' ? system.globalDir : personalDir;
-    await assertPathInsideHubDir(skill.sourceDir, skillDir, `系统级 Skill "${skill.name}"`);
+    assertHubReferenceAllowed('system', skill.sourceHub, hubMap, 'Skill', skill.name);
+    const skillHubDir = hubDirOf(paths, skill.sourceHub, hubMap, externalHubs);
+    await assertPathInsideHubDir(skill.sourceDir, skillHubDir, `系统级 Skill "${skill.name}"`);
   }
   for (const agent of system.agents) {
-    if (agent.sourceHub !== 'personal' && agent.sourceHub !== 'system') {
-      throw new AgentHubError(
-        'ISOLATION_VIOLATION',
-        `系统级隔离违规：Agent "${agent.name}" 非 personal 或 system 域资产 (${agent.sourceHub})`,
-        EXIT_CODES.ERROR,
-      );
-    }
-    const agentDir = agent.sourceHub === 'system' ? system.globalDir : personalDir;
-    await assertPathInsideHubDir(agent.sourcePath, agentDir, `系统级 Agent "${agent.name}"`);
+    assertHubReferenceAllowed('system', agent.sourceHub, hubMap, 'Agent', agent.name);
+    const agentHubDir = hubDirOf(paths, agent.sourceHub, hubMap, externalHubs);
+    await assertPathInsideHubDir(agent.sourcePath, agentHubDir, `系统级 Agent "${agent.name}"`);
   }
 }
 
@@ -201,8 +197,10 @@ export async function executeSyncSystem(
   const userHome = opts.userHomeDir ?? os.homedir();
   const paths = getHubPaths(homeDir);
 
+  const machine = await loadMachineConfig(paths.machineConfigPath).catch(() => undefined);
+  const hubMap = await discoverHubs(paths, machine?.external_hubs);
   const system = await resolveSystem(homeDir);
-  await assertSystemPersonalIsolation(system, paths.personalDir);
+  await assertSystemScopeIsolation(system, paths, hubMap, machine?.external_hubs);
 
   const customTargets = await loadCustomTargets(homeDir);
   const registry = createTargetRegistry({
@@ -294,7 +292,7 @@ export async function executeSyncSystem(
 
   const writtenFiles = prepared.filter((w) => w.changed).map((w) => w.filePath);
   const skippedFiles = prepared.filter((w) => !w.changed).map((w) => w.filePath);
-  const hubRoots = [paths.personalDir, paths.companyDir];
+  const hubRoots = [paths.systemDir, ...Array.from(hubMap.values()).map((h) => h.dir)];
 
   if (dryRun) {
     const removedStaleItems = await applyManifestDiffCleanup(remainingDiff, {

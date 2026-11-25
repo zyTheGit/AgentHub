@@ -4,7 +4,8 @@ import path from 'node:path';
 import { readTextIfExists, stripBom } from '../../infra/fsutil.js';
 import type { ProjectBinding } from '../../schema/index.js';
 import { sha256 } from '../markers.js';
-import type { HubPaths } from '../sot/home.js';
+import { type HubPaths } from '../sot/home.js';
+import { discoverHubs } from '../sot/loader.js';
 import type { DoctorIssue } from './checks.js';
 import { isDir } from './checks-budget.js';
 
@@ -22,7 +23,9 @@ async function discoverSyncedSkillManifests(
   paths: HubPaths,
 ): Promise<Array<{ skillName: string; manifestPath: string }>> {
   const results: Array<{ skillName: string; manifestPath: string }> = [];
-  for (const hubDir of [paths.personalDir, paths.companyDir]) {
+  const hubMap = await discoverHubs(paths);
+  const rootDirs = [paths.systemDir, ...Array.from(hubMap.values()).map((h) => h.dir)];
+  for (const hubDir of rootDirs) {
     const skillsDir = path.join(hubDir, 'skills');
     if (!(await isDir(skillsDir))) {
       continue;

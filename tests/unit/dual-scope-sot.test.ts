@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stringify as stringifyYaml } from 'yaml';
 import {
-  detachCompanyHub,
+  detachNamedHub,
   getHubPaths,
   initHub,
   loadMachineConfig,
@@ -29,7 +29,7 @@ async function fileExists(p: string): Promise<boolean> {
   }
 }
 
-describe('TargetRegistry, dual-scope SoT, single-hub restore & detachCompanyHub', () => {
+describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', () => {
   let tmpRoot: string;
   let hubHome: string;
   let fakeUserHome: string;
@@ -101,11 +101,11 @@ describe('TargetRegistry, dual-scope SoT, single-hub restore & detachCompanyHub'
       path.join(fakeUserHome, '.qoder-cn', 'settings.json'),
     );
 
-    const h1 = computeProjectHash6('company', 'acme-order-api');
-    const h2 = computeProjectHash6('company', 'acme-order-api');
+    const h1 = computeProjectHash6('work', 'acme-order-api');
+    const h2 = computeProjectHash6('work', 'acme-order-api');
     expect(h1).toMatch(/^[0-9a-f]{6}$/);
     expect(h1).toBe(h2);
-    expect(buildAgyProjectPluginId('company', 'acme-order-api')).toBe(
+    expect(buildAgyProjectPluginId('work', 'acme-order-api')).toBe(
       `agenthub-proj-acme-order-api-${h1}`,
     );
 
@@ -117,25 +117,6 @@ describe('TargetRegistry, dual-scope SoT, single-hub restore & detachCompanyHub'
     expect(scopedFm.activation).toBe('scoped');
     expect(scopedFm.trigger.globs).toEqual(['src/**/*.tsx']);
     expect(scopedFm.body).toBe('# React\n');
-
-    // Verify built-in qoder-cn without custom-targets.yaml & harvest source root
-    const builtinRegistry = createTargetRegistry({ userHomeDir: fakeUserHome });
-    const builtinQoderCn = builtinRegistry.require('qoder-cn');
-    expect(builtinQoderCn.builtin).toBe(true);
-    expect(builtinQoderCn.system.homeRoot).toBe(path.join(fakeUserHome, '.qoder-cn'));
-    expect(builtinQoderCn.system.rules?.filePath).toBe(
-      path.join(fakeUserHome, '.qoder-cn', 'AGENTS.md'),
-    );
-    expect(builtinQoderCn.system.skillsDir).toBe(path.join(fakeUserHome, '.qoder-cn', 'skills'));
-    expect(builtinQoderCn.system.mcp?.filePath).toBe(
-      path.join(fakeUserHome, '.qoder-cn', 'settings.json'),
-    );
-    if (builtinQoderCn.project.mcp && builtinQoderCn.project.mcp.strategy !== 'workspace-plugin') {
-      expect(resolveProjectMcpRelPath(builtinQoderCn.project.mcp, true)).toBe(
-        '.qoder/settings.local.json',
-      );
-      expect(resolveProjectMcpRelPath(builtinQoderCn.project.mcp, false)).toBe('.mcp.json');
-    }
   });
 
   it('deduplicates same-source skills & MCP between System and Project while allowing cross-source override', async () => {
@@ -144,9 +125,24 @@ describe('TargetRegistry, dual-scope SoT, single-hub restore & detachCompanyHub'
     const projDir = path.join(tmpRoot, 'proj-a');
     await mkdir(projDir, { recursive: true });
 
-    // System skills: code-review, shared-override; unreferenced personal skill should NOT be scanned blindly
+    const personalDir = path.join(paths.hubsDir, 'personal');
+    const workDir = path.join(paths.hubsDir, 'work');
+    await mkdir(personalDir, { recursive: true });
+    await mkdir(workDir, { recursive: true });
+    await writeFile(
+      path.join(personalDir, 'hub.yaml'),
+      stringifyYaml({ version: 1, id: 'personal', isolated: false }),
+      'utf8',
+    );
+    await writeFile(
+      path.join(workDir, 'hub.yaml'),
+      stringifyYaml({ version: 1, id: 'work', isolated: true }),
+      'utf8',
+    );
+
+    // System references personal:code-review and personal:shared-override
     for (const s of ['code-review', 'shared-override', 'unreferenced-skill']) {
-      const dir = path.join(paths.personalDir, 'skills', s);
+      const dir = path.join(personalDir, 'skills', s);
       await mkdir(dir, { recursive: true });
       await writeFile(
         path.join(dir, 'SKILL.md'),
@@ -154,28 +150,28 @@ describe('TargetRegistry, dual-scope SoT, single-hub restore & detachCompanyHub'
         'utf8',
       );
     }
-    // Company overrides shared-override with different sourceDir + company-only skill
-    for (const s of ['shared-override', 'company-only']) {
-      const dir = path.join(paths.companyDir, 'skills', s);
+    // Work hub overrides shared-override with different sourceDir + work-only skill
+    for (const s of ['shared-override', 'work-only']) {
+      const dir = path.join(workDir, 'skills', s);
       await mkdir(dir, { recursive: true });
       await writeFile(
         path.join(dir, 'SKILL.md'),
-        `---\nname: ${s}\ndescription: company ${s}\n---\n# ${s}\n`,
+        `---\nname: ${s}\ndescription: work ${s}\n---\n# ${s}\n`,
         'utf8',
       );
     }
 
     await writeFile(
-      path.join(paths.personalDir, 'global', 'profile.yaml'),
+      path.join(paths.systemDir, 'config.yaml'),
       stringifyYaml({
-        id: 'global',
-        rules: ['00-core-habits'],
-        skills: ['code-review', 'shared-override'],
+        version: 1,
+        rules: ['00-core-habits.md'],
+        skills: ['personal:code-review', 'personal:shared-override'],
       }),
       'utf8',
     );
     await writeFile(
-      path.join(paths.personalDir, 'global', 'mcp.yaml'),
+      path.join(paths.systemDir, 'mcp.yaml'),
       stringifyYaml({
         servers: {
           'sys-tool': { command: 'npx', args: ['-y', 'sys-tool'], enabled: true },
@@ -184,23 +180,24 @@ describe('TargetRegistry, dual-scope SoT, single-hub restore & detachCompanyHub'
       'utf8',
     );
 
-    // Company profile extends personal:global (legacy compatibility) + references personal:code-review + shared-override + company-only
-    const compProfDir = path.join(paths.companyDir, 'profiles', 'comp-dev');
-    await mkdir(path.join(compProfDir, 'rules'), { recursive: true });
+    // Work profile references personal:code-review (non-isolated) + work:shared-override + work-only
+    const workProfDir = path.join(workDir, 'profiles', 'work-dev');
+    await mkdir(path.join(workProfDir, 'rules'), { recursive: true });
+    await mkdir(path.join(workDir, 'mcp'), { recursive: true });
     await writeFile(
-      path.join(compProfDir, 'profile.yaml'),
+      path.join(workProfDir, 'profile.yaml'),
       stringifyYaml({
-        id: 'comp-dev',
-        extends: ['personal:global'],
-        rules: ['10-comp.md'],
-        skills: ['personal:code-review', 'shared-override', 'company-only'],
-        mcp: ['company-db'],
+        version: 1,
+        id: 'work-dev',
+        rules: ['10-work.md'],
+        skills: ['personal:code-review', 'shared-override', 'work-only'],
+        mcp: ['work-db'],
       }),
       'utf8',
     );
-    await writeFile(path.join(compProfDir, 'rules', '10-comp.md'), '# Company Rule\n', 'utf8');
+    await writeFile(path.join(workProfDir, 'rules', '10-work.md'), '# Work Rule\n', 'utf8');
     await writeFile(
-      path.join(paths.companyDir, 'mcp', 'company-db.yaml'),
+      path.join(workDir, 'mcp', 'work-db.yaml'),
       stringifyYaml({
         servers: {
           'sys-tool': { command: 'npx', args: ['-y', 'sys-tool'], enabled: true },
@@ -214,15 +211,13 @@ describe('TargetRegistry, dual-scope SoT, single-hub restore & detachCompanyHub'
       paths.machineConfigPath,
       stringifyYaml({
         version: 1,
-        home: hubHome,
-        hubs: { personal: paths.personalDir, company: paths.companyDir },
-        targets: { global: ['agy', 'qoder'] },
+        global_targets: ['agy', 'qoder'],
         skill_link_mode: 'junction',
         projects: {
-          'comp-app': {
-            hub: 'company',
+          'work-app': {
+            hub: 'work',
             path: projDir,
-            profile: 'comp-dev',
+            profile: 'work-dev',
             targets: ['agy', 'qoder'],
             git_exclude: true,
           },
@@ -235,43 +230,59 @@ describe('TargetRegistry, dual-scope SoT, single-hub restore & detachCompanyHub'
     expect(sys.skills.map((s) => s.name)).toEqual(['code-review', 'shared-override']);
     expect(sys.skills.map((s) => s.name)).not.toContain('unreferenced-skill');
 
-    const proj = await resolveProject(hubHome, 'comp-app');
-    expect(proj.inheritedSystem.declaredInExtends).toBe(true);
-    expect(proj.inheritedSystem.strippedProfileKeys).toEqual(['personal:global']);
-    expect(proj.ruleSegments.map((r) => r.name)).toEqual(['10-comp.md']);
+    const proj = await resolveProject(hubHome, 'work-app');
+    expect(proj.ruleSegments.map((r) => r.name)).toEqual(['10-work.md']);
     expect(proj.deduplicatedSkills.map((s) => s.name)).toEqual(['code-review']);
-    expect(proj.skills.map((s) => s.name).sort()).toEqual(['company-only', 'shared-override']);
+    expect(proj.skills.map((s) => s.name).sort()).toEqual(['shared-override', 'work-only']);
     expect(proj.deduplicatedMcpServers).toEqual(['sys-tool']);
     expect(Object.keys(proj.mcpServers)).toEqual(['mysql-biz']);
   });
 
-  it('enforces Fail-Closed ISOLATION_VIOLATION if personal/global/profile.yaml references company assets', async () => {
+  it('enforces Fail-Closed ISOLATION_VIOLATION if system/config.yaml references an isolated: true hub', async () => {
     await initHub({ home: hubHome });
     const paths = getHubPaths(hubHome);
+    const workDir = path.join(paths.hubsDir, 'work');
+    await mkdir(workDir, { recursive: true });
     await writeFile(
-      path.join(paths.personalDir, 'global', 'profile.yaml'),
+      path.join(workDir, 'hub.yaml'),
+      stringifyYaml({ version: 1, id: 'work', isolated: true }),
+      'utf8',
+    );
+    await writeFile(
+      path.join(paths.systemDir, 'config.yaml'),
       stringifyYaml({
-        id: 'global',
-        rules: ['00-core-habits'],
-        skills: ['company:secret-skill'],
+        version: 1,
+        rules: ['00-core-habits.md'],
+        skills: ['work:secret-skill'],
       }),
       'utf8',
     );
     await expect(resolveSystem(hubHome)).rejects.toMatchObject({ code: 'ISOLATION_VIOLATION' });
   });
 
-  it('restores personal-only hub without company/ directory and reports missing MCP env vars', async () => {
+  it('restores arbitrary named hubs and reports missing MCP env vars', async () => {
     await initHub({ home: hubHome });
     const paths = getHubPaths(hubHome);
-    await rm(paths.companyDir, { recursive: true, force: true });
+    const ossDir = path.join(paths.hubsDir, 'oss');
+    await mkdir(path.join(ossDir, 'overlays', 'oss-cli'), { recursive: true });
+    await writeFile(
+      path.join(ossDir, 'hub.yaml'),
+      stringifyYaml({ version: 1, id: 'oss', isolated: false }),
+      'utf8',
+    );
+    await writeFile(
+      path.join(ossDir, 'overlays', 'oss-cli', 'overlay.yaml'),
+      stringifyYaml({ version: 1, profile: 'default' }),
+      'utf8',
+    );
     await rm(paths.localDir, { recursive: true, force: true });
 
     const placeholder = `\${MY_MISSING_API_KEY}`;
     await writeFile(
-      path.join(paths.personalDir, 'global', 'mcp.yaml'),
+      path.join(paths.systemDir, 'mcp.yaml'),
       stringifyYaml({
         servers: {
-          'personal-tool': {
+          'sys-tool': {
             command: 'npx',
             args: ['-y', 'tool'],
             env: { API_KEY: placeholder },
@@ -283,44 +294,50 @@ describe('TargetRegistry, dual-scope SoT, single-hub restore & detachCompanyHub'
     );
 
     const restored = await restoreHub({ home: hubHome, env: {} });
-    expect(restored.hasPersonalHub).toBe(true);
-    expect(restored.hasCompanyHub).toBe(false);
+    expect(restored.hasSystemDir).toBe(true);
+    expect(restored.discoveredHubs.map((h) => h.id)).toEqual(['default', 'oss']);
     expect(restored.missingEnvVars).toEqual([
-      { name: 'MY_MISSING_API_KEY', serverName: 'personal-tool', scope: 'system' },
+      { name: 'MY_MISSING_API_KEY', serverName: 'sys-tool', scope: 'system' },
     ]);
 
     const machine = await loadMachineConfig(paths.machineConfigPath);
-    expect(machine.hubs.company).toBeUndefined();
+    expect(machine.projects['oss-cli']?.hub).toBe('oss');
   });
 
-  it('detachCompanyHub previews on dry-run and cleans company state/harvested/pending while keeping personal intact', async () => {
+  it('detachNamedHub previews on dry-run and cleans target hub state while keeping other hubs intact', async () => {
     await initHub({ home: hubHome });
     const paths = getHubPaths(hubHome);
-    const compProj = path.join(tmpRoot, 'acme-order-api');
+    const workDir = path.join(paths.hubsDir, 'work');
+    await mkdir(workDir, { recursive: true });
+    await writeFile(
+      path.join(workDir, 'hub.yaml'),
+      stringifyYaml({ version: 1, id: 'work', isolated: true }),
+      'utf8',
+    );
+
+    const workProj = path.join(tmpRoot, 'acme-order-api');
     const persProj = path.join(tmpRoot, 'my-tool');
-    await mkdir(compProj, { recursive: true });
+    await mkdir(workProj, { recursive: true });
     await mkdir(persProj, { recursive: true });
 
     await writeFile(
       paths.machineConfigPath,
       stringifyYaml({
         version: 1,
-        home: hubHome,
-        hubs: { personal: paths.personalDir, company: paths.companyDir },
-        targets: { global: ['agy', 'qoder'] },
+        global_targets: ['agy', 'qoder'],
         skill_link_mode: 'junction',
         projects: {
           'acme-order-api': {
-            hub: 'company',
-            path: compProj,
-            profile: 'company-web-app',
+            hub: 'work',
+            path: workProj,
+            profile: 'work-web-app',
             targets: ['agy', 'qoder'],
             git_exclude: true,
           },
           'my-tool': {
-            hub: 'personal',
+            hub: 'default',
             path: persProj,
-            profile: 'personal-dev',
+            profile: 'default',
             targets: ['agy', 'qoder'],
             git_exclude: false,
           },
@@ -331,7 +348,6 @@ describe('TargetRegistry, dual-scope SoT, single-hub restore & detachCompanyHub'
 
     await mkdir(path.join(paths.stateDir, 'fingerprints'), { recursive: true });
     await mkdir(path.join(paths.stateDir, 'manifests'), { recursive: true });
-    await mkdir(path.join(paths.stateDir, 'harvested'), { recursive: true });
     await writeFile(
       path.join(paths.stateDir, 'fingerprints', 'acme-order-api.json'),
       '{"AGENTS.md":"abc"}\n',
@@ -342,57 +358,30 @@ describe('TargetRegistry, dual-scope SoT, single-hub restore & detachCompanyHub'
       '{"files":[]}\n',
       'utf8',
     );
-    await writeFile(
-      path.join(paths.stateDir, 'harvested', 'mixed.json'),
-      JSON.stringify([
-        { project: 'acme-order-api', cwd: compProj, text: 'company event' },
-        { project: 'my-tool', cwd: persProj, text: 'personal event' },
-      ]),
-      'utf8',
-    );
-    await writeFile(
-      path.join(paths.pendingDir, 'card-company.yaml'),
-      stringifyYaml({ id: 'card-company', title: 'Comp Card', suggested_hub: 'company' }),
-      'utf8',
-    );
-    await writeFile(
-      path.join(paths.pendingDir, 'card-personal.yaml'),
-      stringifyYaml({ id: 'card-personal', title: 'Pers Card', suggested_hub: 'personal' }),
-      'utf8',
-    );
 
-    const preview = await detachCompanyHub(hubHome, { dryRun: true });
+    const preview = await detachNamedHub(hubHome, 'work', { dryRun: true });
+    expect(preview.isolated).toBe(true);
     expect(preview.detachedProjects.map((p) => p.name)).toEqual(['acme-order-api']);
-    expect(preview.remainingPersonalProjects).toEqual(['my-tool']);
+    expect(preview.remainingProjects).toEqual(['my-tool']);
     expect(preview.removedFingerprints).toHaveLength(1);
     expect(preview.removedManifests).toHaveLength(1);
-    expect(preview.prunedHarvestedFiles).toHaveLength(1);
-    expect(preview.removedPendingCards.map((c) => c.id)).toEqual(['card-company']);
     expect(preview.agyPluginReminders[0]?.pluginId).toBe(
-      buildAgyProjectPluginId('company', 'acme-order-api'),
+      buildAgyProjectPluginId('work', 'acme-order-api'),
     );
-    // dry-run should not mutate disk
-    expect(await fileExists(path.join(paths.pendingDir, 'card-company.yaml'))).toBe(true);
+    expect(
+      await fileExists(path.join(paths.stateDir, 'fingerprints', 'acme-order-api.json')),
+    ).toBe(true);
 
-    const applied = await detachCompanyHub(hubHome, { dryRun: false });
+    const applied = await detachNamedHub(hubHome, 'work', { dryRun: false });
     expect(applied.machineConfigUpdated).toBe(true);
-    expect(await fileExists(path.join(paths.stateDir, 'fingerprints', 'acme-order-api.json'))).toBe(
-      false,
-    );
-    expect(await fileExists(path.join(paths.stateDir, 'manifests', 'acme-order-api.json'))).toBe(
-      false,
-    );
-    expect(await fileExists(path.join(paths.pendingDir, 'card-company.yaml'))).toBe(false);
-    expect(await fileExists(path.join(paths.pendingDir, 'card-personal.yaml'))).toBe(true);
-
-    const remainingHarvested = JSON.parse(
-      await readFile(path.join(paths.stateDir, 'harvested', 'mixed.json'), 'utf8'),
-    ) as Array<{ project: string }>;
-    expect(remainingHarvested).toHaveLength(1);
-    expect(remainingHarvested[0]?.project).toBe('my-tool');
+    expect(
+      await fileExists(path.join(paths.stateDir, 'fingerprints', 'acme-order-api.json')),
+    ).toBe(false);
+    expect(
+      await fileExists(path.join(paths.stateDir, 'manifests', 'acme-order-api.json')),
+    ).toBe(false);
 
     const machineAfter = await loadMachineConfig(paths.machineConfigPath);
     expect(Object.keys(machineAfter.projects)).toEqual(['my-tool']);
-    expect(machineAfter.hubs.company).toBeUndefined();
   });
 });

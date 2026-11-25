@@ -1,9 +1,9 @@
 import type { Command } from 'commander';
 import { addProject, listProjects, resolveHubHome } from '../core/sot/index.js';
-import type { HubKind } from '../schema/index.js';
+import type { HubId } from '../schema/index.js';
 
 interface AddCommandOptions {
-  readonly hub?: 'personal' | 'company';
+  readonly hub?: HubId;
   readonly profile?: string;
   readonly name?: string;
 }
@@ -17,7 +17,7 @@ export function registerProjectCommands(program: Command): void {
   projectCmd
     .command('add <path>')
     .description('纳管新项目并绑定配置库与 Profile')
-    .option('--hub <hub>', '归属 Hub (personal | company)')
+    .option('--hub <id>', '归属命名配置库 ID (如 default、personal、work)')
     .option('--profile <id>', '指定规则 Profile')
     .option('--name <name>', '项目逻辑名（默认取目录名）')
     .action(async (targetPath: string, options: AddCommandOptions, cmd: Command) => {
@@ -27,7 +27,7 @@ export function registerProjectCommands(program: Command): void {
       const result = await addProject(homeDir, {
         path: targetPath,
         name: options.name,
-        hub: options.hub as HubKind | undefined,
+        hub: options.hub,
         profile: options.profile,
       });
 
@@ -61,14 +61,14 @@ export function registerProjectCommands(program: Command): void {
 
       console.log(`已纳管项目列表 (共 ${items.length} 个):`);
       console.log(
-        `  ${'项目名'.padEnd(26)}${'Hub'.padEnd(10)}${'Profile'.padEnd(24)}${'路径状态'.padEnd(10)}物理路径`,
+        `  ${'项目名'.padEnd(26)}${'Hub'.padEnd(12)}${'Profile'.padEnd(24)}${'路径状态'.padEnd(10)}物理路径`,
       );
-      console.log(`  ${'-'.repeat(90)}`);
+      console.log(`  ${'-'.repeat(92)}`);
 
       for (const item of items) {
         const status = item.pathExists ? '✔ 正常' : '✖ 不存在';
         console.log(
-          `  ${item.name.padEnd(26)}${item.hub.padEnd(10)}${item.profile.padEnd(24)}${status.padEnd(10)}${item.path}`,
+          `  ${item.name.padEnd(26)}${item.hub.padEnd(12)}${item.profile.padEnd(24)}${status.padEnd(10)}${item.path}`,
         );
       }
     });

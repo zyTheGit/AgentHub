@@ -5,7 +5,7 @@ import { parse as parseYaml } from 'yaml';
 import type {
   CustomTargetDefinition,
   CustomTargetMcpFormat,
-  HubKind,
+  HubId,
   SkillLinkMode,
   TargetId,
 } from '../../schema/index.js';
@@ -178,7 +178,7 @@ export function expandUserPath(rawPath: string, userHomeDir?: string): string {
 }
 
 /** 基于跨机稳定的 `${hub}:${projectName}` 计算 6 位 SHA-256 十六进制短哈希。 */
-export function computeProjectHash6(hub: HubKind, projectName: string): string {
+export function computeProjectHash6(hub: HubId, projectName: string): string {
   return createHash('sha256').update(`${hub}:${projectName}`, 'utf8').digest('hex').slice(0, 6);
 }
 
@@ -194,7 +194,7 @@ export function slugifyProjectName(projectName: string): string {
 }
 
 /** 构造 AGY 项目级独占 Workspace Plugin 标识（agenthub-proj-<slug>-<hash6>） */
-export function buildAgyProjectPluginId(hub: HubKind, projectName: string): string {
+export function buildAgyProjectPluginId(hub: HubId, projectName: string): string {
   return `agenthub-proj-${slugifyProjectName(projectName)}-${computeProjectHash6(hub, projectName)}`;
 }
 

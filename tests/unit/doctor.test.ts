@@ -27,7 +27,12 @@ describe('doctor checks', () => {
   beforeEach(async () => {
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'ahub-doctor-test-'));
     paths = getHubPaths(tmpRoot);
-    await fs.mkdir(path.join(paths.companyDir, 'skills', 'acme-ui-docs'), { recursive: true });
+    await fs.mkdir(path.join(paths.hubsDir, 'work', 'skills', 'acme-ui-docs'), { recursive: true });
+    await fs.writeFile(
+      path.join(paths.hubsDir, 'work', 'hub.yaml'),
+      stringifyYaml({ version: 1, id: 'work', isolated: true }),
+      'utf8',
+    );
   });
 
   afterEach(async () => {
@@ -47,7 +52,7 @@ describe('doctor checks', () => {
     const sharedRule =
       '在提交任何代码变更之前必须先运行完整单元测试与类型检查，禁止跳过失败的断言或注释测试。';
     await fs.writeFile(
-      path.join(dedupPaths.personalDir, 'global', 'rules', '00-core-habits.md'),
+      path.join(dedupPaths.systemDir, 'rules', '00-core-habits.md'),
       `# 全局核心习惯\n\n- ${sharedRule}\n`,
       'utf8',
     );
@@ -60,7 +65,7 @@ describe('doctor checks', () => {
       'utf8',
     );
 
-    await addProject(hubHome, { path: projDir, hub: 'personal', profile: 'personal-dev' });
+    await addProject(hubHome, { path: projDir, hub: 'default', profile: 'default' });
     await syncSystem(hubHome, { userHomeDir: fakeUserHome });
     await syncProject(hubHome, 'dedup-app', { userHomeDir: fakeUserHome });
 
@@ -102,7 +107,8 @@ describe('doctor checks', () => {
     await fs.writeFile(path.join(docsDir, 'b.md'), docBBuf);
 
     const manifestPath = path.join(
-      paths.companyDir,
+      paths.hubsDir,
+      'work',
       'skills',
       'acme-ui-docs',
       '.sync-manifest.json',
@@ -126,9 +132,9 @@ describe('doctor checks', () => {
 
     const projects: Record<string, ProjectBinding> = {
       'acme-ui-kit': {
-        hub: 'company',
+        hub: 'work',
         path: uiKitDir,
-        profile: 'company-ui-lib',
+        profile: 'work-ui-lib',
         targets: ['claude'],
         git_exclude: true,
       },
@@ -163,9 +169,10 @@ describe('doctor checks', () => {
     try {
       await initHub({ home: hubHome });
       const hubPaths = getHubPaths(hubHome);
+      const defaultHubDir = path.join(hubPaths.hubsDir, 'default');
 
-      const sysSkillDir = path.join(hubPaths.personalDir, 'skills', 'sys-skill');
-      const projSkillDir = path.join(hubPaths.personalDir, 'skills', 'proj-skill');
+      const sysSkillDir = path.join(hubPaths.systemDir, 'skills', 'sys-skill');
+      const projSkillDir = path.join(defaultHubDir, 'skills', 'proj-skill');
       await fs.mkdir(sysSkillDir, { recursive: true });
       await fs.mkdir(projSkillDir, { recursive: true });
       await fs.writeFile(
@@ -180,21 +187,22 @@ describe('doctor checks', () => {
       );
 
       await fs.writeFile(
-        path.join(hubPaths.personalDir, 'global', 'profile.yaml'),
-        stringifyYaml({ id: 'global', rules: ['00-core-habits'], skills: ['sys-skill'] }),
+        path.join(hubPaths.systemDir, 'config.yaml'),
+        stringifyYaml({ version: 1, rules: ['00-core-habits.md'], skills: ['sys-skill'] }),
         'utf8',
       );
       await fs.writeFile(
-        path.join(hubPaths.personalDir, 'profiles', 'personal-dev', 'profile.yaml'),
+        path.join(defaultHubDir, 'profiles', 'default', 'profile.yaml'),
         stringifyYaml({
-          id: 'personal-dev',
+          version: 1,
+          id: 'default',
           rules: ['10-dev.md'],
-          skills: ['sys-skill', 'proj-skill'],
+          skills: ['system:sys-skill', 'proj-skill'],
         }),
         'utf8',
       );
       await fs.writeFile(
-        path.join(hubPaths.personalDir, 'profiles', 'personal-dev', 'rules', '10-dev.md'),
+        path.join(defaultHubDir, 'profiles', 'default', 'rules', '10-dev.md'),
         '# Dev Rules v1\n',
         'utf8',
       );
@@ -202,15 +210,13 @@ describe('doctor checks', () => {
         hubPaths.machineConfigPath,
         stringifyYaml({
           version: 1,
-          home: hubHome,
-          hubs: { personal: hubPaths.personalDir },
-          targets: { global: ['agy', 'qoder'] },
+          global_targets: ['agy', 'qoder'],
           skill_link_mode: 'copy',
           projects: {
             'demo-proj': {
-              hub: 'personal',
+              hub: 'default',
               path: projDir,
-              profile: 'personal-dev',
+              profile: 'default',
               targets: ['agy', 'qoder'],
               git_exclude: false,
             },
@@ -229,7 +235,7 @@ describe('doctor checks', () => {
 
       // 1. Modify SoT rule -> detects SHA-256 RULE_DRIFT
       await fs.writeFile(
-        path.join(hubPaths.personalDir, 'profiles', 'personal-dev', 'rules', '10-dev.md'),
+        path.join(defaultHubDir, 'profiles', 'default', 'rules', '10-dev.md'),
         '# Dev Rules v2 (updated in SoT)\n',
         'utf8',
       );
@@ -238,7 +244,7 @@ describe('doctor checks', () => {
 
       // 2. Restore SoT & manually tamper with project AGENTS.md -> detects RULE_DRIFT_MANUAL_EDIT
       await fs.writeFile(
-        path.join(hubPaths.personalDir, 'profiles', 'personal-dev', 'rules', '10-dev.md'),
+        path.join(defaultHubDir, 'profiles', 'default', 'rules', '10-dev.md'),
         '# Dev Rules v1\n',
         'utf8',
       );

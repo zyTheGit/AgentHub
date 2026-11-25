@@ -78,8 +78,9 @@ describe('custom-targets & cleanProjectProjections', () => {
 
     await initHub({ home: hubHome });
 
-    // Prepare skill & MCP in personal hub
-    const skillDir = path.join(hubHome, 'personal', 'skills', 'demo-skill');
+    // Prepare skill & MCP in default hub
+    const defaultHubDir = path.join(hubHome, 'hubs', 'default');
+    const skillDir = path.join(defaultHubDir, 'skills', 'demo-skill');
     await fs.mkdir(skillDir, { recursive: true });
     await fs.writeFile(
       path.join(skillDir, 'SKILL.md'),
@@ -87,19 +88,19 @@ describe('custom-targets & cleanProjectProjections', () => {
       'utf8',
     );
     await fs.writeFile(
-      path.join(hubHome, 'personal', 'profiles', 'personal-dev', 'profile.yaml'),
+      path.join(defaultHubDir, 'profiles', 'default', 'profile.yaml'),
       stringifyYaml({
-        id: 'personal-dev',
-        description: 'personal dev',
-        extends: ['global'],
+        version: 1,
+        id: 'default',
+        description: 'default dev',
         skills: ['demo-skill'],
-        mcp: ['personal'],
+        mcp: ['default'],
       }),
       'utf8',
     );
-    await fs.mkdir(path.join(hubHome, 'personal', 'mcp'), { recursive: true });
+    await fs.mkdir(path.join(defaultHubDir, 'mcp'), { recursive: true });
     await fs.writeFile(
-      path.join(hubHome, 'personal', 'mcp', 'personal.yaml'),
+      path.join(defaultHubDir, 'mcp', 'default.yaml'),
       stringifyYaml({
         servers: {
           demoMcp: {
@@ -128,16 +129,17 @@ describe('custom-targets & cleanProjectProjections', () => {
       'utf8',
     );
 
-    await addProject(hubHome, { path: projectDir, hub: 'personal', profile: 'personal-dev' });
+    await addProject(hubHome, { path: projectDir, hub: 'default', profile: 'default' });
 
     // Enable cursor target & git_exclude in overlay.yaml
-    const overlayYamlPath = path.join(hubHome, 'personal', 'overlays', 'demo-app', 'overlay.yaml');
+    const overlayYamlPath = path.join(defaultHubDir, 'overlays', 'demo-app', 'overlay.yaml');
     await fs.writeFile(
       overlayYamlPath,
       stringifyYaml({
+        version: 1,
         name: 'demo-app',
-        hub: 'personal',
-        profile: 'personal-dev',
+        hub: 'default',
+        profile: 'default',
         targets: ['claude', 'cursor'],
         git_exclude: true,
       }),
