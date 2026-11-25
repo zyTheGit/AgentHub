@@ -8,7 +8,6 @@ import { runDoctor } from '../../src/core/doctor/index.js';
 import { getHubPaths, initHub, loadMachineConfig } from '../../src/core/sot/index.js';
 import {
   buildAgyProjectPluginId,
-  pruneLegacyProject,
   SKILL_MANIFEST_FILE,
   syncProject,
   syncSystem,
@@ -43,7 +42,7 @@ async function runCli(argv: string[]): Promise<{ logs: string[]; warns: string[]
   }
 }
 
-describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-legacy & CLI flows', () => {
+describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flows', () => {
   let tmpRoot: string;
   let hubHome: string;
   let fakeUserHome: string;
@@ -337,7 +336,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
     expect(await exists(path.join(persProj, '.qoder', 'settings.local.json'))).toBe(false);
   });
 
-  it('performs Manifest-precise GC and --prune-legacy without touching unmanaged files like custom-e2e-testing or .claude/plans', async () => {
+  it('performs Manifest-precise GC without touching unmanaged files like custom-e2e-testing or .claude/plans', async () => {
     const paths = getHubPaths(hubHome);
     const projDir = path.join(tmpRoot, 'legacy-fe-app');
     await mkdir(path.join(projDir, '.git', 'info'), { recursive: true });
@@ -422,50 +421,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
     );
 
     await mkdir(path.join(projDir, '.qoder'), { recursive: true });
-    await writeFile(
-      path.join(projDir, '.qoder', 'mcp.json'),
-      JSON.stringify({
-        mcpServers: {
-          'postgres-acme-order': { command: 'npx' },
-          'team-custom-mcp': { command: 'custom' },
-        },
-      }),
-      'utf8',
-    );
-
-    // 1. Dry-run prune-legacy previews items without deleting
-    const dryPrune = await pruneLegacyProject(hubHome, 'legacy-fe-app', {
-      dryRun: true,
-      userHomeDir: fakeUserHome,
-    });
-    expect(
-      dryPrune.items.some((i) => i.kind === 'rule-file' && i.path.endsWith('01-10-fe.md')),
-    ).toBe(true);
-    expect(
-      dryPrune.items.some((i) => i.kind === 'skill-link' && i.path.endsWith('old-hub-skill')),
-    ).toBe(true);
-    expect(
-      dryPrune.items.some((i) => i.kind === 'mcp-keys' && i.keys?.includes('postgres-acme-order')),
-    ).toBe(true);
-    expect(await exists(path.join(projDir, '.agents', 'rules', '01-10-fe.md'))).toBe(true);
-
-    // 2. Real prune-legacy removes legacy managed artifacts and preserves ALL unmanaged files
-    await pruneLegacyProject(hubHome, 'legacy-fe-app', {
-      dryRun: false,
-      userHomeDir: fakeUserHome,
-    });
-    expect(await exists(path.join(projDir, '.agents', 'rules', '01-10-fe.md'))).toBe(false);
-    expect(await exists(staleSkillCopy)).toBe(false);
-    expect(await exists(path.join(projDir, '.agents', 'rules', 'team-handwritten.md'))).toBe(true);
-    expect(await exists(path.join(unmanagedSkill, 'SKILL.md'))).toBe(true);
-    expect(await exists(path.join(projDir, '.claude', 'plans', 'roadmap.md'))).toBe(true);
-    const qoderMcpAfter = JSON.parse(
-      await readFile(path.join(projDir, '.qoder', 'mcp.json'), 'utf8'),
-    ) as { mcpServers: Record<string, unknown> };
-    expect(qoderMcpAfter.mcpServers['postgres-acme-order']).toBeUndefined();
-    expect(qoderMcpAfter.mcpServers['team-custom-mcp']).toBeDefined();
-
-    // 3. Manifest-precise GC: sync with 20-scoped.md, then remove 20-scoped.md -> GC removes ONLY 01-20-scoped.md
+    // Manifest-precise GC: sync with 20-scoped.md, then remove 20-scoped.md -> GC removes ONLY 01-20-scoped.md
     await syncProject(hubHome, 'legacy-fe-app', { userHomeDir: fakeUserHome });
     expect(await exists(path.join(projDir, '.agents', 'rules', '01-20-scoped.md'))).toBe(true);
     await writeFile(
@@ -547,14 +503,14 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
     expect(await exists(path.join(compProj, 'AGENTS.md'))).toBe(true);
     expect(await exists(path.join(compProj, '.git', 'info', 'exclude'))).toBe(true);
 
-    // 3. `ahub hub detach company --dry-run` previews without mutating disk
+    // 3. `ahub detach --hub company --dry-run` previews without mutating disk
     const detachDry = await runCli([
       'node',
       'ahub',
       '--home',
       hubHome,
-      'hub',
       'detach',
+      '--hub',
       'company',
       '--dry-run',
     ]);
@@ -562,14 +518,14 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
     expect(detachDry.logs.some((l) => l.includes('AGY 本机 Workspace Plugin'))).toBe(true);
     expect(await exists(path.join(compProj, 'AGENTS.md'))).toBe(true);
 
-    // 4. Real `ahub hub detach company` removes company projections, exclude block & registration
+    // 4. Real `ahub detach --hub company` removes company projections, exclude block & registration
     const detachReal = await runCli([
       'node',
       'ahub',
       '--home',
       hubHome,
-      'hub',
       'detach',
+      '--hub',
       'company',
     ]);
     expect(detachReal.logs.some((l) => l.includes('系统级跨域复检通过'))).toBe(true);
@@ -683,56 +639,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC, prune-leg
     expect(joinedLogs).not.toContain(`\${PG_HOST}`);
     expect(joinedLogs).not.toContain(`\${header:Authorization}`);
 
-    // 3. pruneLegacyProject cleans stale artifacts from DISABLED targets (.pi/.trae/.claude) while keeping unmanaged files
-    await mkdir(path.join(projDir, '.pi'), { recursive: true });
-    await writeFile(
-      path.join(projDir, '.pi', 'settings.json'),
-      JSON.stringify({
-        theme: 'dark',
-        mcpServers: { 'postgres-acme-order': { command: 'node' } },
-      }),
-      'utf8',
-    );
-    await mkdir(path.join(projDir, '.trae'), { recursive: true });
-    await writeFile(
-      path.join(projDir, '.trae', 'mcp.json'),
-      JSON.stringify({ mcpServers: { 'postgres-acme-order': { command: 'node' } } }),
-      'utf8',
-    );
-    await mkdir(path.join(projDir, '.claude', 'rules'), { recursive: true });
-    await writeFile(
-      path.join(projDir, '.claude', 'rules', '01-old.md'),
-      '<!-- Source: profile:company:comp-reg/10-base.md -->\n\n# Old\n',
-      'utf8',
-    );
-    const unmanagedSkill = path.join(projDir, '.claude', 'skills', 'custom-e2e-testing');
-    await mkdir(unmanagedSkill, { recursive: true });
-    await writeFile(path.join(unmanagedSkill, 'SKILL.md'), '# Keep\n', 'utf8');
-    await mkdir(path.join(projDir, '.claude', 'plans'), { recursive: true });
-    await writeFile(path.join(projDir, '.claude', 'plans', 'plan.md'), '# Keep Plan\n', 'utf8');
-
-    const pruneRes = await pruneLegacyProject(hubHome, 'regress-app', {
-      dryRun: false,
-      userHomeDir: fakeUserHome,
-    });
-    expect(pruneRes.items.some((i) => i.path.endsWith('settings.json'))).toBe(true);
-    expect(pruneRes.items.some((i) => i.path.endsWith('mcp.json'))).toBe(true);
-    expect(pruneRes.items.some((i) => i.path.endsWith('01-old.md'))).toBe(true);
-
-    const piAfter = JSON.parse(
-      await readFile(path.join(projDir, '.pi', 'settings.json'), 'utf8'),
-    ) as {
-      theme?: string;
-      mcpServers?: Record<string, unknown>;
-    };
-    expect(piAfter.theme).toBe('dark');
-    expect(piAfter.mcpServers).toBeUndefined();
-    expect(await exists(path.join(projDir, '.trae', 'mcp.json'))).toBe(false);
-    expect(await exists(path.join(projDir, '.claude', 'rules', '01-old.md'))).toBe(false);
-    expect(await exists(path.join(unmanagedSkill, 'SKILL.md'))).toBe(true);
-    expect(await exists(path.join(projDir, '.claude', 'plans', 'plan.md'))).toBe(true);
-
-    // 4. >24KB RULE_FILE_SIZE_EXCEEDED error includes [projectName] and --force bypasses with warning
+    // 3. >24KB RULE_FILE_SIZE_EXCEEDED error includes [projectName] and --force bypasses with warning
     await writeFile(
       path.join(compProfDir, 'rules', '10-base.md'),
       `# Huge Rule\n\n${'x'.repeat(25_000)}\n`,

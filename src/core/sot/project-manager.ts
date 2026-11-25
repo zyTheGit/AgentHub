@@ -17,7 +17,6 @@ import {
 import { AgentHubError } from '../errors.js';
 import { getHubPaths, normalizeHubPath } from './home.js';
 import { loadMachineConfig } from './loader.js';
-import { type DetectedStack, detectProjectStack } from './stack-detector.js';
 
 export interface AddProjectOptions {
   readonly path: string;
@@ -31,7 +30,6 @@ export interface AddProjectOptions {
 export interface AddProjectResult {
   readonly name: string;
   readonly binding: ProjectBinding;
-  readonly detected: DetectedStack;
   readonly overlayCreated: boolean;
 }
 
@@ -110,16 +108,15 @@ export async function addProject(
     }
   }
 
-  const detected = await detectProjectStack(normalizedPath, { paths });
-  const hub = opts.hub ?? detected.hub;
-  const profile = opts.profile?.trim() || detected.profile;
+  const hub = opts.hub ?? 'personal';
+  const profile = opts.profile?.trim() || 'personal-dev';
   const globalTargets = Array.isArray(machine.targets) ? machine.targets : machine.targets.global;
   const targets = opts.targets?.length
     ? [...opts.targets]
     : globalTargets.length > 0
       ? [...globalTargets]
       : [...DEFAULT_TARGETS];
-  const gitExclude = opts.gitExclude ?? (hub === 'company' ? true : detected.gitExclude);
+  const gitExclude = opts.gitExclude ?? hub === 'company';
 
   const binding: ProjectBinding = {
     hub,
@@ -172,7 +169,6 @@ export async function addProject(
   return {
     name: projectName,
     binding,
-    detected,
     overlayCreated,
   };
 }

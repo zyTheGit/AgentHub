@@ -79,12 +79,6 @@ export {
   type CleanupSnapshot,
   hasSourceHeaderSignature,
   isGitTracked,
-  type PruneLegacyItem,
-  type PruneLegacyOptions,
-  type PruneLegacyReport,
-  pruneLegacyAllProjects,
-  pruneLegacyGlobal,
-  pruneLegacyProject,
   rollbackCleanupSnapshots,
 } from './stale-cleaner.js';
 export { detectSystemDrift } from './system-sync.js';

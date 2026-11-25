@@ -407,7 +407,7 @@ export async function checkDuplicateInjection(
                 code: 'DUPLICATE_ALWAYS_ON_RULES',
                 project: name,
                 message: `目录 ${relDir}/${fileName} 与 AGENTS.md 存在重复常驻规则投影`,
-                hint: `运行 "ahub sync ${name} --prune-legacy" 清理历史重复规则`,
+                hint: `运行 "ahub sync ${name}" 清理重复规则`,
               });
             }
           }
@@ -425,7 +425,7 @@ export async function checkDuplicateInjection(
               code: 'DUPLICATE_CROSS_LAYER_SKILL',
               project: name,
               message: `Skill "${skillName}" 已在系统级挂载，项目目录 ${desc.project.skillsDir}/${skillName} 存在同源双重挂载`,
-              hint: `运行 "ahub sync ${name} --prune-legacy" 清理重复 Skill 链接`,
+              hint: `运行 "ahub sync ${name}" 清理重复 Skill 链接`,
             });
           }
         }

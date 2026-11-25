@@ -3,16 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { buildCli } from '../../src/cli.js';
 import { runDoctor } from '../../src/core/doctor/index.js';
-import type { AgentHubError } from '../../src/core/errors.js';
-import {
-  addLearningCard,
-  discardCard,
-  distillHarvested,
-  forgeSkill,
-  listPendingCards,
-  promoteCard,
-} from '../../src/core/learn/index.js';
 import { extractManagedBlock } from '../../src/core/markers.js';
 import {
   addProject,
@@ -129,7 +121,7 @@ go 1.23
     await rm(tempRoot, { recursive: true, force: true });
   });
 
-  it('completes init -> project add -> learn/distill/promote/forge -> sync -> idempotency -> doctor -> restore', async () => {
+  it('completes init -> project add -> sync -> idempotency -> doctor -> restore -> detach', async () => {
     // 1. hub init (自定义 home)
     const initRes = await initHub({ home: hubHome });
     expect(initRes.homeDir).toBe(hubHome.replace(/\\/g, '/'));
@@ -232,100 +224,32 @@ go 1.23
       'utf8',
     );
 
-    // 2. project add（自动识别前端 Web / 后端 API / TS 个人项目）
-    const addedWeb = await addProject(hubHome, { path: webProjectDir });
-    expect(addedWeb.detected.hub).toBe('company');
-    expect(addedWeb.detected.profile).toBe('company-web-app');
-
-    const addedApi = await addProject(hubHome, { path: apiProjectDir });
-    expect(addedApi.detected.hub).toBe('company');
-    expect(addedApi.detected.profile).toBe('company-api-service');
-
-    const addedTs = await addProject(hubHome, { path: tsProjectDir });
-    expect(addedTs.detected.hub).toBe('personal');
-    expect(addedTs.detected.profile).toBe('personal-dev');
-
-    // 3. learn add + distillHarvested(heuristic) + promoteCard + forgeSkill
-    const personalCard = await addLearningCard(hubHome, {
-      title: 'TS 严格类型检查规范',
-      trigger: '编写 TypeScript 模块导出时',
-      rule: '必须显式声明公共函数返回类型并避免 any 透传。',
-      evidence: 'src/index.ts#L10',
-      scope: 'personal',
-      profile: 'personal-dev',
-      tags: ['typescript', 'testing'],
-      sourceCwd: tsProjectDir,
+    // 2. project add（显式绑定前端 Web / 后端 API / TS 个人项目）
+    const addedWeb = await addProject(hubHome, {
+      path: webProjectDir,
+      hub: 'company',
+      profile: 'company-web-app',
     });
-    expect(personalCard.status).toBe('pending');
+    expect(addedWeb.binding.hub).toBe('company');
+    expect(addedWeb.binding.profile).toBe('company-web-app');
 
-    const companyCard = await addLearningCard(hubHome, {
-      title: '公司内部网关鉴权头约定',
-      trigger: '调用内部微服务接口时',
-      rule: '禁止在前端硬编码内部网关签名密钥。',
-      scope: 'company',
-      tags: ['security'],
-      sourceCwd: webProjectDir,
+    const addedApi = await addProject(hubHome, {
+      path: apiProjectDir,
+      hub: 'company',
+      profile: 'company-api-service',
     });
+    expect(addedApi.binding.hub).toBe('company');
+    expect(addedApi.binding.profile).toBe('company-api-service');
 
-    // 写入脱敏收割片段以验证 heuristic 提纯
-    await mkdir(path.join(paths.stateDir, 'harvested'), { recursive: true });
-    await writeFile(
-      path.join(paths.stateDir, 'harvested', 'session-001.json'),
-      JSON.stringify([
-        {
-          source: 'claude',
-          project: 'personal-ts-app',
-          cwd: tsProjectDir,
-          file: 'session.jsonl',
-          line: 12,
-          timestamp: new Date().toISOString(),
-          text: '必须使用 vitest 隔离临时目录运行端到端测试，禁止污染真实仓库。',
-        },
-      ]),
-      'utf8',
-    );
-
-    const distillRes = await distillHarvested(hubHome, { provider: 'heuristic' });
-    expect(distillRes.providerUsed).toBe('heuristic');
-    expect(distillRes.cardsCreated).toBeGreaterThanOrEqual(1);
-
-    // 验证跨库拦截：源自公司项目的卡片禁止直接晋升到 personal
-    await expect(promoteCard(hubHome, companyCard.id, { hub: 'personal' })).rejects.toMatchObject({
-      code: 'CROSS_HUB_BLOCKED',
-    } satisfies Partial<AgentHubError>);
-
-    // 正常晋升 personalCard 到 personal-dev profile
-    const promoteRes = await promoteCard(hubHome, personalCard.id, {
+    const addedTs = await addProject(hubHome, {
+      path: tsProjectDir,
       hub: 'personal',
       profile: 'personal-dev',
     });
-    expect(promoteRes.card.status).toBe('promoted');
-    expect(await exists(promoteRes.targetFile)).toBe(true);
+    expect(addedTs.binding.hub).toBe('personal');
+    expect(addedTs.binding.profile).toBe('personal-dev');
 
-    // 锻造 Skill（需要至少 3 张匹配卡片）
-    await addLearningCard(hubHome, {
-      title: 'E2E 临时目录隔离',
-      trigger: '编写测试夹具时',
-      rule: '始终使用 os.tmpdir() 创建隔离目录并在 afterAll 清理。',
-      tags: ['testing'],
-    });
-    await addLearningCard(hubHome, {
-      title: '断言真实文件产物',
-      trigger: '验收同步引擎输出时',
-      rule: '不要只检查返回值，务必读取磁盘实际生成的文件内容。',
-      tags: ['testing'],
-    });
-
-    const forgeRes = await forgeSkill(hubHome, {
-      topic: 'testing',
-      hub: 'personal',
-      minCards: 3,
-    });
-    expect(forgeRes.cardCount).toBeGreaterThanOrEqual(3);
-    const forgedContent = await readFile(forgeRes.skillPath, 'utf8');
-    expect(forgedContent.split(/\r?\n/).length).toBeLessThanOrEqual(120);
-
-    // 4. syncSystemAndAllProjects（验证双层零重叠全端产物生成）
+    // 3. syncSystemAndAllProjects（验证双层零重叠全端产物生成）
     const { systemReport, projectReports: firstSyncReports } = await syncSystemAndAllProjects(
       hubHome,
       { userHomeDir: fakeUserHome },
@@ -426,11 +350,8 @@ go 1.23
       ),
     ).toBe(true);
 
-    // 移除虚假引用并清理剩余 pending 卡片后重新同步体检
+    // 移除虚假引用后重新同步体检
     await rm(fakeScriptRulePath, { force: true });
-    for (const card of await listPendingCards(hubHome)) {
-      await discardCard(hubHome, card.id);
-    }
     await syncSystemAndAllProjects(hubHome, { userHomeDir: fakeUserHome });
 
     const cleanDoctor = await runDoctor(hubHome, { userHomeDir: fakeUserHome });
@@ -488,5 +409,16 @@ go 1.23
     };
     expect(Object.keys(parsedYaml.projects)).toHaveLength(3);
     expect((await stat(path.join(webProjectDir, 'AGENTS.md'))).isFile()).toBe(true);
+
+    // 8. 验证统一 ahub detach 命令解绑单项目并清理托管产物
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const detachCli = buildCli();
+    detachCli.exitOverride();
+    await detachCli.parseAsync(['node', 'ahub', '--home', hubHome, 'detach', 'personal-ts-app']);
+    logSpy.mockRestore();
+
+    const afterDetach = await loadMachineConfig(paths.machineConfigPath);
+    expect(afterDetach.projects['personal-ts-app']).toBeUndefined();
+    expect(await exists(path.join(tsProjectDir, 'AGENTS.md'))).toBe(false);
   });
 });

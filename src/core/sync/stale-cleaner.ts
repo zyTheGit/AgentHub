@@ -9,15 +9,6 @@ import { removeManagedJsonKeys } from './mcp-matrix.js';
 import { inspectManagedSkillTarget, removeManagedSkillTarget } from './skill-linker.js';
 import type { StaleCleanupItem } from './types.js';
 
-export {
-  type PruneLegacyItem,
-  type PruneLegacyOptions,
-  type PruneLegacyReport,
-  pruneLegacyAllProjects,
-  pruneLegacyGlobal,
-  pruneLegacyProject,
-} from './legacy-pruner.js';
-
 export type CleanupSnapshot =
   | {
       readonly kind: 'file';
