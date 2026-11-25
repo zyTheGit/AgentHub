@@ -9,12 +9,14 @@ import {
   syncSystem,
   syncSystemAndAllProjects,
 } from '../core/sync/index.js';
+import { runDiffPreview } from './diff.js';
 
 interface SyncCliOptions {
   readonly all?: boolean;
   readonly system?: boolean;
   readonly globalOnly?: boolean;
   readonly projectsOnly?: boolean;
+  readonly diff?: boolean;
   readonly dryRun?: boolean;
   readonly force?: boolean;
 }
@@ -110,6 +112,7 @@ export function registerSyncCommand(program: Command): void {
     .option('--system', '仅同步系统级配置（Rules / Skills / Agents / System MCP）')
     .option('-g, --global-only', '--system 的兼容别名，仅同步系统级配置')
     .option('--projects-only', '仅批量同步所有项目，不修改用户主目录')
+    .option('--diff', '内存计算并打印彩色 Unified Diff 后退出（零写盘）')
     .option('-d, --dry-run', '模拟执行，不实际修改磁盘文件')
     .option('-f, --force', '强制覆盖被手动修改的托管块（并允许 >24KB 规则文件带告警放行）')
     .addHelpText(
@@ -125,6 +128,11 @@ export function registerSyncCommand(program: Command): void {
     .action(async (project: string | undefined, options: SyncCliOptions, cmd: Command) => {
       const globalOpts = cmd.optsWithGlobals() as { home?: string };
       const homeDir = await resolveHubHome(globalOpts.home);
+
+      if (options.diff) {
+        await runDiffPreview(homeDir, project, options);
+        return;
+      }
 
       const isSystemOnly = Boolean(options.system || options.globalOnly);
       const isProjectsOnly = Boolean(options.projectsOnly);

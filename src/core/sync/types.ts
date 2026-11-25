@@ -1,5 +1,7 @@
 import type { TargetId } from '../../schema/index.js';
+import type { FileDiffEntry } from './diff-renderer.js';
 import type { SkillLinkResult } from './skill-linker.js';
+import type { SnapshotRecorder } from './snapshot.js';
 
 export type ProjectedWriteStrategy = 'managed-block' | 'overwrite';
 
@@ -94,10 +96,13 @@ export interface StaleCleanupItem {
 
 export interface SyncOptions {
   readonly dryRun?: boolean;
+  readonly diff?: boolean;
   readonly force?: boolean;
   readonly globalOnly?: boolean;
   /** 覆写用户主目录（用于测试或自定义环境，默认 os.homedir()） */
   readonly userHomeDir?: string;
+  /** 内部事务快照记录器（由外层 sync 入口注入） */
+  readonly recorder?: SnapshotRecorder;
 }
 
 export interface SyncReport {
@@ -117,6 +122,7 @@ export interface SyncReport {
   readonly agyPluginGuides?: AgyPluginVariableGuide[];
   readonly budget?: ContextBudgetSummary;
   readonly systemDriftDetected?: boolean;
+  readonly diffs?: FileDiffEntry[];
 }
 
 /**
