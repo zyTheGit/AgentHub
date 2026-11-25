@@ -2,10 +2,6 @@ import type { Command } from 'commander';
 import { resolveHubHome } from '../core/sot/index.js';
 import {
   type AgyPluginVariableGuide,
-  type PruneLegacyReport,
-  pruneLegacyAllProjects,
-  pruneLegacyGlobal,
-  pruneLegacyProject,
   type SyncOptions,
   type SyncReport,
   syncAllProjects,
@@ -19,7 +15,6 @@ interface SyncCliOptions {
   readonly system?: boolean;
   readonly globalOnly?: boolean;
   readonly projectsOnly?: boolean;
-  readonly pruneLegacy?: boolean;
   readonly dryRun?: boolean;
   readonly force?: boolean;
 }
@@ -106,29 +101,6 @@ function printSyncReport(report: SyncReport): void {
   }
 }
 
-function printPruneLegacyReport(report: PruneLegacyReport): void {
-  const modePrefix = report.dryRun ? '[Dry-Run] ' : '';
-  const verb = report.dryRun ? '待清理' : '已清理';
-  const scopeLabel =
-    report.scope === 'global'
-      ? '[System] 系统级历史残留'
-      : `[Project] 项目 "${report.projectName ?? '未知项目'}" 历史残留`;
-
-  if (report.items.length === 0) {
-    console.log(`✔ ${modePrefix}${scopeLabel}: 未发现可清理的历史托管残留`);
-    return;
-  }
-
-  console.log(`✔ ${modePrefix}${scopeLabel} (${verb} ${report.items.length} 项):`);
-  for (const item of report.items) {
-    const keysText = item.keys && item.keys.length > 0 ? ` [keys: ${item.keys.join(', ')}]` : '';
-    console.log(`   - [${item.kind}] ${item.path}${keysText} — 依据: ${item.reason}`);
-  }
-  if (report.removedDirs.length > 0) {
-    console.log(`   * 已回收空目录 ${report.removedDirs.length} 个`);
-  }
-}
-
 export function registerSyncCommand(program: Command): void {
   program
     .command('sync [project]')
@@ -138,7 +110,6 @@ export function registerSyncCommand(program: Command): void {
     .option('--system', '仅同步系统级配置（Rules / Skills / Agents / System MCP）')
     .option('-g, --global-only', '--system 的兼容别名，仅同步系统级配置')
     .option('--projects-only', '仅批量同步所有项目，不修改用户主目录')
-    .option('--prune-legacy', '扫描并清理无 Manifest 时遗留的历史托管产物（可配 --dry-run 预览）')
     .option('-d, --dry-run', '模拟执行，不实际修改磁盘文件')
     .option('-f, --force', '强制覆盖被手动修改的托管块（并允许 >24KB 规则文件带告警放行）')
     .addHelpText(
@@ -149,7 +120,6 @@ export function registerSyncCommand(program: Command): void {
   ahub sync --system                  仅同步系统级（~/.gemini/config/、~/.qoder/ 等）
   ahub sync --projects-only           仅批量同步项目级，不触碰用户主目录
   ahub sync my-web-app                仅同步指定单项目（系统级漂移时末尾提示）
-  ahub sync --prune-legacy --dry-run  预览并核对所有待清理的历史托管残留及命中依据
 `,
     )
     .action(async (project: string | undefined, options: SyncCliOptions, cmd: Command) => {
@@ -158,18 +128,12 @@ export function registerSyncCommand(program: Command): void {
 
       const isSystemOnly = Boolean(options.system || options.globalOnly);
       const isProjectsOnly = Boolean(options.projectsOnly);
-      const isPruneLegacy = Boolean(options.pruneLegacy);
       const syncOpts: SyncOptions = {
         dryRun: options.dryRun,
         force: options.force,
       };
 
       if (isSystemOnly) {
-        if (isPruneLegacy) {
-          console.log('[System] 正在扫描历史系统级托管残留...');
-          const pruneRep = await pruneLegacyGlobal(homeDir, { dryRun: options.dryRun });
-          printPruneLegacyReport(pruneRep);
-        }
         console.log('[System] 正在同步系统级配置...');
         const report = await syncSystem(homeDir, syncOpts);
         printSyncReport(report);
@@ -177,11 +141,6 @@ export function registerSyncCommand(program: Command): void {
       }
 
       if (project && !options.all) {
-        if (isPruneLegacy) {
-          console.log(`[Project] 正在扫描项目 "${project}" 历史托管残留...`);
-          const pruneRep = await pruneLegacyProject(homeDir, project, { dryRun: options.dryRun });
-          printPruneLegacyReport(pruneRep);
-        }
         const report = await syncProject(homeDir, project, syncOpts);
         printSyncReport(report);
         if (report.systemDriftDetected) {
@@ -193,13 +152,6 @@ export function registerSyncCommand(program: Command): void {
       }
 
       if (isProjectsOnly) {
-        if (isPruneLegacy) {
-          console.log('[Project] 正在扫描全部项目的历史托管残留...');
-          const pruneReps = await pruneLegacyAllProjects(homeDir, { dryRun: options.dryRun });
-          for (const rep of pruneReps) {
-            printPruneLegacyReport(rep);
-          }
-        }
         console.log('[Project] 正在批量同步所有纳管项目（跳过系统级）...');
         const reports = await syncAllProjects(homeDir, syncOpts);
         if (reports.length === 0) {
@@ -211,19 +163,6 @@ export function registerSyncCommand(program: Command): void {
         }
         console.log(`\n✔ 全部 ${reports.length} 个项目同步处理完成！`);
         return;
-      }
-
-      if (isPruneLegacy) {
-        console.log('[System] 正在扫描系统级历史托管残留...');
-        const globalPrune = await pruneLegacyGlobal(homeDir, { dryRun: options.dryRun });
-        printPruneLegacyReport(globalPrune);
-
-        console.log('\n[Project] 正在扫描全部项目的历史托管残留...');
-        const projectPrunes = await pruneLegacyAllProjects(homeDir, { dryRun: options.dryRun });
-        for (const rep of projectPrunes) {
-          printPruneLegacyReport(rep);
-        }
-        console.log('');
       }
 
       console.log('正在执行双层同步（System + All Projects）...');

@@ -3,7 +3,6 @@ import { getHubPaths } from '../sot/home.js';
 import {
   checkHubAndProjects,
   checkPackageScripts,
-  checkPendingCards,
   checkRuleDrift,
   checkSkillsJunctions,
   checkSyncedSkillDocs,
@@ -11,6 +10,7 @@ import {
   type DoctorIssueLevel,
   type DoctorReport,
 } from './checks.js';
+import { checkDuplicateRuleContent } from './checks-dedup.js';
 import {
   CONTEXT_BYTE_ERROR_LIMIT,
   CONTEXT_BYTE_WARN_LIMIT,
@@ -22,8 +22,25 @@ import {
   checkSystemProjection,
   estimateRuleTokens,
 } from './checks-system.js';
+import {
+  DEFAULT_DUPLICATE_THRESHOLD,
+  type DuplicateSectionHit,
+  detectDuplicateSections,
+  extractMarkdownSections,
+  type RuleBucket,
+  stripManagedBlockPreservingLines,
+  type TextSection,
+  trigramJaccard,
+} from './content-dedup.js';
 
-export type { DoctorIssue, DoctorIssueLevel, DoctorReport };
+export type {
+  DoctorIssue,
+  DoctorIssueLevel,
+  DoctorReport,
+  DuplicateSectionHit,
+  RuleBucket,
+  TextSection,
+};
 export {
   CONTEXT_BYTE_ERROR_LIMIT,
   CONTEXT_BYTE_WARN_LIMIT,
@@ -32,14 +49,19 @@ export {
   checkContextBudget,
   checkDomainIsolationAudit,
   checkDuplicateInjection,
+  checkDuplicateRuleContent,
   checkHubAndProjects,
   checkPackageScripts,
-  checkPendingCards,
   checkRuleDrift,
   checkSkillsJunctions,
   checkSyncedSkillDocs,
   checkSystemProjection,
+  DEFAULT_DUPLICATE_THRESHOLD,
+  detectDuplicateSections,
   estimateRuleTokens,
+  extractMarkdownSections,
+  stripManagedBlockPreservingLines,
+  trigramJaccard,
 };
 
 export interface RunDoctorOptions {
@@ -55,10 +77,10 @@ export interface RunDoctorOptions {
  * 4. 规则声明的 `npm run <script>` 真实性门禁校验
  * 5. 项目级增量 Skills 来源与软链有效性（自动剔除系统级覆盖项）
  * 6. 重复注入检测（AGENTS.md 内联 / rules/ 常驻双写 / 跨层同源 Skill）
- * 7. 上下文体积（22KB/24KB）与系统+项目合并估算 Token（8K/15K）预算门禁
- * 8. 域隔离与安全合规审计（GLOBAL_COMPANY_LEAK / PROJECT_STALE_MCP_KEY / SKILL_SECRET_FILE 等 6 项）
- * 9. 外部文档同步清单（.sync-manifest.json）源文档变更检测
- * 10. .local/pending/ 待审核经验卡堆积提醒
+ * 7. 跨层与手写文档 3-gram 相似度重复提示词检测
+ * 8. 上下文体积（22KB/24KB）与系统+项目合并估算 Token（8K/15K）预算门禁
+ * 9. 域隔离与安全合规审计（GLOBAL_COMPANY_LEAK / PROJECT_STALE_MCP_KEY / SKILL_SECRET_FILE 等 6 项）
+ * 10. 外部文档同步清单（.sync-manifest.json）源文档变更检测
  */
 export async function runDoctor(
   homeDir: string,
@@ -92,20 +114,20 @@ export async function runDoctor(
     scriptIssues,
     skillIssues,
     duplicateIssues,
+    dedupContentIssues,
     budgetIssues,
     isolationIssues,
     uiDocIssues,
-    pendingIssues,
   ] = await Promise.all([
     checkSystemProjection(homeDir, paths, step1.machine, opts.userHomeDir),
     checkRuleDrift(projectsToCheck, homeDir, opts.userHomeDir),
     checkPackageScripts(homeDir, projectsToCheck),
     checkSkillsJunctions(homeDir, projectsToCheck, opts.userHomeDir),
     checkDuplicateInjection(homeDir, paths, projectsToCheck, opts.userHomeDir),
+    checkDuplicateRuleContent(homeDir, projectsToCheck, opts.userHomeDir),
     checkContextBudget(homeDir, paths, projectsToCheck, opts.userHomeDir),
     checkDomainIsolationAudit(homeDir, paths, step1.machine, projectsToCheck, opts.userHomeDir),
     checkSyncedSkillDocs(paths, projectsToCheck),
-    checkPendingCards(paths),
   ]);
 
   issues.push(
@@ -114,10 +136,10 @@ export async function runDoctor(
     ...scriptIssues,
     ...skillIssues,
     ...duplicateIssues,
+    ...dedupContentIssues,
     ...budgetIssues,
     ...isolationIssues,
     ...uiDocIssues,
-    ...pendingIssues,
   );
 
   return buildReport(homeDir, issues);

@@ -181,29 +181,3 @@ export async function checkSyncedSkillDocs(
 
   return issues;
 }
-
-/** 6. 检查 .local/pending/ 待审核经验卡数量 */
-export async function checkPendingCards(paths: HubPaths): Promise<DoctorIssue[]> {
-  const issues: DoctorIssue[] = [];
-  if (!(await isDir(paths.pendingDir))) {
-    return issues;
-  }
-
-  try {
-    const files = (await readdir(paths.pendingDir)).filter(
-      (f) => f.endsWith('.yaml') || f.endsWith('.yml') || f.endsWith('.json'),
-    );
-    if (files.length > 0) {
-      issues.push({
-        level: 'info',
-        code: 'PENDING_CARDS_AWAITING_REVIEW',
-        message: `发现 ${files.length} 张待审核经验卡（位于 .local/pending/）`,
-        hint: '运行 "ahub learn review" 审核并晋升至对应 Hub',
-      });
-    }
-  } catch {
-    // 忽略无法读取
-  }
-
-  return issues;
-}

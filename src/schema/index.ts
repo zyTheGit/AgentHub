@@ -19,12 +19,6 @@ export {
   HubVisibilitySchema,
 } from './hub.js';
 export {
-  type LearningCard,
-  LearningCardSchema,
-  type LearningCardStatus,
-  LearningCardStatusSchema,
-} from './learning.js';
-export {
   DEFAULT_TARGETS,
   type HubKind,
   HubKindSchema,

@@ -9,7 +9,7 @@ import { resolveProject, resolveSystem } from '../sot/resolver.js';
 import { createTargetRegistry, planProjectProjections } from '../sync/index.js';
 import { isDir, readJsonObj } from './checks-budget.js';
 
-export { checkPendingCards, checkSyncedSkillDocs } from './checks-misc.js';
+export { checkSyncedSkillDocs } from './checks-misc.js';
 
 export type DoctorIssueLevel = 'error' | 'warn' | 'info';
 
@@ -95,14 +95,14 @@ export async function checkHubAndProjects(
         level: 'error',
         code: 'COMPANY_HUB_NOT_FOUND',
         message: `已注册 company 域项目但 Company Hub 目录缺失: ${paths.companyDir}`,
-        hint: '请恢复 company Hub 目录，或运行 "ahub hub detach company" 卸载公司域',
+        hint: '请恢复 company Hub 目录，或运行 "ahub detach --hub company" 卸载公司域',
       });
     } else if (machine.hubs.company !== undefined) {
       issues.push({
         level: 'info',
         code: 'COMPANY_HUB_NOT_FOUND',
         message: `Company Hub 目录未挂载（当前以纯个人单库模式运行）: ${paths.companyDir}`,
-        hint: '如无需公司域可运行 "ahub hub detach company" 清理残留配置',
+        hint: '如无需公司域可运行 "ahub detach --hub company" 清理残留配置',
       });
     }
   }

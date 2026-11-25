@@ -1,11 +1,40 @@
-import { trigramJaccard } from '../learn/scoring.js';
 import { extractManagedBlock, normalizeLf } from '../markers.js';
-import type { DuplicateSectionHit, RuleBucket, TextSection } from './types.js';
+
+/** 规则文本所属层级桶（按权威度从高到低：system < profile < overlay < handwritten）。 */
+export type RuleBucket = 'system' | 'profile' | 'overlay' | 'handwritten';
+
+/** Markdown 切分后的独立段落/条目单元。 */
+export interface TextSection {
+  readonly bucket: RuleBucket;
+  readonly sourceLabel: string;
+  readonly heading: string;
+  readonly lineStart: number;
+  readonly lineEnd: number;
+  readonly text: string;
+  readonly preview: string;
+}
+
+/** 跨层或手写文档之间的疑似重复段落命中项。 */
+export interface DuplicateSectionHit {
+  readonly similarity: number;
+  readonly leftBucket: RuleBucket;
+  readonly leftSource: string;
+  readonly leftHeading: string;
+  readonly leftLines: string;
+  readonly leftPreview: string;
+  readonly rightBucket: RuleBucket;
+  readonly rightSource: string;
+  readonly rightHeading: string;
+  readonly rightLines: string;
+  readonly rightPreview: string;
+  readonly recommendation: string;
+}
 
 export const DEFAULT_DUPLICATE_THRESHOLD = 0.62;
 const DEFAULT_MAX_DUPLICATES = 20;
 const MIN_EFFECTIVE_CHARS = 24;
 const SPLIT_BLOCK_CHAR_THRESHOLD = 160;
+const NGRAM_SIZE = 3;
 
 const BUCKET_PRIORITY: Readonly<Record<RuleBucket, number>> = {
   system: 0,
@@ -13,6 +42,50 @@ const BUCKET_PRIORITY: Readonly<Record<RuleBucket, number>> = {
   overlay: 2,
   handwritten: 3,
 };
+
+function normalizeForSimilarity(text: string): string {
+  return text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+function trigramSet(text: string): Set<string> {
+  const normalized = normalizeForSimilarity(text);
+  if (normalized === '') {
+    return new Set();
+  }
+  const chars = [...normalized];
+  if (chars.length < NGRAM_SIZE) {
+    return new Set([normalized]);
+  }
+  const grams = new Set<string>();
+  for (let i = 0; i + NGRAM_SIZE <= chars.length; i += 1) {
+    grams.add(chars.slice(i, i + NGRAM_SIZE).join(''));
+  }
+  return grams;
+}
+
+/**
+ * 计算两段文本（支持中英文与 CJK 混排）的字符 3-gram Jaccard 相似度 [0, 1]。
+ */
+export function trigramJaccard(a: string, b: string): number {
+  const left = trigramSet(a);
+  const right = trigramSet(b);
+  if (left.size === 0 || right.size === 0) {
+    return left.size === right.size ? 1 : 0;
+  }
+
+  let intersection = 0;
+  for (const gram of left) {
+    if (right.has(gram)) {
+      intersection += 1;
+    }
+  }
+  const union = left.size + right.size - intersection;
+  return union === 0 ? 1 : intersection / union;
+}
 
 /**
  * 剥离 `<!-- BEGIN AGENTHUB -->...<!-- END AGENTHUB -->` 托管块正文但保留精确换行符数，

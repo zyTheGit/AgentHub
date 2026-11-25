@@ -5,11 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { buildCli } from '../../src/cli.js';
 import type { AgentHubError } from '../../src/core/errors.js';
-import {
-  addLearningCard,
-  listPendingCards,
-  removeLearningCard,
-} from '../../src/core/learn/index.js';
 import { addProject, getHubPaths, initHub, loadMachineConfig } from '../../src/core/sot/index.js';
 import {
   type HubRemoveTarget,
@@ -92,37 +87,31 @@ describe('remove commands & cleanup', () => {
     await rm(tmpRoot, { recursive: true, force: true });
   });
 
-  it('displays remove/rm subcommands and options in CLI help output', () => {
+  it('displays unified detach command and options in CLI help output without legacy remove/learn/advise/template', () => {
     const program = buildCli();
     const rootHelp = captureHelp(program);
-    expect(rootHelp).toContain('remove|rm');
-    expect(rootHelp).toContain('ahub remove <项目名> -c');
-    expect(rootHelp).toContain('ahub hub remove <hub> -c');
-    expect(rootHelp).toContain('ahub learn remove <card-id>');
+    expect(rootHelp).toContain('detach');
+    expect(rootHelp).toContain('ahub detach <项目名>');
+    expect(rootHelp).toContain('ahub detach --hub <hub>');
 
-    const removeCmd = program.commands.find((c) => c.name() === 'remove');
-    expect(removeCmd).toBeDefined();
-    expect(removeCmd?.aliases()).toContain('rm');
-    expect(removeCmd ? captureHelp(removeCmd) : '').toContain('--clean');
+    const detachCmd = program.commands.find((c) => c.name() === 'detach');
+    expect(detachCmd).toBeDefined();
+    const detachHelp = detachCmd ? captureHelp(detachCmd) : '';
+    expect(detachHelp).toContain('--hub <id>');
+    expect(detachHelp).toContain('--dry-run');
+    expect(detachHelp).toContain('--purge-overlay');
+
+    expect(program.commands.find((c) => c.name() === 'remove')).toBeUndefined();
+    expect(program.commands.find((c) => c.name() === 'learn')).toBeUndefined();
+    expect(program.commands.find((c) => c.name() === 'advise')).toBeUndefined();
+    expect(program.commands.find((c) => c.name() === 'template')).toBeUndefined();
 
     const projectCmd = program.commands.find((c) => c.name() === 'project');
-    const projectRemoveCmd = projectCmd?.commands.find((c) => c.name() === 'remove');
-    expect(projectCmd ? captureHelp(projectCmd) : '').toContain('remove|rm');
-    expect(projectRemoveCmd ? captureHelp(projectRemoveCmd) : '').toContain('--clean');
+    expect(projectCmd?.commands.find((c) => c.name() === 'remove')).toBeUndefined();
 
     const hubCmd = program.commands.find((c) => c.name() === 'hub');
-    const hubRemoveCmd = hubCmd?.commands.find((c) => c.name() === 'remove');
-    expect(hubCmd ? captureHelp(hubCmd) : '').toContain('remove|rm');
-    expect(hubRemoveCmd?.aliases()).toContain('rm');
-    const hubRemoveHelp = hubRemoveCmd ? captureHelp(hubRemoveCmd) : '';
-    expect(hubRemoveHelp).toContain('--clean');
-    expect(hubRemoveHelp).toContain('--dry-run');
-
-    const learnCmd = program.commands.find((c) => c.name() === 'learn');
-    const learnRemoveCmd = learnCmd?.commands.find((c) => c.name() === 'remove');
-    expect(learnCmd ? captureHelp(learnCmd) : '').toContain('remove|rm');
-    expect(learnRemoveCmd?.aliases()).toContain('rm');
-    expect(learnRemoveCmd ? captureHelp(learnRemoveCmd) : '').toContain('<card-id>');
+    expect(hubCmd?.commands.find((c) => c.name() === 'remove')).toBeUndefined();
+    expect(hubCmd?.commands.find((c) => c.name() === 'detach')).toBeUndefined();
   });
 
   it('top-level ahub remove --clean cleans MCP projections, overlay targets, and fingerprints while preserving user content', async () => {
@@ -238,7 +227,19 @@ describe('remove commands & cleanup', () => {
     expect(await exists(path.join(projectDir, '.qoder', 'settings.local.json'))).toBe(true);
     expect(await exists(path.join(projectDir, '.trae', 'mcp.json'))).toBe(true);
 
-    const logs = await runCli(['node', 'ahub', '--home', hubHome, 'remove', 'demo-app', '--clean']);
+    const dryLogs = await runCli([
+      'node',
+      'ahub',
+      '--home',
+      hubHome,
+      'detach',
+      'demo-app',
+      '--dry-run',
+    ]);
+    expect(dryLogs.some((line) => line.includes('[Dry-Run]'))).toBe(true);
+    expect(await exists(fpPath)).toBe(true);
+
+    const logs = await runCli(['node', 'ahub', '--home', hubHome, 'detach', 'demo-app']);
     expect(logs.some((line) => line.includes('解绑项目: demo-app'))).toBe(true);
 
     const machineAfter = await loadMachineConfig(paths.machineConfigPath);
@@ -323,7 +324,7 @@ describe('remove commands & cleanup', () => {
     await syncProject(hubHome, 'custom-logical-name');
     expect(await exists(path.join(projectDir, '.windsurfrules'))).toBe(true);
 
-    await runCli(['node', 'ahub', '--home', hubHome, 'rm', projectDir, '-c']);
+    await runCli(['node', 'ahub', '--home', hubHome, 'detach', projectDir]);
 
     const machineAfter = await loadMachineConfig(paths.machineConfigPath);
     expect(machineAfter.projects['custom-logical-name']).toBeUndefined();
@@ -349,7 +350,7 @@ describe('remove commands & cleanup', () => {
     const overlayDir = path.join(paths.personalDir, 'overlays', 'purge-app');
     expect(await exists(overlayDir)).toBe(true);
 
-    await runCli(['node', 'ahub', '--home', hubHome, 'rm', 'purge-app', '--purge-overlay']);
+    await runCli(['node', 'ahub', '--home', hubHome, 'detach', 'purge-app', '--purge-overlay']);
 
     expect(await exists(overlayDir)).toBe(false);
   });
@@ -500,8 +501,8 @@ describe('remove commands & cleanup', () => {
     expect(await exists(companyGlobalSymlink)).toBe(true);
     expect(await exists(companyGlobalCopy)).toBe(true);
 
-    // 2. CLI 执行 hub remove company --clean
-    await runCli(['node', 'ahub', '--home', hubHome, 'hub', 'remove', 'company', '--clean']);
+    // 2. CLI 执行 detach --hub company
+    await runCli(['node', 'ahub', '--home', hubHome, 'detach', '--hub', 'company']);
 
     const machineAfterCompany = await loadMachineConfig(paths.machineConfigPath);
     expect(machineAfterCompany.projects['company-app']).toBeUndefined();
@@ -528,8 +529,8 @@ describe('remove commands & cleanup', () => {
     expect(geminiAfterCompany.mcpServers.personalOnlyMcp).toBeDefined();
     expect(geminiAfterCompany.mcpServers.userManualMcp).toBeDefined();
 
-    // 3. CLI 执行 hub rm all --clean
-    await runCli(['node', 'ahub', '--home', hubHome, 'hub', 'rm', 'all', '--clean']);
+    // 3. CLI 执行 detach --hub all
+    await runCli(['node', 'ahub', '--home', hubHome, 'detach', '--hub', 'all']);
 
     const machineParsed = parseYaml(await readFile(paths.machineConfigPath, 'utf8')) as {
       projects: Record<string, unknown>;
@@ -554,42 +555,6 @@ describe('remove commands & cleanup', () => {
     // 4. 非法 target 抛出 INVALID_HUB_TARGET
     await expect(removeHub(hubHome, 'invalid' as HubRemoveTarget)).rejects.toMatchObject({
       code: 'INVALID_HUB_TARGET',
-      exitCode: 2,
-    } satisfies Partial<AgentHubError>);
-  });
-
-  it('ahub learn remove / rm deletes pending cards and guards against missing or invalid IDs', async () => {
-    await initHub({ home: hubHome });
-    const paths = getHubPaths(hubHome);
-
-    const card1 = await addLearningCard(hubHome, {
-      title: '卡片一',
-      trigger: '场景一',
-      rule: '规则一',
-    });
-    const card2 = await addLearningCard(hubHome, {
-      title: '卡片二',
-      trigger: '场景二',
-      rule: '规则二',
-    });
-
-    expect(await listPendingCards(hubHome)).toHaveLength(2);
-
-    await runCli(['node', 'ahub', '--home', hubHome, 'learn', 'remove', card1.id]);
-    expect(await exists(path.join(paths.pendingDir, `${card1.id}.yaml`))).toBe(false);
-    expect((await listPendingCards(hubHome)).map((c) => c.id)).toEqual([card2.id]);
-
-    await runCli(['node', 'ahub', '--home', hubHome, 'learn', 'rm', card2.id]);
-    expect(await exists(path.join(paths.pendingDir, `${card2.id}.yaml`))).toBe(false);
-    expect(await listPendingCards(hubHome)).toEqual([]);
-
-    await expect(removeLearningCard(hubHome, 'non-existent-card')).rejects.toMatchObject({
-      code: 'CARD_NOT_FOUND',
-      exitCode: 1,
-    } satisfies Partial<AgentHubError>);
-
-    await expect(removeLearningCard(hubHome, '../escape')).rejects.toMatchObject({
-      code: 'INVALID_CARD_ID',
       exitCode: 2,
     } satisfies Partial<AgentHubError>);
   });

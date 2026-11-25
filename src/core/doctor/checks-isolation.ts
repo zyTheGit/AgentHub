@@ -254,7 +254,7 @@ export async function checkDomainIsolationAudit(
           level: 'error',
           code: 'GLOBAL_COMPANY_LEAK',
           message: `系统级 Skill 目录发现 company 域链接泄漏: ${normalizeHubPath(full)} -> ${normalizeHubPath(origin)}`,
-          hint: '立即移除该全局链接或运行 "ahub hub detach company" 清理公司域残留',
+          hint: '立即移除该全局链接或运行 "ahub detach --hub company" 清理公司域残留',
         });
       }
     }
@@ -397,7 +397,7 @@ export async function checkDomainIsolationAudit(
             code: 'PROJECT_STALE_MCP_KEY',
             project: projName,
             message: `项目 "${projName}" 的 ${relPath} 残留未授权/过期托管 MCP 键 "${key}"`,
-            hint: `运行 "ahub sync ${projName} --prune-legacy" 清理残留 MCP 键`,
+            hint: `运行 "ahub sync ${projName}" 清理残留 MCP 键`,
           });
         }
       }

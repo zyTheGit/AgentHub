@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stringify as stringifyYaml } from 'yaml';
-import { ALL_HARVEST_SOURCES, defaultSourceRoot } from '../../src/core/learn/harvest-adapters.js';
 import {
   detachCompanyHub,
   getHubPaths,
@@ -137,8 +136,6 @@ describe('TargetRegistry, dual-scope SoT, single-hub restore & detachCompanyHub'
       );
       expect(resolveProjectMcpRelPath(builtinQoderCn.project.mcp, false)).toBe('.mcp.json');
     }
-    expect(defaultSourceRoot('qoder-cn')).toBe(path.join(fakeUserHome, '.qoder-cn'));
-    expect(ALL_HARVEST_SOURCES).toContain('qoder-cn');
   });
 
   it('deduplicates same-source skills & MCP between System and Project while allowing cross-source override', async () => {

@@ -58,8 +58,3 @@ export {
   resolveProject,
   resolveSystem,
 } from './resolver.js';
-export {
-  type DetectedStack,
-  detectProjectStack,
-  type ProjectTechSignals,
-} from './stack-detector.js';
