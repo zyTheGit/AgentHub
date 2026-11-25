@@ -42,6 +42,73 @@ export {
   resolveSystem,
 } from './system-resolver.js';
 
+function appendUniqueStrings(target: string[], items: readonly string[] | undefined): void {
+  if (!items) {
+    return;
+  }
+  for (const item of items) {
+    if (!target.includes(item)) {
+      target.push(item);
+    }
+  }
+}
+
+function mergeBundleSettings(
+  layers: readonly (BundleSettings | undefined)[],
+): BundleSettings | undefined {
+  const allow: string[] = [];
+  const ask: string[] = [];
+  const deny: string[] = [];
+  const hooks: Record<string, unknown> = {};
+  let hasSettings = false;
+
+  for (const layer of layers) {
+    if (!layer) {
+      continue;
+    }
+    hasSettings = true;
+    appendUniqueStrings(allow, layer.permissions?.allow);
+    appendUniqueStrings(ask, layer.permissions?.ask);
+    appendUniqueStrings(deny, layer.permissions?.deny);
+    if (layer.hooks) {
+      for (const [k, v] of Object.entries(layer.hooks)) {
+        hooks[k] = v;
+      }
+    }
+  }
+
+  if (!hasSettings) {
+    return undefined;
+  }
+
+  const hasPermissions = allow.length > 0 || ask.length > 0 || deny.length > 0;
+  const hasHooks = Object.keys(hooks).length > 0;
+  if (!hasPermissions && !hasHooks) {
+    return undefined;
+  }
+
+  return {
+    ...(hasPermissions
+      ? {
+          permissions: {
+            ...(allow.length > 0 ? { allow } : {}),
+            ...(ask.length > 0 ? { ask } : {}),
+            ...(deny.length > 0 ? { deny } : {}),
+          },
+        }
+      : {}),
+    ...(hasHooks ? { hooks } : {}),
+  };
+}
+
+function mergeIgnoreLists(layers: readonly (readonly string[] | undefined)[]): string[] | undefined {
+  const out: string[] = [];
+  for (const layer of layers) {
+    appendUniqueStrings(out, layer);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 /**
  * 确定性合并项目级 SoT（Layer 2 profile+extends → Layer 3 overlay），并严格与系统级正交隔离：
  * - 自动与 `resolveSystem` 做同源差集过滤（剔除同名同源 Skill 与系统级重复 MCP）
@@ -280,8 +347,16 @@ export async function resolveProject(
   const targets = overlay?.targets ?? binding.targets ?? machine.global_targets ?? [...DEFAULT_TARGETS];
   const gitExclude = overlay?.git_exclude ?? binding.git_exclude ?? Boolean(ownerManifest?.isolated);
 
-  const mergedSettings = mergeBundleSettings(repoLocal?.settings, overlay?.settings);
-  const mergedIgnore = mergeStringList(repoLocal?.ignore, overlay?.ignore);
+  const mergedSettings = mergeBundleSettings([
+    repoLocal?.settings,
+    ...profileChain.map((n) => n.config.settings),
+    overlay?.settings,
+  ]);
+  const mergedIgnore = mergeIgnoreLists([
+    repoLocal?.ignore,
+    ...profileChain.map((n) => n.config.ignore),
+    overlay?.ignore,
+  ]);
 
   return {
     projectName,
@@ -302,42 +377,5 @@ export async function resolveProject(
     inheritedSystem,
     ...(mergedSettings ? { settings: mergedSettings } : {}),
     ...(mergedIgnore ? { ignore: mergedIgnore } : {}),
-  };
-}
-
-function mergeStringList(
-  base?: readonly string[],
-  extra?: readonly string[],
-): string[] | undefined {
-  if (!base?.length && !extra?.length) {
-    return undefined;
-  }
-  return Array.from(new Set([...(base ?? []), ...(extra ?? [])]));
-}
-
-function mergeBundleSettings(
-  base?: BundleSettings,
-  override?: BundleSettings,
-): BundleSettings | undefined {
-  if (!base && !override) {
-    return undefined;
-  }
-  const allow = mergeStringList(base?.permissions?.allow, override?.permissions?.allow);
-  const ask = mergeStringList(base?.permissions?.ask, override?.permissions?.ask);
-  const deny = mergeStringList(base?.permissions?.deny, override?.permissions?.deny);
-  const hasPerms = Boolean(allow || ask || deny);
-  const hooks =
-    base?.hooks || override?.hooks ? { ...(base?.hooks ?? {}), ...(override?.hooks ?? {}) } : undefined;
-  return {
-    ...(hasPerms
-      ? {
-          permissions: {
-            ...(allow ? { allow } : {}),
-            ...(ask ? { ask } : {}),
-            ...(deny ? { deny } : {}),
-          },
-        }
-      : {}),
-    ...(hooks ? { hooks } : {}),
   };
 }

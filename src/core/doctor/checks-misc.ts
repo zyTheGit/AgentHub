@@ -3,9 +3,18 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { readTextIfExists, stripBom } from '../../infra/fsutil.js';
 import type { ProjectBinding } from '../../schema/index.js';
-import { sha256 } from '../markers.js';
+import { extractManagedBlock, sha256 } from '../markers.js';
 import { type HubPaths } from '../sot/home.js';
 import { discoverHubs } from '../sot/loader.js';
+import { resolveProject } from '../sot/resolver.js';
+import { isPlainObject } from '../sync/clean-helpers.js';
+import {
+  IGNORE_BLOCK_END,
+  IGNORE_BLOCK_START,
+  PERMISSION_CATEGORIES,
+  resolveIgnoreTargetFiles,
+  resolveSettingsTargetFiles,
+} from '../sync/settings-merger.js';
 import type { DoctorIssue } from './checks.js';
 import { isDir } from './checks-budget.js';
 
@@ -178,6 +187,151 @@ export async function checkSyncedSkillDocs(
           message: `${matchedSkillName} 检测到 ${changed} 篇文档内容发生变更`,
           hint: `建议同步刷新 ${matchedSkillName} 技能内容`,
         });
+      }
+    }
+  }
+
+  return issues;
+}
+
+/** 11. 检查项目级托管 Settings（permissions/hooks）与 Ignore 托管块漂移。 */
+export async function checkSettingsAndIgnoreDrift(
+  homeDir: string,
+  projects: Record<string, ProjectBinding>,
+): Promise<DoctorIssue[]> {
+  const issues: DoctorIssue[] = [];
+
+  for (const [name, binding] of Object.entries(projects)) {
+    if (!binding.path || !(await isDir(binding.path))) {
+      continue;
+    }
+
+    let resolved;
+    try {
+      resolved = await resolveProject(homeDir, name);
+    } catch {
+      continue;
+    }
+
+    const perms = resolved.settings?.permissions;
+    const hooks = resolved.settings?.hooks;
+    const hasPerms = Boolean(
+      perms && PERMISSION_CATEGORIES.some((cat) => (perms[cat]?.length ?? 0) > 0),
+    );
+    const hasHooks = Boolean(hooks && Object.keys(hooks).length > 0);
+
+    if (hasPerms || hasHooks) {
+      for (const targetDesc of resolveSettingsTargetFiles(resolved)) {
+        const raw = await readTextIfExists(targetDesc.filePath);
+        if (raw === undefined) {
+          issues.push({
+            level: 'warn',
+            code: 'SETTINGS_FILE_MISSING',
+            project: name,
+            message: `项目 "${name}" 缺少托管 Settings 文件: ${targetDesc.relativePath}`,
+            hint: `运行 "ahub sync ${name}" 同步托管权限与 Hooks`,
+          });
+          continue;
+        }
+
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          issues.push({
+            level: 'warn',
+            code: 'SETTINGS_DRIFT',
+            project: name,
+            message: `项目 "${name}" 的 Settings 文件 ${targetDesc.relativePath} JSON 格式损坏`,
+            hint: `修复 JSON 后运行 "ahub sync ${name}"`,
+          });
+          continue;
+        }
+        if (!isPlainObject(parsed)) {
+          issues.push({
+            level: 'warn',
+            code: 'SETTINGS_DRIFT',
+            project: name,
+            message: `项目 "${name}" 的 Settings 文件 ${targetDesc.relativePath} 根节点非对象`,
+            hint: `运行 "ahub sync ${name}" 恢复托管配置`,
+          });
+          continue;
+        }
+
+        const missingParts: string[] = [];
+        const permObj = isPlainObject(parsed.permissions) ? parsed.permissions : {};
+        for (const cat of PERMISSION_CATEGORIES) {
+          const expectedItems: readonly string[] = perms?.[cat] ?? [];
+          if (expectedItems.length === 0) {
+            continue;
+          }
+          const actualSet = new Set(
+            Array.isArray(permObj[cat])
+              ? permObj[cat].filter((v): v is string => typeof v === 'string')
+              : [],
+          );
+          const missing = expectedItems.filter((item: string) => !actualSet.has(item));
+          if (missing.length > 0) {
+            missingParts.push(`permissions.${cat} 缺失 ${missing.length} 项`);
+          }
+        }
+
+        if (hasHooks && hooks) {
+          const actualHooks = isPlainObject(parsed.hooks) ? parsed.hooks : {};
+          for (const [hk, hv] of Object.entries(hooks)) {
+            if (JSON.stringify(actualHooks[hk]) !== JSON.stringify(hv)) {
+              missingParts.push(`hooks.${hk} 不一致`);
+            }
+          }
+        }
+
+        if (missingParts.length > 0) {
+          issues.push({
+            level: 'warn',
+            code: 'SETTINGS_DRIFT',
+            project: name,
+            message: `项目 "${name}" 的 ${targetDesc.relativePath} 与 SoT 声明发生漂移（${missingParts.join('；')}）`,
+            hint: `运行 "ahub sync ${name}" 重新同步托管 Settings`,
+          });
+        }
+      }
+    }
+
+    const ignoreItems = resolved.ignore ?? [];
+    if (ignoreItems.length > 0) {
+      const expectedIgnoreHash = sha256(ignoreItems.join('\n').trim());
+      for (const ignoreDesc of resolveIgnoreTargetFiles(resolved)) {
+        const raw = await readTextIfExists(ignoreDesc.filePath);
+        if (raw === undefined) {
+          issues.push({
+            level: 'warn',
+            code: 'IGNORE_FILE_MISSING',
+            project: name,
+            message: `项目 "${name}" 缺少托管 Ignore 文件: ${ignoreDesc.relativePath}`,
+            hint: `运行 "ahub sync ${name}" 生成忽略规则`,
+          });
+          continue;
+        }
+        const block = extractManagedBlock(raw, IGNORE_BLOCK_START, IGNORE_BLOCK_END);
+        if (!block.found) {
+          issues.push({
+            level: 'warn',
+            code: 'IGNORE_BLOCK_MISSING',
+            project: name,
+            message: `项目 "${name}" 的 ${ignoreDesc.relativePath} 未包含 AGENTHUB 托管块`,
+            hint: `运行 "ahub sync ${name}" 注入托管忽略块`,
+          });
+          continue;
+        }
+        if (sha256(block.body.trim()) !== expectedIgnoreHash) {
+          issues.push({
+            level: 'warn',
+            code: 'IGNORE_DRIFT',
+            project: name,
+            message: `项目 "${name}" 的 ${ignoreDesc.relativePath} 托管忽略块与最新 SoT 不一致（已发生漂移）`,
+            hint: `运行 "ahub sync ${name} --force" 刷新托管忽略块`,
+          });
+        }
       }
     }
   }

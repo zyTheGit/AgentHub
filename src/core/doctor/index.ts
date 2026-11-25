@@ -12,6 +12,7 @@ import {
 } from './checks.js';
 export { type RunDoctorCiOptions, runDoctorCi } from './checks-ci.js';
 import { checkDuplicateRuleContent } from './checks-dedup.js';
+import { checkSettingsAndIgnoreDrift } from './checks-misc.js';
 import {
   CONTEXT_BYTE_ERROR_LIMIT,
   CONTEXT_BYTE_WARN_LIMIT,
@@ -119,6 +120,7 @@ export async function runDoctor(
     budgetIssues,
     isolationIssues,
     uiDocIssues,
+    settingsIgnoreIssues,
   ] = await Promise.all([
     checkSystemProjection(homeDir, paths, step1.machine, opts.userHomeDir),
     checkRuleDrift(projectsToCheck, homeDir, opts.userHomeDir),
@@ -129,6 +131,7 @@ export async function runDoctor(
     checkContextBudget(homeDir, paths, projectsToCheck, opts.userHomeDir),
     checkDomainIsolationAudit(homeDir, paths, step1.machine, projectsToCheck, opts.userHomeDir),
     checkSyncedSkillDocs(paths, projectsToCheck),
+    checkSettingsAndIgnoreDrift(homeDir, projectsToCheck),
   ]);
 
   issues.push(
@@ -141,6 +144,7 @@ export async function runDoctor(
     ...budgetIssues,
     ...isolationIssues,
     ...uiDocIssues,
+    ...settingsIgnoreIssues,
   );
 
   return buildReport(homeDir, issues);

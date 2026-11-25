@@ -11,6 +11,16 @@ export interface ManagedJsonRecord {
   readonly preserveFileWhenEmpty?: boolean;
 }
 
+export interface ManagedJsonSetRecord {
+  readonly filePath: string;
+  readonly relativePath?: string;
+  /** 点分 JSON 路径，如 "permissions.allow" | "permissions.ask" | "permissions.deny" */
+  readonly jsonPath: string;
+  /** 本次由 AgentHub 注入的托管元素集合 */
+  readonly items: string[];
+  readonly preserveFileWhenEmpty?: boolean;
+}
+
 export interface ManagedBlockRecord {
   readonly filePath: string;
   readonly relativePath?: string;
@@ -36,6 +46,8 @@ export interface ManagedManifest {
   readonly skillLinks: string[];
   /** 本次同步在共享 JSON 中写入的托管键 */
   readonly managedJsonKeys: ManagedJsonRecord[];
+  /** 本次同步在共享 JSON 数组路径中注入的托管元素集合（如 permissions.allow） */
+  readonly managedJsonSets?: ManagedJsonSetRecord[];
 }
 
 export interface StaleJsonKeyDiff {
@@ -45,12 +57,20 @@ export interface StaleJsonKeyDiff {
   readonly preserveFileWhenEmpty: boolean;
 }
 
+export interface StaleJsonSetDiff {
+  readonly filePath: string;
+  readonly jsonPath: string;
+  readonly items: string[];
+  readonly preserveFileWhenEmpty: boolean;
+}
+
 export interface ManifestDiff {
   readonly staleFiles: string[];
   readonly staleBlocks: ManagedBlockRecord[];
   readonly stalePluginDirs: string[];
   readonly staleSkillLinks: string[];
   readonly staleJsonKeys: StaleJsonKeyDiff[];
+  readonly staleJsonSets: StaleJsonSetDiff[];
 }
 
 export interface BuildManifestInput {
@@ -98,6 +118,7 @@ export async function loadManifest(manifestPath: string): Promise<ManagedManifes
         pluginDirs: Array.isArray(parsed.pluginDirs) ? parsed.pluginDirs : [],
         skillLinks: Array.isArray(parsed.skillLinks) ? parsed.skillLinks : [],
         managedJsonKeys: Array.isArray(parsed.managedJsonKeys) ? parsed.managedJsonKeys : [],
+        managedJsonSets: Array.isArray(parsed.managedJsonSets) ? parsed.managedJsonSets : [],
       };
     }
   } catch {
@@ -148,24 +169,47 @@ export function buildManifestFromProjection(input: BuildManifestInput): ManagedM
   const managedFileList: string[] = [];
   const blockMap = new Map<string, ManagedBlockRecord>();
   const jsonKeyMap = new Map<string, ManagedJsonRecord>();
+  const jsonSetMap = new Map<string, ManagedJsonSetRecord>();
 
   for (const file of input.projectedFiles) {
     const key = pathIdentityKey(file.filePath);
-    if (file.managedJson) {
-      const composite = `${key}::${file.managedJson.rootKey}`;
+    const jsonKeyMetas = [
+      ...(file.managedJson ? [file.managedJson] : []),
+      ...(file.managedJsonList ?? []),
+    ];
+    for (const meta of jsonKeyMetas) {
+      const composite = `${key}::${meta.rootKey}`;
       const existing = jsonKeyMap.get(composite);
-      const mergedKeys = Array.from(
-        new Set([...(existing?.keys ?? []), ...file.managedJson.keys]),
-      ).sort((a, b) => a.localeCompare(b));
+      const mergedKeys = Array.from(new Set([...(existing?.keys ?? []), ...meta.keys])).sort((a, b) =>
+        a.localeCompare(b),
+      );
       jsonKeyMap.set(composite, {
         filePath: file.filePath,
         ...(file.relativePath ? { relativePath: file.relativePath } : {}),
-        rootKey: file.managedJson.rootKey,
+        rootKey: meta.rootKey,
         keys: mergedKeys,
         preserveFileWhenEmpty:
-          Boolean(existing?.preserveFileWhenEmpty) ||
-          Boolean(file.managedJson.preserveFileWhenEmpty),
+          Boolean(existing?.preserveFileWhenEmpty) || Boolean(meta.preserveFileWhenEmpty),
       });
+    }
+
+    for (const setMeta of file.managedJsonSets ?? []) {
+      const composite = `${key}::${setMeta.jsonPath}`;
+      const existing = jsonSetMap.get(composite);
+      const mergedItems = Array.from(
+        new Set([...(existing?.items ?? []), ...setMeta.items]),
+      ).sort((a, b) => a.localeCompare(b));
+      jsonSetMap.set(composite, {
+        filePath: file.filePath,
+        ...(file.relativePath ? { relativePath: file.relativePath } : {}),
+        jsonPath: setMeta.jsonPath,
+        items: mergedItems,
+        preserveFileWhenEmpty:
+          Boolean(existing?.preserveFileWhenEmpty) || Boolean(setMeta.preserveFileWhenEmpty),
+      });
+    }
+
+    if (jsonKeyMetas.length > 0 || (file.managedJsonSets?.length ?? 0) > 0) {
       continue;
     }
 
@@ -201,6 +245,9 @@ export function buildManifestFromProjection(input: BuildManifestInput): ManagedM
     managedJsonKeys: Array.from(jsonKeyMap.values()).sort(
       (a, b) => a.filePath.localeCompare(b.filePath) || a.rootKey.localeCompare(b.rootKey),
     ),
+    managedJsonSets: Array.from(jsonSetMap.values()).sort(
+      (a, b) => a.filePath.localeCompare(b.filePath) || a.jsonPath.localeCompare(b.jsonPath),
+    ),
   };
 }
 
@@ -216,6 +263,7 @@ export function diffManifest(
       stalePluginDirs: [],
       staleSkillLinks: [],
       staleJsonKeys: [],
+      staleJsonSets: [],
     };
   }
 
@@ -256,11 +304,33 @@ export function diffManifest(
     }
   }
 
+  const nextJsonSetLookup = new Map<string, Set<string>>();
+  for (const rec of next.managedJsonSets ?? []) {
+    const composite = `${pathIdentityKey(rec.filePath)}::${rec.jsonPath}`;
+    nextJsonSetLookup.set(composite, new Set(rec.items));
+  }
+
+  const staleJsonSets: StaleJsonSetDiff[] = [];
+  for (const prevRec of prev.managedJsonSets ?? []) {
+    const composite = `${pathIdentityKey(prevRec.filePath)}::${prevRec.jsonPath}`;
+    const nextItems = nextJsonSetLookup.get(composite);
+    const removed = prevRec.items.filter((item) => !nextItems?.has(item));
+    if (removed.length > 0) {
+      staleJsonSets.push({
+        filePath: prevRec.filePath,
+        jsonPath: prevRec.jsonPath,
+        items: removed,
+        preserveFileWhenEmpty: Boolean(prevRec.preserveFileWhenEmpty),
+      });
+    }
+  }
+
   return {
     staleFiles,
     staleBlocks,
     stalePluginDirs,
     staleSkillLinks,
     staleJsonKeys,
+    staleJsonSets,
   };
 }
