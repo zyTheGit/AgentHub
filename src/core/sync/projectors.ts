@@ -8,6 +8,7 @@ import type {
   ResolvedSystemConfig,
   RuleSegment,
 } from '../sot/resolver.js';
+import { formatScopedRuleContent } from './scoped-formatters.js';
 import { createTargetRegistry, type TargetRegistry } from './target-registry.js';
 import type { ProjectedFile, SyncNotice } from './types.js';
 
@@ -95,18 +96,6 @@ export function buildAgyGlobalPluginManifest(pluginId = 'agenthub-global'): stri
   )}\n`;
 }
 
-function formatRuleFileContent(seg: RuleSegment): string {
-  const marker = `<!-- Source: ${seg.layer}:${seg.source}/${seg.name} -->`;
-  const raw = seg.rawContent ?? seg.content;
-  const fmMatch = /^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/.exec(raw);
-  if (fmMatch) {
-    const fm = fmMatch[0].trimEnd();
-    const rest = raw.slice(fmMatch[0].length).replace(/^\n+/, '');
-    return `${fm}\n\n${marker}\n\n${rest}\n`;
-  }
-  return `${marker}\n\n${seg.content}\n`;
-}
-
 function buildTraeProjectRulesBody(
   resolved: ResolvedProjectConfig,
   ruleFileNames: string[],
@@ -174,6 +163,7 @@ function pushModularRules(
   relDir: string,
   segments: readonly RuleSegment[],
   ext = '.md',
+  extendsFrom?: TargetId,
 ): string[] {
   const fileNames: string[] = [];
   const cleanDir = relDir.replaceAll('\\', '/').replace(/\/+$/, '');
@@ -189,7 +179,7 @@ function pushModularRules(
       filePath: path.join(projectPath, relativePath),
       relativePath,
       strategy: 'overwrite',
-      content: formatRuleFileContent(seg),
+      content: formatScopedRuleContent(target, seg, extendsFrom),
       target,
       kind: 'rule',
     });
@@ -301,6 +291,7 @@ export function planProjectProjections(
             rules.scopedDir,
             scopedSegments,
             rules.scopedExt ?? '.md',
+            desc.extendsFrom,
           );
         }
         break;
@@ -326,6 +317,7 @@ export function planProjectProjections(
             rules.scopedDir,
             scopedSegments,
             rules.scopedExt ?? '.md',
+            desc.extendsFrom,
           );
         }
         break;
@@ -341,6 +333,7 @@ export function planProjectProjections(
               rules.scopedDir,
               resolved.ruleSegments,
               rules.scopedExt ?? '.md',
+              desc.extendsFrom,
             )
           : [];
         if (rules.singleFile) {
@@ -366,6 +359,7 @@ export function planProjectProjections(
             rules.scopedDir,
             resolved.ruleSegments,
             rules.scopedExt ?? '.md',
+            desc.extendsFrom,
           );
         }
         break;

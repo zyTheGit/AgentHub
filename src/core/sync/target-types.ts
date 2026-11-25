@@ -10,8 +10,22 @@ import type {
   TargetId,
 } from '../../schema/index.js';
 
-/** 内置 7 大 AI 客户端标识 */
-export type BuiltinTargetId = 'claude' | 'codex' | 'pi' | 'agy' | 'qoder' | 'qoder-cn' | 'trae';
+/** 内置 14 大 AI 客户端标识 */
+export type BuiltinTargetId =
+  | 'agy'
+  | 'qoder'
+  | 'qoder-cn'
+  | 'claude'
+  | 'codex'
+  | 'pi'
+  | 'trae'
+  | 'cursor'
+  | 'copilot'
+  | 'windsurf'
+  | 'cline'
+  | 'roo'
+  | 'gemini'
+  | 'opencode';
 
 /** 规则激活模式：always 常驻注入 AGENTS.md；scoped 条件触发写入模块化 rules/ 目录 */
 export type RuleActivation = 'always' | 'scoped';

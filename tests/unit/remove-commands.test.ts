@@ -154,12 +154,12 @@ describe('remove commands & cleanup', () => {
     await writeFile(
       path.join(hubHome, 'custom-targets.yaml'),
       stringifyYaml({
+        version: 1,
         targets: {
-          cursor: {
-            description: 'Cursor IDE',
-            rules: { single_file: '.cursorrules', dir: '.cursor/rules', ext: '.mdc' },
-            mcp: { path: '.cursor/mcp.json', format: 'json_mcp_servers' },
-            skills_dir: '.cursor/skills',
+          'my-cursor': {
+            extends: 'cursor',
+            home_root: '~/.my-cursor',
+            description: 'Custom Cursor Variant',
           },
         },
       }),
@@ -214,7 +214,7 @@ describe('remove commands & cleanup', () => {
         name: 'demo-app',
         hub: 'default',
         profile: 'default',
-        targets: ['claude', 'codex', 'pi', 'qoder', 'trae', 'cursor'],
+        targets: ['claude', 'codex', 'pi', 'qoder', 'trae', 'cursor', 'gemini'],
         git_exclude: true,
       }),
       'utf8',
@@ -223,7 +223,7 @@ describe('remove commands & cleanup', () => {
     await syncProject(hubHome, 'demo-app');
     const fpPath = path.join(paths.stateDir, 'fingerprints', 'demo-app.json');
     expect(await exists(fpPath)).toBe(true);
-    expect(await exists(path.join(projectDir, '.cursorrules'))).toBe(true);
+    expect(await exists(path.join(projectDir, 'GEMINI.md'))).toBe(true);
     expect(await exists(path.join(projectDir, '.cursor', 'mcp.json'))).toBe(true);
     expect(await exists(path.join(projectDir, '.qoder', 'settings.local.json'))).toBe(true);
     expect(await exists(path.join(projectDir, '.trae', 'mcp.json'))).toBe(true);
@@ -274,7 +274,7 @@ describe('remove commands & cleanup', () => {
     expect(await exists(path.join(projectDir, '.qoder'))).toBe(false);
     expect(await exists(path.join(projectDir, '.trae'))).toBe(false);
     expect(await exists(path.join(projectDir, '.cursor'))).toBe(false);
-    expect(await exists(path.join(projectDir, '.cursorrules'))).toBe(false);
+    expect(await exists(path.join(projectDir, 'GEMINI.md'))).toBe(false);
     expect(await exists(path.join(projectDir, 'CLAUDE.md'))).toBe(false);
 
     // Hub SoT 资产保持完好
@@ -293,18 +293,6 @@ describe('remove commands & cleanup', () => {
       JSON.stringify({ name: 'path-target-app', devDependencies: { typescript: '^5.9.0' } }),
       'utf8',
     );
-    await writeFile(
-      path.join(hubHome, 'custom-targets.yaml'),
-      stringifyYaml({
-        targets: {
-          windsurf: {
-            rules: { single_file: '.windsurfrules' },
-          },
-        },
-      }),
-      'utf8',
-    );
-
     await addProject(hubHome, {
       path: projectDir,
       name: 'custom-logical-name',
@@ -318,19 +306,19 @@ describe('remove commands & cleanup', () => {
         name: 'custom-logical-name',
         hub: 'default',
         profile: 'default',
-        targets: ['claude', 'windsurf'],
+        targets: ['claude', 'gemini'],
       }),
       'utf8',
     );
 
     await syncProject(hubHome, 'custom-logical-name');
-    expect(await exists(path.join(projectDir, '.windsurfrules'))).toBe(true);
+    expect(await exists(path.join(projectDir, 'GEMINI.md'))).toBe(true);
 
     await runCli(['node', 'ahub', '--home', hubHome, 'detach', projectDir]);
 
     const machineAfter = await loadMachineConfig(paths.machineConfigPath);
     expect(machineAfter.projects['custom-logical-name']).toBeUndefined();
-    expect(await exists(path.join(projectDir, '.windsurfrules'))).toBe(false);
+    expect(await exists(path.join(projectDir, 'GEMINI.md'))).toBe(false);
     expect(
       await exists(path.join(paths.stateDir, 'fingerprints', 'custom-logical-name.json')),
     ).toBe(false);
