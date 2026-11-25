@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "scope": "project",
+  "projectName": "AgentHub",
+  "projectPath": "C:/zy/project_other/ai-projects/AgentHub",
+  "updatedAt": "2026-11-25T07:12:11.920Z",
+  "managedFiles": [],
+  "managedBlocks": [
+    {
+      "filePath": "C:\\zy\\project_other\\ai-projects\\AgentHub\\AGENTS.md",
+      "relativePath": "AGENTS.md",
+      "hash": "eb22a0a9376a46239976f46948803b34fa74e4abc937b9cf7fdd771f42def51d"
+    },
+    {
+      "filePath": "C:\\zy\\project_other\\ai-projects\\AgentHub\\CLAUDE.md",
+      "relativePath": "CLAUDE.md",
+      "hash": "918b1c90559355ef78f33fdf3562f2b021ef8bdfd8a5c8415e5decd44934de55"
+    }
+  ],
+  "pluginDirs": [],
+  "skillLinks": [],
+  "managedJsonKeys": [],
+  "managedJsonSets": []
+}

@@ -1,6 +1,6 @@
 {
   "name": "@zythegit/agent-hub",
-  "version": "0.2.4",
+  "version": "1.0.0",
   "description": "AgentHub — cross-machine agent synchronization and projection hub",
   "type": "module",
   "main": "dist/ahub.js",

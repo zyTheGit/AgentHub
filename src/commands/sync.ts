@@ -145,7 +145,12 @@ export function registerSyncCommand(program: Command): void {
 
       const shouldUseLocal =
         Boolean(options.local) ||
-        (!project && !options.all && !isSystemOnly && !isProjectsOnly && (await hasRepoLocalConfig(process.cwd())));
+        (!globalOpts.home &&
+          !project &&
+          !options.all &&
+          !isSystemOnly &&
+          !isProjectsOnly &&
+          (await hasRepoLocalConfig(process.cwd())));
 
       if (shouldUseLocal) {
         const targetDir =
