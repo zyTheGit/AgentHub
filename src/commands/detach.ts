@@ -89,7 +89,7 @@ async function detachSingleProject(
       throw new AgentHubError(
         'PROJECT_NOT_FOUND',
         `项目 "${projectName}" 未在 machine.local.yaml 中注册`,
-        EXIT_CODES.NOT_FOUND,
+        EXIT_CODES.ERROR,
       );
     }
 

@@ -313,9 +313,9 @@ go 1.23
     expect(extractManagedBlock(webExclude, '# BEGIN AGENTHUB', '# END AGENTHUB').found).toBe(true);
     expect(webExclude).toContain('AGENTS.md');
 
-    // 验证 TS 个人项目包含晋升后的规则，且未重复内联系统级 [global] 规则
+    // 验证 TS 个人项目包含 overlay 规则，且未重复内联系统级 [global] 规则
     const tsAgentsMd = await readFile(path.join(tsProjectDir, 'AGENTS.md'), 'utf8');
-    expect(tsAgentsMd).toContain('TS 严格类型检查规范');
+    expect(tsAgentsMd).toContain('personal-ts-app 项目覆盖规则');
     expect(tsAgentsMd).not.toContain('## [global]');
     expect(
       await exists(path.join(tsProjectDir, '.claude', 'skills', 'ts-helper', 'SKILL.md')),

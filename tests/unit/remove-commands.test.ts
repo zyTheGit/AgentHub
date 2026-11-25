@@ -447,7 +447,7 @@ describe('remove commands & cleanup', () => {
     );
 
     await addProject(hubHome, { path: personalProjDir, hub: 'personal', profile: 'personal-dev' });
-    await addProject(hubHome, { path: companyProjDir, hub: 'company' });
+    await addProject(hubHome, { path: companyProjDir, hub: 'company', profile: 'company-web-app' });
 
     // 用户手写的全局 MCP 与手工全局 Skill
     const geminiMcpPath = path.join(fakeUserHome, '.gemini', 'config', 'mcp_config.json');
