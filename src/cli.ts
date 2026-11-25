@@ -1,4 +1,5 @@
 import { Command, CommanderError } from 'commander';
+import { registerAdoptCommand } from './commands/adopt.js';
 import { registerDetachCommand } from './commands/detach.js';
 import { registerDiffCommand } from './commands/diff.js';
 import { registerDoctorCommand } from './commands/doctor.js';
@@ -23,6 +24,7 @@ export function buildCli(): Command {
       `
 常用命令速查:
   ahub init [--global]             初始化项目 .agenthub/ 或 Global Home 中心库
+  ahub adopt [dir]                 从手写配置或 .ruler/.rulesync 无损收编 (别名: import)
   ahub sync --all                  一键全项目、全端规则与技能同步 (日常最高频, 简写: -a)
   ahub sync <项目名>               仅同步指定的一个项目 (别名: ahub s)
   ahub diff [项目名]               内存预览同步变更的 Unified Diff（零写盘）
@@ -52,6 +54,7 @@ export function buildCli(): Command {
 
   // 注册各功能子模块
   registerInitCommand(program);
+  registerAdoptCommand(program);
   registerHubCommands(program);
   registerProjectCommands(program);
   registerDetachCommand(program);

@@ -28,6 +28,7 @@ import {
 import { CODEX_MCP_START, planProjectMcpProjections, removeManagedJsonKeys } from './mcp-matrix.js';
 import { planProjectProjections } from './projectors.js';
 import { linkSkills, removeManagedSkillTarget, type SkillLinkResult } from './skill-linker.js';
+import { captureSyncBeforeState } from './sync-helpers.js';
 import {
   applyManifestDiffCleanup,
   type CleanupSnapshot,
@@ -246,6 +247,16 @@ export async function syncLocalProject(
     const changedWrites = prepared.filter((w) => w.changed);
     const skillResults: SkillLinkResult[] = [];
     let removedStaleItems = [];
+
+    if (opts.recorder) {
+      await captureSyncBeforeState(opts.recorder, {
+        remainingDiff,
+        changedWrites,
+        plannedSkillLinks,
+        manifestPath: localPaths.manifestPath,
+        fingerprintPath: localPaths.fingerprintsPath,
+      });
+    }
 
     try {
       removedStaleItems = await applyManifestDiffCleanup(remainingDiff, {

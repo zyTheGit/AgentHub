@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { Command } from 'commander';
 import { resolveHubHome } from '../core/sot/index.js';
 import { listSnapshots, revertSnapshot } from '../core/sync/index.js';
@@ -5,6 +6,18 @@ import { listSnapshots, revertSnapshot } from '../core/sync/index.js';
 interface RevertCliOptions {
   readonly list?: boolean;
   readonly force?: boolean;
+}
+
+async function resolveRevertHome(explicitHome?: string): Promise<string> {
+  if (explicitHome) {
+    return resolveHubHome(explicitHome);
+  }
+  const localConfigDir = path.join(process.cwd(), '.agenthub');
+  const localSnaps = await listSnapshots(localConfigDir);
+  if (localSnaps.length > 0) {
+    return localConfigDir;
+  }
+  return resolveHubHome(undefined);
 }
 
 export function registerRevertCommand(program: Command): void {
@@ -15,7 +28,7 @@ export function registerRevertCommand(program: Command): void {
     .option('-f, --force', '忽略事务后的外部修改冲突并强制恢复')
     .action(async (txId: string | undefined, options: RevertCliOptions, cmd: Command) => {
       const globalOpts = cmd.optsWithGlobals() as { home?: string };
-      const homeDir = await resolveHubHome(globalOpts.home);
+      const homeDir = await resolveRevertHome(globalOpts.home);
 
       if (options.list) {
         const snapshots = await listSnapshots(homeDir);
