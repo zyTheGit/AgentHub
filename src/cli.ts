@@ -1,9 +1,11 @@
 import { Command, CommanderError } from 'commander';
 import { registerDetachCommand } from './commands/detach.js';
+import { registerDiffCommand } from './commands/diff.js';
 import { registerDoctorCommand } from './commands/doctor.js';
 import { registerHubCommands } from './commands/hub.js';
 import { registerInitCommand } from './commands/init.js';
 import { registerProjectCommands } from './commands/project.js';
+import { registerRevertCommand } from './commands/revert.js';
 import { registerSyncCommand } from './commands/sync.js';
 import { VERSION } from './version.js';
 
@@ -23,6 +25,8 @@ export function buildCli(): Command {
   ahub init [--global]             初始化项目 .agenthub/ 或 Global Home 中心库
   ahub sync --all                  一键全项目、全端规则与技能同步 (日常最高频, 简写: -a)
   ahub sync <项目名>               仅同步指定的一个项目 (别名: ahub s)
+  ahub diff [项目名]               内存预览同步变更的 Unified Diff（零写盘）
+  ahub revert [--list]             列出或字节级回滚最近事务快照
   ahub doctor                      全项目健康体检、3-gram 去重与隔离门禁 (别名: ahub d)
   ahub project list                列出已纳管的所有项目 (别名: ls)
   ahub project add <项目路径>      纳管新项目并绑定配置库与 Profile
@@ -51,6 +55,8 @@ export function buildCli(): Command {
   registerHubCommands(program);
   registerProjectCommands(program);
   registerDetachCommand(program);
+  registerDiffCommand(program);
+  registerRevertCommand(program);
   registerSyncCommand(program);
   registerDoctorCommand(program);
 

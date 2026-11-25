@@ -2,16 +2,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathIdentityKey, readTextIfExists, writeTextAtomic } from '../../infra/fsutil.js';
 import { withDirLock } from '../../infra/lock.js';
-import type { SkillLinkMode, TargetId } from '../../schema/index.js';
-import { AgentHubError, EXIT_CODES } from '../errors.js';
 import { getHubPaths } from '../sot/home.js';
 import { discoverHubs, loadCustomTargets, loadMachineConfig } from '../sot/loader.js';
-import {
-  type ResolvedProjectConfig,
-  type ResolvedSkillRef,
-  resolveProject,
-  resolveSystem,
-} from '../sot/resolver.js';
+import { resolveProject, resolveSystem } from '../sot/resolver.js';
+import { collectPlannedDiffs } from './diff-renderer.js';
 import { upsertGitExclude } from './exclude.js';
 import {
   buildManifestFromProjection,
@@ -29,12 +23,21 @@ import {
   splitManifestDiffForFoldedSets,
 } from './settings-merger.js';
 import { linkSkills, type SkillLinkResult } from './skill-linker.js';
+import { SnapshotRecorder } from './snapshot.js';
 import {
   applyManifestDiffCleanup,
   type CleanupSnapshot,
   rollbackCleanupSnapshots,
 } from './stale-cleaner.js';
 import { collectExcludeEntries } from './sync-helpers.js';
+import {
+  assertIsolatedWritesInsideProject,
+  captureSyncBeforeState,
+  collectExcludeEntries,
+  collectProjectSkillPlans,
+  type ProjectSkillDirectoryPlan,
+  resolveTargetSkillLinkMode,
+} from './sync-helpers.js';
 import {
   detectSystemDrift,
   evaluateRuleBudgets,
@@ -47,93 +50,15 @@ import {
   syncGlobal,
   syncSystem,
 } from './system-sync.js';
-import {
-  createTargetRegistry,
-  resolveProjectMcpRelPath,
-  type TargetDescriptor,
-  type TargetRegistry,
-} from './target-registry.js';
+import { createTargetRegistry, resolveProjectMcpRelPath } from './target-registry.js';
 import type { ProjectedFile, SyncNotice, SyncOptions, SyncReport } from './types.js';
 
-export { syncGlobal, syncSystem };
+export { type ProjectSkillDirectoryPlan, resolveTargetSkillLinkMode, syncGlobal, syncSystem };
 export type { SyncOptions, SyncReport };
 
 export interface SyncAllResult {
   readonly systemReport: SyncReport;
   readonly projectReports: SyncReport[];
-}
-
-function isInsideDir(candidatePath: string, rootDir: string): boolean {
-  const rootKey = pathIdentityKey(rootDir).replace(/\/+$/, '');
-  const candKey = pathIdentityKey(candidatePath).replace(/\/+$/, '');
-  return candKey === rootKey || candKey.startsWith(`${rootKey}/`);
-}
-
-function assertIsolatedWritesInsideProject(
-  candidatePath: string,
-  projectPath: string,
-  isolated: boolean,
-  label: string,
-): void {
-  if (isolated && !isInsideDir(candidatePath, projectPath)) {
-    throw new AgentHubError('ISOLATION_VIOLATION', `域隔离阻断：受控隔离项目禁止向项目目录外写入 ${label} (${candidatePath} 不在 ${projectPath} 内)`, EXIT_CODES.ERROR);
-  }
-}
-
-export interface ProjectSkillDirectoryPlan {
-  readonly dir: string;
-  readonly mode: SkillLinkMode;
-}
-
-export function resolveTargetSkillLinkMode(
-  desc: TargetDescriptor,
-  resolved: ResolvedProjectConfig,
-): SkillLinkMode {
-  return (
-    resolved.targetOverrides?.[desc.id]?.skill_link_mode ??
-    resolved.explicitProjectSkillLinkMode ??
-    desc.project.skillLinkMode ??
-    resolved.skillLinkMode
-  );
-}
-
-function collectProjectSkillPlans(
-  projectPath: string,
-  targets: readonly TargetId[],
-  registry: TargetRegistry,
-  isolated: boolean,
-  resolved: ResolvedProjectConfig,
-): ProjectSkillDirectoryPlan[] {
-  const plans: ProjectSkillDirectoryPlan[] = [];
-  const planByDir = new Map<string, ProjectSkillDirectoryPlan>();
-  for (const desc of registry.resolveMany(targets)) {
-    if (!desc.project.skillsDir) {
-      continue;
-    }
-    const absDir = path.join(projectPath, desc.project.skillsDir);
-    assertIsolatedWritesInsideProject(
-      absDir,
-      projectPath,
-      isolated,
-      `Skills 目录 (${desc.project.skillsDir})`,
-    );
-    const key = pathIdentityKey(absDir);
-    const mode = resolveTargetSkillLinkMode(desc, resolved);
-    const existing = planByDir.get(key);
-    if (!existing) {
-      const plan: ProjectSkillDirectoryPlan = { dir: absDir, mode };
-      planByDir.set(key, plan);
-      plans.push(plan);
-    } else if (existing.mode !== 'copy' && mode === 'copy') {
-      const upgraded: ProjectSkillDirectoryPlan = { dir: absDir, mode: 'copy' };
-      planByDir.set(key, upgraded);
-      const idx = plans.findIndex((p) => pathIdentityKey(p.dir) === key);
-      if (idx >= 0) {
-        plans[idx] = upgraded;
-      }
-    }
-  }
-  return plans;
 }
 
 async function executeSyncProject(
@@ -143,7 +68,7 @@ async function executeSyncProject(
   checkSystemDrift: boolean,
 ): Promise<SyncReport> {
   const startedAt = Date.now();
-  const dryRun = opts.dryRun ?? false;
+  const dryRun = (opts.dryRun ?? false) || (opts.diff ?? false);
   const force = opts.force ?? false;
   const globalOnly = opts.globalOnly ?? false;
   const userHome = opts.userHomeDir ?? os.homedir();
@@ -318,6 +243,7 @@ async function executeSyncProject(
       }
     }
 
+    const diffs = opts.diff ? await collectPlannedDiffs(prepared) : undefined;
     return {
       scope: 'project',
       projectName: resolved.projectName,
@@ -335,12 +261,27 @@ async function executeSyncProject(
       agyPluginGuides: mcpPlan.agyPluginGuides,
       budget,
       ...(systemDriftDetected !== undefined ? { systemDriftDetected } : {}),
+      ...(diffs !== undefined ? { diffs } : {}),
     };
   }
 
   const snapshots: CleanupSnapshot[] = [];
   const changedWrites = prepared.filter((w) => w.changed);
   const excludePath = path.join(resolved.projectPath, '.git', 'info', 'exclude');
+  const recorder =
+    opts.recorder ??
+    new SnapshotRecorder(homeDir, 'sync-project', {
+      scope: 'project',
+      projectName: resolved.projectName,
+    });
+  await captureSyncBeforeState(recorder, {
+    remainingDiff,
+    changedWrites,
+    plannedSkillLinks,
+    manifestPath,
+    fingerprintPath,
+    ...(!globalOnly && resolved.gitExclude ? { excludePath } : {}),
+  });
   let excludeUpdated = false;
   const skillResults: SkillLinkResult[] = [];
   let removedStaleItems = [];
@@ -404,6 +345,9 @@ async function executeSyncProject(
     }
     await writeTextAtomic(fingerprintPath, `${JSON.stringify(nextFingerprints, null, 2)}\n`);
     await saveManifest(manifestPath, nextManifest);
+    if (!opts.recorder) {
+      await recorder.commitIfChanged();
+    }
   } catch (err) {
     await rollbackCleanupSnapshots(snapshots);
     throw err;
@@ -435,7 +379,7 @@ export async function syncProject(
   projectName: string,
   opts: SyncOptions = {},
 ): Promise<SyncReport> {
-  if (opts.dryRun) {
+  if (opts.dryRun || opts.diff) {
     return executeSyncProject(homeDir, projectName, opts, true);
   }
   const paths = getHubPaths(homeDir);
@@ -449,15 +393,23 @@ export async function syncAllProjects(
   opts: SyncOptions = {},
 ): Promise<SyncReport[]> {
   const paths = getHubPaths(homeDir);
+  const isDry = Boolean(opts.dryRun || opts.diff);
   const run = async (): Promise<SyncReport[]> => {
     const machine = await loadMachineConfig(paths.machineConfigPath);
+    const recorder = isDry
+      ? undefined
+      : (opts.recorder ?? new SnapshotRecorder(homeDir, 'sync-project', { scope: 'project' }));
+    const innerOpts = recorder ? { ...opts, recorder } : opts;
     const reports: SyncReport[] = [];
     for (const projectName of Object.keys(machine.projects).sort((a, b) => a.localeCompare(b))) {
-      reports.push(await executeSyncProject(homeDir, projectName, opts, false));
+      reports.push(await executeSyncProject(homeDir, projectName, innerOpts, false));
+    }
+    if (recorder && !opts.recorder) {
+      await recorder.commitIfChanged();
     }
     return reports;
   };
-  if (opts.dryRun) {
+  if (isDry) {
     return run();
   }
   const lockDir = path.join(paths.stateDir, 'sync.lock');
@@ -470,16 +422,24 @@ export async function syncSystemAndAllProjects(
   opts: SyncOptions = {},
 ): Promise<SyncAllResult> {
   const paths = getHubPaths(homeDir);
+  const isDry = Boolean(opts.dryRun || opts.diff);
   const run = async (): Promise<SyncAllResult> => {
-    const systemReport = await executeSyncSystem(homeDir, opts);
+    const recorder = isDry
+      ? undefined
+      : (opts.recorder ?? new SnapshotRecorder(homeDir, 'sync', { scope: 'mixed' }));
+    const innerOpts = recorder ? { ...opts, recorder } : opts;
+    const systemReport = await executeSyncSystem(homeDir, innerOpts);
     const machine = await loadMachineConfig(paths.machineConfigPath);
     const projectReports: SyncReport[] = [];
     for (const projectName of Object.keys(machine.projects).sort((a, b) => a.localeCompare(b))) {
-      projectReports.push(await executeSyncProject(homeDir, projectName, opts, false));
+      projectReports.push(await executeSyncProject(homeDir, projectName, innerOpts, false));
+    }
+    if (recorder && !opts.recorder) {
+      await recorder.commitIfChanged();
     }
     return { systemReport, projectReports };
   };
-  if (opts.dryRun) {
+  if (isDry) {
     return run();
   }
   const lockDir = path.join(paths.stateDir, 'sync.lock');

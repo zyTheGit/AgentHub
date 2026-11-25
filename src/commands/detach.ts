@@ -15,6 +15,7 @@ import {
   resolveHubHome,
 } from '../core/sot/index.js';
 import {
+  captureProjectDetachBefore,
   cleanGlobalProjections,
   cleanLocalProjections,
   cleanProjectProjections,
@@ -22,6 +23,7 @@ import {
   type HubRemoveTarget,
   type ProjectCleanContext,
   removeHub,
+  SnapshotRecorder,
 } from '../core/sync/index.js';
 import { type HubId, HubIdSchema, type TargetId } from '../schema/index.js';
 
@@ -159,6 +161,12 @@ async function detachSingleProject(
     // 项目不存在或配置损坏时交由后续 removeProject 抛出统一错误
   }
 
+  const paths = getHubPaths(homeDir);
+  const preMachine = await loadMachineConfig(paths.machineConfigPath).catch(() => undefined);
+  const preProjectPath = preMachine?.projects[projectName]?.path;
+  const recorder = new SnapshotRecorder(homeDir, 'detach', { scope: 'project', projectName });
+  await captureProjectDetachBefore(recorder, homeDir, projectName, preProjectPath);
+
   const removed = await removeProject(homeDir, projectName, { purgeOverlay });
   console.log(`✔ 成功从 machine.yaml 解绑项目: ${removed.name}`);
   console.log(`  原路径: ${removed.binding.path}`);
@@ -185,6 +193,7 @@ async function detachSingleProject(
       console.log('  * 已移除 .git/info/exclude 中的 AGENTHUB 托管块');
     }
   }
+  await recorder.commitIfChanged();
 
   if (removed.overlayPurged) {
     console.log(`  * 已同步清理 Hub 内 overlays/${removed.name}/ 覆盖层目录`);
@@ -204,6 +213,15 @@ async function detachIsolatedHub(homeDir: string, hubId: HubId, dryRun: boolean)
   const targetProjects = Object.entries(machine.projects)
     .filter(([, binding]) => binding.hub === hubId)
     .sort(([a], [b]) => a.localeCompare(b));
+
+  const recorder = dryRun
+    ? undefined
+    : new SnapshotRecorder(homeDir, 'detach', { scope: 'mixed' });
+  if (recorder) {
+    for (const [projName, binding] of targetProjects) {
+      await captureProjectDetachBefore(recorder, homeDir, projName, binding.path);
+    }
+  }
 
   const projectCleanSummary: Array<{
     name: string;
@@ -279,6 +297,9 @@ async function detachIsolatedHub(homeDir: string, hubId: HubId, dryRun: boolean)
   });
 
   const detachRes = await detachNamedHub(homeDir, hubId, { dryRun });
+  if (recorder) {
+    await recorder.commitIfChanged();
+  }
 
   const modePrefix = dryRun ? '[Dry-Run] ' : '';
   console.log(

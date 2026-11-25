@@ -8,6 +8,14 @@ export {
 } from './cleaner.js';
 export { cleanLocalProjections, syncLocalProject } from './local-sync.js';
 export {
+  type ComputeUnifiedDiffOptions,
+  collectPlannedDiffs,
+  computeUnifiedDiff,
+  type ExtraDiffPair,
+  type FileDiffEntry,
+  renderUnifiedDiffColored,
+} from './diff-renderer.js';
+export {
   type SyncAllResult,
   type SyncOptions,
   type SyncReport,
@@ -74,6 +82,20 @@ export {
   type SkillLinkOptions,
   type SkillLinkResult,
 } from './skill-linker.js';
+export {
+  captureProjectDetachBefore,
+  getSnapshotsDir,
+  listSnapshots,
+  MAX_SNAPSHOTS,
+  type RevertResult,
+  revertSnapshot,
+  type SnapshotFileEntry,
+  type SnapshotManifestBackup,
+  type SnapshotMetadata,
+  type SnapshotOperation,
+  SnapshotRecorder,
+  type SnapshotSummary,
+} from './snapshot.js';
 export {
   type ApplyManifestDiffOptions,
   applyManifestDiffCleanup,

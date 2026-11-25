@@ -13,6 +13,7 @@ import {
   loadMachineConfig,
 } from '../sot/loader.js';
 import { hubDirOf, type ResolvedSystemConfig, resolveSystem } from '../sot/resolver.js';
+import { collectPlannedDiffs } from './diff-renderer.js';
 import {
   buildManifestFromProjection,
   diffManifest,
@@ -27,12 +28,14 @@ import {
   hasSubagentFrontmatter,
 } from './projectors.js';
 import { linkSkills, type SkillLinkResult } from './skill-linker.js';
+import { SnapshotRecorder } from './snapshot.js';
 import {
   applyManifestDiffCleanup,
   type CleanupSnapshot,
   rollbackCleanupSnapshots,
 } from './stale-cleaner.js';
 import {
+  captureSyncBeforeState,
   evaluateRuleBudgets,
   loadFingerprints,
   type PreparedWrite,
@@ -192,7 +195,7 @@ export async function executeSyncSystem(
   opts: SyncOptions = {},
 ): Promise<SyncReport> {
   const startedAt = Date.now();
-  const dryRun = opts.dryRun ?? false;
+  const dryRun = (opts.dryRun ?? false) || (opts.diff ?? false);
   const force = opts.force ?? false;
   const userHome = opts.userHomeDir ?? os.homedir();
   const paths = getHubPaths(homeDir);
@@ -303,6 +306,7 @@ export async function executeSyncSystem(
     const skillResults = await linkSkills(system.skills, skillDirs, system.skillLinkMode, {
       dryRun: true,
     });
+    const diffs = opts.diff ? await collectPlannedDiffs(prepared) : undefined;
     return {
       scope: 'global',
       dryRun: true,
@@ -314,11 +318,21 @@ export async function executeSyncSystem(
       removedStaleItems,
       notices,
       budget,
+      ...(diffs !== undefined ? { diffs } : {}),
     };
   }
 
   const snapshots: CleanupSnapshot[] = [];
   const changedWrites = prepared.filter((w) => w.changed);
+  const recorder =
+    opts.recorder ?? new SnapshotRecorder(homeDir, 'sync-system', { scope: 'global' });
+  await captureSyncBeforeState(recorder, {
+    remainingDiff,
+    changedWrites,
+    plannedSkillLinks,
+    manifestPath,
+    fingerprintPath,
+  });
   let removedStaleItems = [];
   let skillResults: SkillLinkResult[] = [];
 
@@ -354,6 +368,9 @@ export async function executeSyncSystem(
     }
     await writeTextAtomic(fingerprintPath, `${JSON.stringify(nextFingerprints, null, 2)}\n`);
     await saveManifest(manifestPath, nextManifest);
+    if (!opts.recorder) {
+      await recorder.commitIfChanged();
+    }
   } catch (err) {
     await rollbackCleanupSnapshots(snapshots);
     throw err;
@@ -375,7 +392,7 @@ export async function executeSyncSystem(
 
 /** 同步系统级（Layer 0 / User Scope）Rules + Skills + Agents + System MCP。 */
 export async function syncSystem(homeDir: string, opts: SyncOptions = {}): Promise<SyncReport> {
-  if (opts.dryRun) {
+  if (opts.dryRun || opts.diff) {
     return executeSyncSystem(homeDir, opts);
   }
   const paths = getHubPaths(homeDir);

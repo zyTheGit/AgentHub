@@ -1,4 +1,6 @@
+import path from 'node:path';
 import { normalizeLf, pathIdentityKey, readTextIfExists } from '../../infra/fsutil.js';
+import type { SkillLinkMode, TargetId } from '../../schema/index.js';
 import { AgentHubError, EXIT_CODES } from '../errors.js';
 import {
   extractManagedBlock,
@@ -7,10 +9,10 @@ import {
   sha256,
   upsertManagedBlock,
 } from '../markers.js';
-import type { TargetId } from '../../schema/index.js';
-import type { ResolvedSkillRef } from '../sot/resolver.js';
-import type { TargetRegistry } from './target-registry.js';
+import type { ResolvedProjectConfig, ResolvedSkillRef } from '../sot/resolver.js';
 import type { ManagedManifest, ManifestDiff, StaleJsonKeyDiff } from './manifest.js';
+import type { SnapshotRecorder } from './snapshot.js';
+import type { TargetDescriptor, TargetRegistry } from './target-registry.js';
 import {
   type BudgetMetric,
   COMBINED_TOKENS_HIGH_WARN_THRESHOLD,
@@ -254,6 +256,125 @@ export function splitManifestDiffForFoldedJson(
     remainingDiff: { ...diff, staleJsonKeys: remainingJsonKeys },
     foldedJsonKeys,
   };
+}
+
+/** 在同步写入与回收前采集事务快照所需的所有改前字节状态。 */
+export async function captureSyncBeforeState(
+  recorder: SnapshotRecorder | undefined,
+  params: {
+    readonly remainingDiff: ManifestDiff;
+    readonly changedWrites: readonly PreparedWrite[];
+    readonly plannedSkillLinks: readonly string[];
+    readonly manifestPath: string;
+    readonly fingerprintPath: string;
+    readonly excludePath?: string;
+  },
+): Promise<void> {
+  if (!recorder) {
+    return;
+  }
+  for (const f of params.remainingDiff.staleFiles) {
+    await recorder.captureBefore(f);
+  }
+  for (const b of params.remainingDiff.staleBlocks) {
+    await recorder.captureBefore(b.filePath);
+  }
+  for (const j of params.remainingDiff.staleJsonKeys) {
+    await recorder.captureBefore(j.filePath);
+  }
+  for (const dir of params.remainingDiff.stalePluginDirs) {
+    await recorder.captureDirectoryChildren(dir);
+  }
+  for (const link of params.remainingDiff.staleSkillLinks) {
+    await recorder.captureBefore(link);
+  }
+  for (const item of params.changedWrites) {
+    await recorder.captureBefore(item.filePath);
+  }
+  for (const link of params.plannedSkillLinks) {
+    await recorder.captureBefore(link);
+  }
+  if (params.excludePath) {
+    await recorder.captureBefore(params.excludePath);
+  }
+  await recorder.captureBefore(params.fingerprintPath);
+  await recorder.captureManifestBefore(params.manifestPath);
+}
+
+export function assertIsolatedWritesInsideProject(
+  candidatePath: string,
+  projectPath: string,
+  isolated: boolean,
+  label: string,
+): void {
+  if (!isolated) {
+    return;
+  }
+  const rootKey = pathIdentityKey(projectPath).replace(/\/+$/, '');
+  const candKey = pathIdentityKey(candidatePath).replace(/\/+$/, '');
+  if (candKey !== rootKey && !candKey.startsWith(`${rootKey}/`)) {
+    throw new AgentHubError(
+      'ISOLATION_VIOLATION',
+      `域隔离阻断：受控隔离项目禁止向项目目录外写入 ${label} (${candidatePath} 不在 ${projectPath} 内)`,
+      EXIT_CODES.ERROR,
+    );
+  }
+}
+
+export interface ProjectSkillDirectoryPlan {
+  readonly dir: string;
+  readonly mode: SkillLinkMode;
+}
+
+export function resolveTargetSkillLinkMode(
+  desc: TargetDescriptor,
+  resolved: ResolvedProjectConfig,
+): SkillLinkMode {
+  return (
+    resolved.targetOverrides?.[desc.id]?.skill_link_mode ??
+    resolved.explicitProjectSkillLinkMode ??
+    desc.project.skillLinkMode ??
+    resolved.skillLinkMode
+  );
+}
+
+export function collectProjectSkillPlans(
+  projectPath: string,
+  targets: readonly TargetId[],
+  registry: TargetRegistry,
+  isolated: boolean,
+  resolved: ResolvedProjectConfig,
+): ProjectSkillDirectoryPlan[] {
+  const plans: ProjectSkillDirectoryPlan[] = [];
+  const planByDir = new Map<string, ProjectSkillDirectoryPlan>();
+  for (const desc of registry.resolveMany(targets)) {
+    if (!desc.project.skillsDir) {
+      continue;
+    }
+    const absDir = path.join(projectPath, desc.project.skillsDir);
+    assertIsolatedWritesInsideProject(
+      absDir,
+      projectPath,
+      isolated,
+      `Skills 目录 (${desc.project.skillsDir})`,
+    );
+    const key = pathIdentityKey(absDir);
+    const mode = resolveTargetSkillLinkMode(desc, resolved);
+    const existing = planByDir.get(key);
+    if (!existing) {
+      const plan: ProjectSkillDirectoryPlan = { dir: absDir, mode };
+      planByDir.set(key, plan);
+      plans.push(plan);
+    } else if (existing.mode !== 'copy' && mode === 'copy') {
+      const upgraded: ProjectSkillDirectoryPlan = { dir: absDir, mode: 'copy' };
+      planByDir.set(key, upgraded);
+      const idx = plans.findIndex((p) => pathIdentityKey(p.dir) === key);
+      if (idx >= 0) {
+        plans[idx] = upgraded;
+      }
+    }
+  }
+  return plans;
 }
 
 export function collectExcludeEntries(
