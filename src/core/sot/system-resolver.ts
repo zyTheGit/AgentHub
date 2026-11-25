@@ -124,7 +124,7 @@ export function hubDirOf(
 }
 
 export function toRuleSegment(
-  layer: 'global' | 'profile' | 'overlay',
+  layer: RuleSegment['layer'],
   source: string,
   name: string,
   rawText: string,

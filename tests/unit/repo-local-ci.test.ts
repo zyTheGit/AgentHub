@@ -43,7 +43,7 @@ describe('Repo-local .agenthub/ mode, 4-layer composition & ahub doctor --ci', (
   let projectDir: string;
   let prevHubHome: string | undefined;
   let prevConfigRoot: string | undefined;
-  let prevExitCode: number | string | undefined;
+  let prevExitCode: number | string | null | undefined;
 
   beforeEach(async () => {
     tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'ahub-repo-local-'));
@@ -284,6 +284,7 @@ describe('Repo-local .agenthub/ mode, 4-layer composition & ahub doctor --ci', (
       path.join(profileDir, 'profile.yaml'),
       stringifyYaml({
         version: 1,
+        id: 'ts-cli',
         rules: ['10-ts.md'],
       }),
       'utf8',

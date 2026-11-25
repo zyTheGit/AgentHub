@@ -1,14 +1,14 @@
 import os from 'node:os';
 import path from 'node:path';
-import { pathIdentityKey, readTextIfExists, writeTextAtomic } from '../../infra/fsutil.js';
+import { ensureDir, pathIdentityKey, readTextIfExists, writeTextAtomic } from '../../infra/fsutil.js';
 import { withDirLock } from '../../infra/lock.js';
 import type { SkillLinkMode } from '../../schema/index.js';
 import {
   getRepoLocalPaths,
   hasRepoLocalConfig,
-  type ResolvedProjectConfig,
   resolveRepoLocalProject,
 } from '../sot/local-resolver.js';
+import type { ResolvedProjectConfig } from '../sot/resolver.js';
 import {
   cleanManagedFile,
   cleanTomlManagedFile,
@@ -313,7 +313,8 @@ export async function syncLocalProject(
   if (dryRun) {
     return run();
   }
-  return withDirLock(localPaths.configDir, run);
+  await ensureDir(localPaths.stateDir);
+  return withDirLock(path.join(localPaths.stateDir, '.sync.lock'), run);
 }
 
 /**
@@ -388,7 +389,7 @@ export async function cleanLocalProjections(
     if (isInsideDir(skillLink, localPaths.projectDir) && (await fileExists(skillLink))) {
       if (dryRun) {
         addUniquePath(removedDirs, skillLink);
-      } else if (await removeManagedSkillTarget(skillLink, [localPaths.configDir])) {
+      } else if (await removeManagedSkillTarget(skillLink, { hubRoots: [localPaths.configDir] })) {
         addUniquePath(removedDirs, skillLink);
       }
       dirsToPruneIfEmpty.add(path.dirname(skillLink));
@@ -399,14 +400,11 @@ export async function cleanLocalProjections(
     const targetPath = jsonRecord.relativePath
       ? path.resolve(localPaths.projectDir, jsonRecord.relativePath)
       : jsonRecord.filePath;
-    const res = await removeManagedJsonKeys({
-      filePath: targetPath,
-      rootKey: jsonRecord.rootKey,
-      keys: jsonRecord.keys,
+    const res = await removeManagedJsonKeys(targetPath, jsonRecord.rootKey, jsonRecord.keys, {
       preserveFileWhenEmpty: jsonRecord.preserveFileWhenEmpty ?? true,
       dryRun,
     });
-    if (res.action === 'cleaned') {
+    if (res.action === 'updated') {
       addUniquePath(cleanedFiles, targetPath);
     } else if (res.action === 'removed') {
       addUniquePath(removedFiles, targetPath);

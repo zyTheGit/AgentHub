@@ -114,7 +114,6 @@ async function checkCiBudget(
         level: 'error',
         code: 'CI_CONTEXT_BYTE_LIMIT_EXCEEDED',
         project: resolved.projectName,
-        filePath: rel,
         message: `规则文件 ${rel} 体积 (${bytes} bytes) 超过 24KB 硬上限 (${CONTEXT_BYTE_ERROR_LIMIT} bytes)`,
         hint: '请精简规则正文或将非全局规则拆分到带 globs 的条件规则文件中',
       });
@@ -123,7 +122,6 @@ async function checkCiBudget(
         level: 'warn',
         code: 'CI_CONTEXT_BYTE_LIMIT_WARN',
         project: resolved.projectName,
-        filePath: rel,
         message: `规则文件 ${rel} 体积 (${bytes} bytes) 接近 24KB 上限`,
       });
     }
@@ -164,21 +162,19 @@ async function checkCiProjectedFile(
       level: 'error',
       code: 'CI_PROJECTION_MISSING',
       project: projectName,
-      filePath: relPath,
       message: `缺少期望的托管投影文件: ${relPath}`,
       hint: '请运行 "ahub sync --local" 生成工作区投影并提交更改',
     });
     return;
   }
 
-  if (file.strategy === 'managed-block' || file.strategy === 'toml-managed-block') {
+  if (file.strategy === 'managed-block') {
     const block = extractManagedBlock(actualRaw, file.startMarker, file.endMarker);
     if (!block.found) {
       issues.push({
         level: 'error',
         code: 'CI_MANAGED_BLOCK_MISSING',
         project: projectName,
-        filePath: relPath,
         message: `文件 ${relPath} 中未找到 AgentHub 托管块标记`,
         hint: '请运行 "ahub sync --local" 恢复托管块',
       });
@@ -192,7 +188,6 @@ async function checkCiProjectedFile(
         level: 'error',
         code: 'CI_MANUAL_EDIT_IN_MANAGED_BLOCK',
         project: projectName,
-        filePath: relPath,
         message: `检测到 ${relPath} 的托管块内部被手工修改（与 Manifest SHA-256 不一致）`,
         hint: '请将手写内容移到 <!-- BEGIN/END AGENTHUB --> 之外，或修改 .agenthub/rules/ 后运行 "ahub sync --local"',
       });
@@ -204,7 +199,6 @@ async function checkCiProjectedFile(
         level: 'error',
         code: 'CI_MANAGED_BLOCK_DRIFT',
         project: projectName,
-        filePath: relPath,
         message: `文件 ${relPath} 的托管块与 .agenthub/ 源配置发生漂移`,
         hint: '请运行 "ahub sync --local" 更新工作区投影并提交',
       });
@@ -212,44 +206,32 @@ async function checkCiProjectedFile(
     return;
   }
 
-  if (file.strategy === 'exclusive') {
-    const actualNorm = normalizeLf(actualRaw).trimEnd();
-    const expectedNorm = normalizeLf(file.content).trimEnd();
-    if (actualNorm !== expectedNorm) {
-      issues.push({
-        level: 'error',
-        code: 'CI_EXCLUSIVE_FILE_DRIFT',
-        project: projectName,
-        filePath: relPath,
-        message: `独占托管文件 ${relPath} 与 .agenthub/ 源配置不一致`,
-        hint: '请运行 "ahub sync --local" 同步最新文件',
-      });
-    }
-    return;
-  }
-
-  if (file.strategy === 'json-merge-managed' && file.managedJson) {
+  if (file.managedJson) {
     try {
       const parsed = JSON.parse(actualRaw) as Record<string, unknown>;
+      const expectedParsed = JSON.parse(file.content) as Record<string, unknown>;
       const rootObj = parsed[file.managedJson.rootKey];
+      const expectedRoot = expectedParsed[file.managedJson.rootKey];
       if (!rootObj || typeof rootObj !== 'object' || Array.isArray(rootObj)) {
         issues.push({
           level: 'error',
           code: 'CI_JSON_DRIFT',
           project: projectName,
-          filePath: relPath,
           message: `JSON 托管文件 ${relPath} 缺少根键 "${file.managedJson.rootKey}"`,
         });
         return;
       }
       const actualEntries = rootObj as Record<string, unknown>;
-      for (const [k, expectedVal] of Object.entries(file.managedJson.entries)) {
-        if (JSON.stringify(actualEntries[k]) !== JSON.stringify(expectedVal)) {
+      const expectedEntries =
+        expectedRoot && typeof expectedRoot === 'object' && !Array.isArray(expectedRoot)
+          ? (expectedRoot as Record<string, unknown>)
+          : {};
+      for (const k of file.managedJson.keys) {
+        if (JSON.stringify(actualEntries[k]) !== JSON.stringify(expectedEntries[k])) {
           issues.push({
             level: 'error',
             code: 'CI_JSON_DRIFT',
             project: projectName,
-            filePath: relPath,
             message: `JSON 托管文件 ${relPath} 的键 "${file.managedJson.rootKey}.${k}" 发生漂移`,
             hint: '请运行 "ahub sync --local" 同步最新配置',
           });
@@ -261,8 +243,22 @@ async function checkCiProjectedFile(
         level: 'error',
         code: 'CI_JSON_INVALID',
         project: projectName,
-        filePath: relPath,
         message: `JSON 托管文件 ${relPath} 格式损坏`,
+      });
+    }
+    return;
+  }
+
+  if (file.strategy === 'overwrite') {
+    const actualNorm = normalizeLf(actualRaw).trimEnd();
+    const expectedNorm = normalizeLf(file.content).trimEnd();
+    if (actualNorm !== expectedNorm) {
+      issues.push({
+        level: 'error',
+        code: 'CI_EXCLUSIVE_FILE_DRIFT',
+        project: projectName,
+        message: `独占托管文件 ${relPath} 与 .agenthub/ 源配置不一致`,
+        hint: '请运行 "ahub sync --local" 同步最新文件',
       });
     }
   }
@@ -299,7 +295,6 @@ export async function runDoctorCi(
       level: 'error',
       code: 'CI_MANIFEST_MISSING',
       project: resolved.projectName,
-      filePath: '.agenthub/state/manifest.json',
       message: '未找到 .agenthub/state/manifest.json',
       hint: '请运行 "ahub sync --local" 生成托管清单并提交到仓库',
     });
@@ -357,7 +352,6 @@ export async function runDoctorCi(
         level: 'error',
         code: 'CI_STALE_MANIFEST_ENTRY',
         project: resolved.projectName,
-        filePath: rel,
         message: `Manifest 中存在已过期条目 ${rel}（当前配置不再投影该文件）`,
         hint: '请运行 "ahub sync --local" 清理过期投影并更新 Manifest',
       });
@@ -374,7 +368,6 @@ export async function runDoctorCi(
       level: 'error',
       code: 'CI_SECRET_FILE',
       project: resolved.projectName,
-      filePath: normalizeHubPath(path.relative(localPaths.projectDir, secretPath)),
       message: `.agenthub/ 目录包含禁止入库的敏感凭据文件: ${normalizeHubPath(secretPath)}`,
       hint: '请移除该文件并改用 ${ENV_VAR} 环境变量引用',
     });
