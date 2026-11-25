@@ -390,12 +390,11 @@ export function collectActiveSettingsTargets(
   for (const desc of targets) {
     const fileKey = pathIdentityKey(desc.filePath);
     if (setMetas.length > 0 || hookKeys.length > 0) {
-      for (const meta of setMetas) {
-        activeSetTargets.set(`${fileKey}::${meta.jsonPath}`, new Set(meta.items));
+      for (const cat of PERMISSION_CATEGORIES) {
+        const items = resolved.settings?.permissions?.[cat] ?? [];
+        activeSetTargets.set(`${fileKey}::permissions.${cat}`, new Set(items));
       }
-      if (hookKeys.length > 0) {
-        activeJsonTargets.set(`${fileKey}::hooks`, new Set(hookKeys));
-      }
+      activeJsonTargets.set(`${fileKey}::hooks`, new Set(hookKeys));
     }
   }
   return activeSetTargets;

@@ -23,9 +23,12 @@ describe('Settings permissions/hooks & Ignore surgical merge', () => {
   let tmpDir: string;
   let homeDir: string;
   let projectDir: string;
+  let prevConfigRoot: string | undefined;
 
   beforeEach(async () => {
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ahub-settings-ignore-'));
+    prevConfigRoot = process.env.AGENT_HUB_CONFIG_ROOT;
+    process.env.AGENT_HUB_CONFIG_ROOT = path.join(tmpDir, 'config-root');
     homeDir = path.join(tmpDir, 'hub-home');
     projectDir = path.join(tmpDir, 'demo-project');
     await fs.mkdir(projectDir, { recursive: true });
@@ -33,6 +36,11 @@ describe('Settings permissions/hooks & Ignore surgical merge', () => {
   });
 
   afterEach(async () => {
+    if (prevConfigRoot === undefined) {
+      delete process.env.AGENT_HUB_CONFIG_ROOT;
+    } else {
+      process.env.AGENT_HUB_CONFIG_ROOT = prevConfigRoot;
+    }
     await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
@@ -238,6 +246,7 @@ describe('Settings permissions/hooks & Ignore surgical merge', () => {
       path.join(profileDir, 'profile.yaml'),
       [
         'version: 1',
+        'id: base',
         'rules:',
         '  - 00-base.md',
         'settings:',
@@ -352,8 +361,9 @@ describe('Settings permissions/hooks & Ignore surgical merge', () => {
     expect(cursorIgnore).toContain('# User cursorignore\nnode_modules/');
     expect(cursorIgnore).toContain(IGNORE_BLOCK_START);
 
+    const fakeUserHome = path.join(tmpDir, 'user-home');
     // Doctor should report no settings/ignore drift right after sync
-    const cleanDoctor = await runDoctor(homeDir, { project: 'demo' });
+    const cleanDoctor = await runDoctor(homeDir, { project: 'demo', userHomeDir: fakeUserHome });
     expect(
       cleanDoctor.issues.filter((i) => i.code.startsWith('SETTINGS_') || i.code.startsWith('IGNORE_')),
     ).toEqual([]);
@@ -361,15 +371,19 @@ describe('Settings permissions/hooks & Ignore surgical merge', () => {
     // 2. Tamper settings & ignore -> Doctor detects drift
     await fs.writeFile(
       path.join(projectDir, '.claude', 'settings.json'),
-      JSON.stringify({ env: { ANTHROPIC_API_KEY_HINT: 'user-env' }, model: 'claude-opus-4-1' }),
+      JSON.stringify({
+        env: { ANTHROPIC_API_KEY_HINT: 'user-env' },
+        model: 'claude-opus-4-1',
+        permissions: { allow: ['Read(README.md)'] },
+      }),
       'utf8',
     );
     await fs.writeFile(
       path.join(projectDir, '.claudeignore'),
-      `# User claudeignore\ndist/\n${IGNORE_BLOCK_START}\ntampered\n${IGNORE_BLOCK_END}\n`,
+      `# User claudeignore\ndist/\n*.log\n${IGNORE_BLOCK_START}\ntampered\n${IGNORE_BLOCK_END}\n`,
       'utf8',
     );
-    const driftDoctor = await runDoctor(homeDir, { project: 'demo' });
+    const driftDoctor = await runDoctor(homeDir, { project: 'demo', userHomeDir: fakeUserHome });
     expect(driftDoctor.issues.some((i) => i.code === 'SETTINGS_DRIFT')).toBe(true);
     expect(driftDoctor.issues.some((i) => i.code === 'IGNORE_DRIFT')).toBe(true);
 
@@ -379,6 +393,7 @@ describe('Settings permissions/hooks & Ignore surgical merge', () => {
       path.join(profileDir, 'profile.yaml'),
       [
         'version: 1',
+        'id: base',
         'rules:',
         '  - 00-base.md',
         'settings:',
