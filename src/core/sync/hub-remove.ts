@@ -341,7 +341,7 @@ export async function removeHub(
       hubsToRemove,
       hubMap,
       machine.external_hubs,
-      false,
+      target === 'all',
     );
     const keepMcpNames = await collectHubMcpServerNames(
       paths,

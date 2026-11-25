@@ -146,7 +146,7 @@ export function toRuleSegment(
 
 export async function collectProfileRules(
   profileDir: string,
-  layer: 'global' | 'profile',
+  layer: RuleSegment['layer'],
   sourceLabel: string,
   declaredRules: string[] | undefined,
   ownerHubDir: string,
