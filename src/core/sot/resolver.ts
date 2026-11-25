@@ -5,18 +5,19 @@ import { DEFAULT_TARGETS } from '../../schema/index.js';
 import { AgentHubError } from '../errors.js';
 import { getHubPaths } from './home.js';
 import {
+  assertHubReferenceAllowed,
   assertPathInsideHubDir,
+  discoverHubs,
   loadMachineConfig,
   loadOverlayConfig,
   loadOverlayMarkdown,
+  parseScopedRef,
   resolveProfileChain,
 } from './loader.js';
 import {
-  assertIsolation,
   collectProfileRules,
   hubDirOf,
   type InheritedSystemAudit,
-  parseScopedName,
   type ResolvedAgentRef,
   type ResolvedProjectConfig,
   type ResolvedSkillRef,
@@ -41,10 +42,9 @@ export {
 } from './system-resolver.js';
 
 /**
- * 确定性合并项目级 SoT（Layer 1 profile+extends → Layer 2 overlay），并严格与系统级正交隔离：
- * - 兼容旧 Profile 中的 `extends: ["personal:global"]`，但将 `personal:global` 剥离至 `inheritedSystem`
+ * 确定性合并项目级 SoT（Layer 2 profile+extends → Layer 3 overlay），并严格与系统级正交隔离：
  * - 自动与 `resolveSystem` 做同源差集过滤（剔除同名同源 Skill 与系统级重复 MCP）
- * - 强制执行域隔离：personal 项目禁止引用任何 company hub 资源
+ * - 元数据驱动隔离：禁止跨库引用 `isolated: true` 配置库的资产
  */
 export async function resolveProject(
   homeDir: string,
@@ -56,62 +56,66 @@ export async function resolveProject(
   if (!binding) {
     throw new AgentHubError(
       'PROJECT_NOT_FOUND',
-      `项目 "${projectName}" 未在 machine.local.yaml 中注册`,
+      `项目 "${projectName}" 未在 machine.yaml 中注册`,
       2,
     );
   }
 
+  const hubMap = await discoverHubs(paths, machine.external_hubs);
   const ownerHub = binding.hub;
-  const hubDir = hubDirOf(paths, ownerHub);
+  const ownerManifest = hubMap.get(ownerHub)?.manifest;
+  const hubDir = hubDirOf(paths, ownerHub, hubMap, machine.external_hubs);
   const overlayDir = path.join(hubDir, 'overlays', projectName);
   const overlayYamlPath = path.join(overlayDir, 'overlay.yaml');
   const overlayMdPath = path.join(overlayDir, 'overlay.md');
 
   const overlayYamlText = await readTextIfExists(overlayYamlPath);
   const overlay = overlayYamlText ? await loadOverlayConfig(overlayYamlPath) : undefined;
-  if (overlay && ownerHub === 'personal' && overlay.hub === 'company') {
-    throw new AgentHubError(
-      'ISOLATION_VIOLATION',
-      `域隔离违规：personal 项目 "${projectName}" 的 overlay.yaml 不得声明 hub: company`,
-      1,
-    );
+  if (overlay?.hub && overlay.hub !== ownerHub) {
+    assertHubReferenceAllowed(ownerHub, overlay.hub, hubMap, 'Overlay', projectName);
+    if (ownerManifest?.isolated) {
+      throw new AgentHubError(
+        'ISOLATION_VIOLATION',
+        `域隔离违规：受控隔离项目 "${projectName}" 的 overlay.yaml 不得声明跨库 hub: ${overlay.hub}`,
+        1,
+      );
+    }
   }
 
-  const system = await resolveSystemInternal(paths, machine);
+  const system = await resolveSystemInternal(paths, machine, hubMap);
   const effectiveProfile = overlay?.profile ?? binding.profile;
-  const profileChain = await resolveProfileChain(paths, ownerHub, effectiveProfile);
+  const profileChain = await resolveProfileChain(
+    paths,
+    ownerHub,
+    effectiveProfile,
+    hubMap,
+    machine.external_hubs,
+  );
 
   const ruleSegments: RuleSegment[] = [];
   const skillMap = new Map<string, ResolvedSkillRef>();
   const agentMap = new Map<string, ResolvedAgentRef>();
   const sourcedMcpMap = new Map<string, SourcedMcpEntry>();
-  const strippedProfileKeys: string[] = [];
 
   for (const node of profileChain) {
-    // 兼容旧 extends: ["personal:global"]，但严格剥离至 inheritedSystem，不并入项目级投影
-    if (node.key === 'personal:global') {
-      strippedProfileKeys.push(node.key);
-      continue;
-    }
-
-    const nodeHubDir = hubDirOf(paths, node.hub);
+    const nodeHubDir = hubDirOf(paths, node.hub, hubMap, machine.external_hubs);
     ruleSegments.push(
       ...(await collectProfileRules(node.dir, 'profile', node.key, node.config.rules, nodeHubDir)),
     );
 
     for (const skillRef of node.config.skills ?? []) {
-      assertIsolation(ownerHub, skillRef, 'Skill');
-      const parsed = parseScopedName(skillRef, node.hub);
-      const skillHubDir = hubDirOf(paths, parsed.hub);
+      const parsed = parseScopedRef(skillRef, node.hub);
+      assertHubReferenceAllowed(ownerHub, parsed.hub, hubMap, 'Skill', skillRef);
+      const skillHubDir = hubDirOf(paths, parsed.hub, hubMap, machine.external_hubs);
       const sourceDir = path.join(skillHubDir, 'skills', parsed.name);
       await assertPathInsideHubDir(sourceDir, skillHubDir, `Skill "${parsed.name}"`);
       skillMap.set(parsed.name, { name: parsed.name, sourceHub: parsed.hub, sourceDir });
     }
 
     for (const agentRef of node.config.agents ?? []) {
-      assertIsolation(ownerHub, agentRef, 'Agent');
-      const parsed = parseScopedName(agentRef, node.hub);
-      const agentHubDir = hubDirOf(paths, parsed.hub);
+      const parsed = parseScopedRef(agentRef, node.hub);
+      assertHubReferenceAllowed(ownerHub, parsed.hub, hubMap, 'Agent', agentRef);
+      const agentHubDir = hubDirOf(paths, parsed.hub, hubMap, machine.external_hubs);
       const fileName = parsed.name.endsWith('.md') ? parsed.name : `${parsed.name}.md`;
       const sourcePath = path.join(agentHubDir, 'agents', fileName);
       await assertPathInsideHubDir(sourcePath, agentHubDir, `Agent "${parsed.name}"`);
@@ -127,24 +131,69 @@ export async function resolveProject(
     }
 
     for (const mcpRef of node.config.mcp ?? []) {
-      const entries = await resolveMcpRefWithSource(paths, ownerHub, node.hub, mcpRef);
+      const entries = await resolveMcpRefWithSource(
+        paths,
+        ownerHub,
+        node.hub,
+        mcpRef,
+        hubMap,
+        machine.external_hubs,
+      );
       for (const [serverName, entry] of Object.entries(entries)) {
         sourcedMcpMap.set(serverName, entry);
       }
     }
   }
 
-  for (const skillRef of overlay?.extra_skills ?? []) {
-    assertIsolation(ownerHub, skillRef, 'Skill');
-    const parsed = parseScopedName(skillRef, ownerHub);
-    const skillHubDir = hubDirOf(paths, parsed.hub);
+  // 同构 BundleSpec: Overlay 层的 rules / skills / agents / mcp
+  if (overlay?.rules?.length) {
+    ruleSegments.push(
+      ...(await collectProfileRules(
+        overlayDir,
+        'overlay',
+        `${ownerHub}:overlays/${projectName}`,
+        overlay.rules,
+        hubDir,
+      )),
+    );
+  }
+
+  for (const skillRef of overlay?.skills ?? []) {
+    const parsed = parseScopedRef(skillRef, ownerHub);
+    assertHubReferenceAllowed(ownerHub, parsed.hub, hubMap, 'Skill', skillRef);
+    const skillHubDir = hubDirOf(paths, parsed.hub, hubMap, machine.external_hubs);
     const sourceDir = path.join(skillHubDir, 'skills', parsed.name);
     await assertPathInsideHubDir(sourceDir, skillHubDir, `Overlay Skill "${parsed.name}"`);
     skillMap.set(parsed.name, { name: parsed.name, sourceHub: parsed.hub, sourceDir });
   }
 
-  for (const mcpRef of overlay?.extra_mcp ?? []) {
-    const entries = await resolveMcpRefWithSource(paths, ownerHub, ownerHub, mcpRef);
+  for (const agentRef of overlay?.agents ?? []) {
+    const parsed = parseScopedRef(agentRef, ownerHub);
+    assertHubReferenceAllowed(ownerHub, parsed.hub, hubMap, 'Agent', agentRef);
+    const agentHubDir = hubDirOf(paths, parsed.hub, hubMap, machine.external_hubs);
+    const fileName = parsed.name.endsWith('.md') ? parsed.name : `${parsed.name}.md`;
+    const sourcePath = path.join(agentHubDir, 'agents', fileName);
+    await assertPathInsideHubDir(sourcePath, agentHubDir, `Overlay Agent "${parsed.name}"`);
+    const content = await readTextIfExists(sourcePath);
+    if (content !== undefined) {
+      agentMap.set(parsed.name, {
+        name: parsed.name,
+        sourceHub: parsed.hub,
+        sourcePath,
+        content: content.replace(/\r\n/g, '\n').trimEnd(),
+      });
+    }
+  }
+
+  for (const mcpRef of overlay?.mcp ?? []) {
+    const entries = await resolveMcpRefWithSource(
+      paths,
+      ownerHub,
+      ownerHub,
+      mcpRef,
+      hubMap,
+      machine.external_hubs,
+    );
     for (const [serverName, entry] of Object.entries(entries)) {
       sourcedMcpMap.set(serverName, entry);
     }
@@ -180,16 +229,17 @@ export async function resolveProject(
     }
   }
 
-  // 与 System Scope 做同源差集过滤（MCP：系统级已启用的同源或等价 server 从项目级剔除）
+  // 与 System Scope 做同源差集过滤（MCP：系统级已启用的等价或同源 server 从项目级剔除）
   const mcpServers: Record<string, McpServerConfig> = {};
   const deduplicatedMcpServers: string[] = [];
   for (const [serverName, entry] of sourcedMcpMap.entries()) {
     const sysServer = system.mcpServers[serverName];
+    const sourceIsolated =
+      entry.sourceHub !== 'system' && Boolean(hubMap.get(entry.sourceHub)?.manifest.isolated);
     if (
       sysServer &&
       sysServer.enabled !== false &&
-      (entry.sourceHub === 'personal' ||
-        stableMcpSignature(entry.config) === stableMcpSignature(sysServer))
+      (!sourceIsolated || stableMcpSignature(entry.config) === stableMcpSignature(sysServer))
     ) {
       deduplicatedMcpServers.push(serverName);
       continue;
@@ -198,8 +248,8 @@ export async function resolveProject(
   }
 
   const inheritedSystem: InheritedSystemAudit = {
-    declaredInExtends: strippedProfileKeys.length > 0,
-    strippedProfileKeys,
+    declaredInExtends: false,
+    strippedProfileKeys: [],
     systemRuleNames: system.ruleSegments.map((s) => s.name),
     systemSkillNames: system.skills.map((s) => s.name),
     systemMcpNames: Object.entries(system.mcpServers)
@@ -208,9 +258,8 @@ export async function resolveProject(
       .sort((a, b) => a.localeCompare(b)),
   };
 
-  const globalTargets = Array.isArray(machine.targets) ? machine.targets : machine.targets.global;
-  const targets = overlay?.targets ?? binding.targets ?? globalTargets ?? [...DEFAULT_TARGETS];
-  const gitExclude = overlay?.git_exclude ?? binding.git_exclude ?? ownerHub === 'company';
+  const targets = overlay?.targets ?? binding.targets ?? machine.global_targets ?? [...DEFAULT_TARGETS];
+  const gitExclude = overlay?.git_exclude ?? binding.git_exclude ?? Boolean(ownerManifest?.isolated);
 
   return {
     projectName,
@@ -229,5 +278,7 @@ export async function resolveProject(
     mcpServers,
     deduplicatedMcpServers: deduplicatedMcpServers.sort((a, b) => a.localeCompare(b)),
     inheritedSystem,
+    ...(overlay?.settings ? { settings: overlay.settings } : {}),
+    ...(overlay?.ignore ? { ignore: overlay.ignore } : {}),
   };
 }

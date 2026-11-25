@@ -1,6 +1,7 @@
 import { stat } from 'node:fs/promises';
 import type { Command } from 'commander';
 import {
+  discoverHubs,
   getHubPaths,
   initHub,
   loadMachineConfig,
@@ -23,7 +24,7 @@ export function registerHubCommands(program: Command): void {
 
   hubCmd
     .command('init')
-    .description('初始化 Hub 双库骨架与本机状态')
+    .description('初始化 Global Home（system/、hubs/default/ 与 .local/machine.yaml）')
     .option('-H, --home <dir>', '指定 Hub 根目录')
     .option('-f, --force', '覆盖已有初始文件', false)
     .action(async (options: { home?: string; force?: boolean }, cmd: Command) => {
@@ -34,7 +35,7 @@ export function registerHubCommands(program: Command): void {
         force: options.force,
       });
 
-      console.log('✔ Hub 初始化成功！');
+      console.log('✔ Global Home 初始化成功！');
       console.log(`  根目录: ${result.homeDir}`);
       console.log(`  引导文件: ${result.bootstrapPath}`);
       console.log(`  初始化文件数: ${result.createdFiles.length}`);
@@ -50,7 +51,7 @@ export function registerHubCommands(program: Command): void {
 
   hubCmd
     .command('restore')
-    .description('在新机或克隆后重建 machine.local.yaml（支持纯 personal 单库）并同步系统级配置')
+    .description('在新机或克隆后重建 .local/machine.yaml（自动发现全部命名配置库）并同步系统级配置')
     .option('-H, --home <dir>', '指定 Hub 根目录')
     .option('--no-sync', '仅重建配置，不自动执行系统级同步')
     .action(async (options: { home?: string; sync?: boolean }, cmd: Command) => {
@@ -60,10 +61,12 @@ export function registerHubCommands(program: Command): void {
 
       console.log('✔ Hub 还原成功！');
       console.log(`  根目录: ${result.homeDir}`);
-      console.log(`  Personal Hub: ${result.hasPersonalHub ? '已就绪' : '缺失'}`);
-      console.log(
-        `  Company Hub : ${result.hasCompanyHub ? '已就绪' : '未挂载（纯个人单库模式）'}`,
-      );
+      console.log(`  System 层: ${result.hasSystemDir ? '已就绪' : '缺失'}`);
+      console.log(`  已发现配置库 (${result.discoveredHubs.length} 个):`);
+      for (const hub of result.discoveredHubs) {
+        const tag = hub.isolated ? 'isolated' : 'shared';
+        console.log(`    - ${hub.id} [${tag}] -> ${hub.dir}`);
+      }
       console.log(`  已注册项目数: ${result.projectCount}`);
 
       if (options.sync !== false) {
@@ -84,7 +87,7 @@ export function registerHubCommands(program: Command): void {
         for (const item of result.missingProjectPaths) {
           console.warn(`  - ${item.name}: ${item.path || '(未设置路径)'}`);
         }
-        console.warn('  提示：请在 .local/machine.local.yaml 中更新实际物理路径');
+        console.warn('  提示：请在 .local/machine.yaml 中更新实际物理路径');
       }
 
       if (result.missingEnvVars.length > 0) {
@@ -99,41 +102,51 @@ export function registerHubCommands(program: Command): void {
     });
 
   hubCmd
-    .command('status')
-    .description('查看当前挂载的 Hub 与本机纳管状态')
+    .command('list')
+    .alias('status')
+    .description('查看当前挂载的命名配置库与本机纳管状态 (别名: status)')
     .action(async (_options: unknown, cmd: Command) => {
       const globalOpts = cmd.optsWithGlobals() as { home?: string };
       const homeDir = await resolveHubHome(globalOpts.home);
       const paths = getHubPaths(homeDir);
+      const machine = await loadMachineConfig(paths.machineConfigPath).catch(() => undefined);
+      const hubMap = await discoverHubs(paths, machine?.external_hubs);
 
       console.log('AgentHub 状态汇总:');
       console.log(`  Hub 根目录 : ${homeDir}`);
       console.log(
-        `  Personal Hub: ${paths.personalDir} [${(await isDirectory(paths.personalDir)) ? '已就绪' : '缺失'}]`,
-      );
-      console.log(
-        `  Company Hub : ${paths.companyDir} [${(await isDirectory(paths.companyDir)) ? '已就绪' : '未挂载/缺失'}]`,
+        `  System 层  : ${paths.systemDir} [${(await isDirectory(paths.systemDir)) ? '已就绪' : '缺失'}]`,
       );
       console.log(`  本机配置   : ${paths.machineConfigPath}`);
 
-      try {
-        const machine = await loadMachineConfig(paths.machineConfigPath);
-        const projects = Object.entries(machine.projects);
-        console.log(`\n已纳管项目 (${projects.length} 个):`);
-        if (projects.length === 0) {
-          console.log('  (暂无项目，可使用 "ahub project add <path>" 纳管)');
-        } else {
-          for (const [name, binding] of projects) {
-            const exists = binding.path ? await isDirectory(binding.path) : false;
-            console.log(
-              `  - ${name.padEnd(24)} [${binding.hub.padEnd(8)}] profile: ${binding.profile.padEnd(20)} ${exists ? '✔' : '✖ 路径缺失'} (${binding.path})`,
-            );
-          }
+      console.log(`\n命名配置库 (${hubMap.size} 个):`);
+      if (hubMap.size === 0) {
+        console.log('  (未发现配置库，可运行 "ahub init --global" 初始化)');
+      } else {
+        for (const hub of hubMap.values()) {
+          const tag = hub.manifest.isolated ? 'isolated' : 'shared';
+          console.log(`  - ${hub.id.padEnd(16)} [${tag.padEnd(8)}] ${hub.dir}`);
         }
-      } catch {
+      }
+
+      if (!machine) {
         console.warn(
-          '  ⚠ 未找到有效的 machine.local.yaml，请运行 "ahub hub init" 或 "ahub hub restore"',
+          '\n  ⚠ 未找到有效的 .local/machine.yaml，请运行 "ahub init --global" 或 "ahub hub restore"',
         );
+        return;
+      }
+
+      const projects = Object.entries(machine.projects);
+      console.log(`\n已纳管项目 (${projects.length} 个):`);
+      if (projects.length === 0) {
+        console.log('  (暂无项目，可使用 "ahub project add <path>" 纳管)');
+      } else {
+        for (const [name, binding] of projects) {
+          const exists = binding.path ? await isDirectory(binding.path) : false;
+          console.log(
+            `  - ${name.padEnd(24)} [${binding.hub.padEnd(10)}] profile: ${binding.profile.padEnd(20)} ${exists ? '✔' : '✖ 路径缺失'} (${binding.path})`,
+          );
+        }
       }
     });
 }

@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { readTextIfExists, writeTextAtomic } from '../../infra/fsutil.js';
 import { runProcess } from '../../infra/shell.js';
-import type { HubKind, McpServerConfig, TargetId } from '../../schema/index.js';
+import type { HubId, McpServerConfig, TargetId } from '../../schema/index.js';
 import { AgentHubError, EXIT_CODES } from '../errors.js';
 import { upsertManagedBlock } from '../markers.js';
 import { buildAgyProjectPluginId } from './target-registry.js';
@@ -224,7 +224,7 @@ export async function mergeCodexTomlFile(
 export function buildAgyWorkspacePlugin(
   servers: Array<[string, McpServerConfig]>,
   projectPath: string,
-  hub: HubKind,
+  hub: HubId,
   projectName: string,
   pluginsDirRel: string,
   targetId: TargetId,

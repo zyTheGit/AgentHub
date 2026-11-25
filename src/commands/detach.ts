@@ -4,7 +4,9 @@ import type { Command } from 'commander';
 import { checkDomainIsolationAudit } from '../core/doctor/checks-system.js';
 import { AgentHubError, EXIT_CODES } from '../core/errors.js';
 import {
-  detachCompanyHub,
+  type DiscoveredHub,
+  detachNamedHub,
+  discoverHubs,
   getHubPaths,
   loadCustomTargets,
   loadMachineConfig,
@@ -20,7 +22,7 @@ import {
   type ProjectCleanContext,
   removeHub,
 } from '../core/sync/index.js';
-import type { TargetId } from '../schema/index.js';
+import { type HubId, HubIdSchema, type TargetId } from '../schema/index.js';
 
 export interface DetachCliOptions {
   readonly hub?: string;
@@ -36,41 +38,68 @@ async function isDirectory(dirPath: string): Promise<boolean> {
   }
 }
 
-async function collectExclusiveCompanyMcpNames(
-  personalDir: string,
-  companyDir: string,
+async function collectExclusiveHubMcpNames(
+  systemDir: string,
+  targetHubId: HubId,
+  hubMap: ReadonlyMap<HubId, DiscoveredHub>,
 ): Promise<string[]> {
-  const personalNames = new Set<string>();
+  const baselineNames = new Set<string>();
   try {
-    const reg = await loadMcpRegistry(path.join(personalDir, 'global', 'mcp.yaml'));
+    const reg = await loadMcpRegistry(path.join(systemDir, 'mcp.yaml'));
     for (const k of Object.keys(reg.servers)) {
-      personalNames.add(k);
+      baselineNames.add(k);
     }
   } catch {
     // ignore
   }
 
-  const companyNames = new Set<string>();
-  const companyMcpDir = path.join(companyDir, 'mcp');
-  if (await isDirectory(companyMcpDir)) {
-    const entries = await readdir(companyMcpDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isFile() || (!entry.name.endsWith('.yaml') && !entry.name.endsWith('.yml'))) {
-        continue;
-      }
-      try {
-        const reg = await loadMcpRegistry(path.join(companyMcpDir, entry.name));
-        for (const k of Object.keys(reg.servers)) {
-          if (!personalNames.has(k)) {
-            companyNames.add(k);
-          }
+  for (const [id, hub] of hubMap.entries()) {
+    if (id === targetHubId || hub.manifest.isolated) {
+      continue;
+    }
+    const mcpDir = path.join(hub.dir, 'mcp');
+    if (await isDirectory(mcpDir)) {
+      const entries = await readdir(mcpDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isFile() || (!entry.name.endsWith('.yaml') && !entry.name.endsWith('.yml'))) {
+          continue;
         }
-      } catch {
-        // ignore
+        try {
+          const reg = await loadMcpRegistry(path.join(mcpDir, entry.name));
+          for (const k of Object.keys(reg.servers)) {
+            baselineNames.add(k);
+          }
+        } catch {
+          // ignore
+        }
       }
     }
   }
-  return Array.from(companyNames).sort((a, b) => a.localeCompare(b));
+
+  const targetDir = hubMap.get(targetHubId)?.dir;
+  const exclusiveNames = new Set<string>();
+  if (targetDir) {
+    const targetMcpDir = path.join(targetDir, 'mcp');
+    if (await isDirectory(targetMcpDir)) {
+      const entries = await readdir(targetMcpDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isFile() || (!entry.name.endsWith('.yaml') && !entry.name.endsWith('.yml'))) {
+          continue;
+        }
+        try {
+          const reg = await loadMcpRegistry(path.join(targetMcpDir, entry.name));
+          for (const k of Object.keys(reg.servers)) {
+            if (!baselineNames.has(k)) {
+              exclusiveNames.add(k);
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+  return Array.from(exclusiveNames).sort((a, b) => a.localeCompare(b));
 }
 
 async function detachSingleProject(
@@ -88,7 +117,7 @@ async function detachSingleProject(
     if (!binding) {
       throw new AgentHubError(
         'PROJECT_NOT_FOUND',
-        `项目 "${projectName}" 未在 machine.local.yaml 中注册`,
+        `项目 "${projectName}" 未在 machine.yaml 中注册`,
         EXIT_CODES.ERROR,
       );
     }
@@ -129,7 +158,7 @@ async function detachSingleProject(
   }
 
   const removed = await removeProject(homeDir, projectName, { purgeOverlay });
-  console.log(`✔ 成功从 machine.local.yaml 解绑项目: ${removed.name}`);
+  console.log(`✔ 成功从 machine.yaml 解绑项目: ${removed.name}`);
   console.log(`  原路径: ${removed.binding.path}`);
   if (removed.fingerprintRemoved) {
     console.log('  * 已清理状态指纹记录');
@@ -164,13 +193,14 @@ async function detachSingleProject(
   }
 }
 
-async function detachCompanyDomain(homeDir: string, dryRun: boolean): Promise<void> {
+async function detachIsolatedHub(homeDir: string, hubId: HubId, dryRun: boolean): Promise<void> {
   const paths = getHubPaths(homeDir);
   const machine = await loadMachineConfig(paths.machineConfigPath);
+  const hubMap = await discoverHubs(paths, machine.external_hubs);
   const customTargets = await loadCustomTargets(homeDir);
 
-  const companyProjects = Object.entries(machine.projects)
-    .filter(([, binding]) => binding.hub === 'company')
+  const targetProjects = Object.entries(machine.projects)
+    .filter(([, binding]) => binding.hub === hubId)
     .sort(([a], [b]) => a.localeCompare(b));
 
   const projectCleanSummary: Array<{
@@ -186,7 +216,7 @@ async function detachCompanyDomain(homeDir: string, dryRun: boolean): Promise<vo
   }> = [];
   const extraTargets = new Set<TargetId>();
 
-  for (const [projName, binding] of companyProjects) {
+  for (const [projName, binding] of targetProjects) {
     const exists = Boolean(binding.path) && (await isDirectory(binding.path));
     if (exists) {
       const ctx = await collectProjectCleanContext(homeDir, projName, binding);
@@ -233,29 +263,24 @@ async function detachCompanyDomain(homeDir: string, dryRun: boolean): Promise<vo
     }
   }
 
-  const configuredGlobalTargets = Array.isArray(machine.targets)
-    ? machine.targets
-    : machine.targets.global;
   const effectiveGlobalTargets = Array.from(
-    new Set<TargetId>([...configuredGlobalTargets, ...extraTargets]),
+    new Set<TargetId>([...machine.global_targets, ...extraTargets]),
   );
-  const exclusiveCompanyMcp = await collectExclusiveCompanyMcpNames(
-    paths.personalDir,
-    paths.companyDir,
-  );
+  const exclusiveMcp = await collectExclusiveHubMcpNames(paths.systemDir, hubId, hubMap);
+  const hubDir = hubMap.get(hubId)?.dir ?? path.join(paths.hubsDir, hubId);
   const globalClean = await cleanGlobalProjections({
-    hubSkillRoots: [path.join(paths.companyDir, 'skills')],
+    hubSkillRoots: [path.join(hubDir, 'skills')],
     targets: effectiveGlobalTargets,
-    mcpServerNames: exclusiveCompanyMcp,
+    mcpServerNames: exclusiveMcp,
     customTargets: customTargets.targets,
     dryRun,
   });
 
-  const detachRes = await detachCompanyHub(homeDir, { dryRun });
+  const detachRes = await detachNamedHub(homeDir, hubId, { dryRun });
 
   const modePrefix = dryRun ? '[Dry-Run] ' : '';
   console.log(
-    `✔ ${modePrefix}Company Hub 卸载${dryRun ? '预览' : '完成'}: 共涉及 ${detachRes.detachedProjects.length} 个公司项目`,
+    `✔ ${modePrefix}受控隔离子库 "${hubId}" 卸载${dryRun ? '预览' : '完成'}: 共涉及 ${detachRes.detachedProjects.length} 个关联项目`,
   );
 
   for (const item of projectCleanSummary) {
@@ -278,18 +303,16 @@ async function detachCompanyDomain(homeDir: string, dryRun: boolean): Promise<vo
     : detachRes.removedManifests.length +
       projectCleanSummary.filter((p) => p.manifestRemoved).length;
 
-  console.log(
-    `  * 本地状态清理: 指纹 ${totalFingerprints} 个, Manifest ${totalManifests} 个, 采集文件删除 ${detachRes.removedHarvestedFiles.length} 个/裁剪 ${detachRes.prunedHarvestedFiles.length} 个, 待审经验卡 ${detachRes.removedPendingCards.length} 张`,
-  );
+  console.log(`  * 本地状态清理: 指纹 ${totalFingerprints} 个, Manifest ${totalManifests} 个`);
   console.log(
     `  * 系统目录残留清理: Skills 链接 ${globalClean.removedSkillLinks.length} 项, MCP 文件更新 ${globalClean.cleanedMcpFiles.length} 个`,
   );
 
   const postMachine = dryRun ? machine : await loadMachineConfig(paths.machineConfigPath);
   const auditIssues = await checkDomainIsolationAudit(homeDir, paths, postMachine, {});
-  const globalLeaks = auditIssues.filter((i) => i.code === 'GLOBAL_COMPANY_LEAK');
+  const globalLeaks = auditIssues.filter((i) => i.code === 'GLOBAL_ISOLATED_LEAK');
   if (globalLeaks.length === 0) {
-    console.log('  ✔ 系统级跨域复检通过：用户主目录 company 资产已归零');
+    console.log(`  ✔ 系统级跨域复检通过：用户主目录 "${hubId}" 隔离资产已归零`);
   } else {
     console.warn(
       `  ⚠ 系统级跨域复检发现 ${globalLeaks.length} 项残留${dryRun ? '（将在正式执行时清理或需人工确认）' : ''}:`,
@@ -304,32 +327,36 @@ async function detachCompanyDomain(homeDir: string, dryRun: boolean): Promise<vo
     for (const rem of detachRes.agyPluginReminders) {
       console.log(`  - [${rem.projectName}] 插件 ID: ${rem.pluginId} (目录: ${rem.pluginRelDir})`);
     }
-    console.log('  提示：请在 AGY 插件管理界面移除上述公司项目曾填写的敏感 variables 授权状态。');
+    console.log('  提示：请在 AGY 插件管理界面移除上述项目曾填写的敏感 variables 授权状态。');
   }
 
   console.log(
-    `\n  剩余个人项目 (${detachRes.remainingPersonalProjects.length} 个): ${detachRes.remainingPersonalProjects.join(', ') || '(无)'}`,
+    `\n  剩余项目 (${detachRes.remainingProjects.length} 个): ${detachRes.remainingProjects.join(', ') || '(无)'}`,
   );
-  console.log(
-    `  注：company SoT 源码目录已保留（如需彻底移除请手动删除）: ${detachRes.preservedCompanyHubDir}`,
-  );
+  console.log(`  注：Hub SoT 源码目录已保留: ${detachRes.preservedHubDir}`);
   if (!dryRun) {
-    console.log('  建议下一步执行 "ahub doctor --all" 与 "ahub sync" 确认剩余个人项目健康。');
+    console.log('  建议下一步执行 "ahub doctor" 与 "ahub sync" 确认剩余项目健康。');
   }
 }
 
 async function detachHubTarget(homeDir: string, target: string, dryRun: boolean): Promise<void> {
-  if (target !== 'personal' && target !== 'company' && target !== 'all') {
+  if (target !== 'all' && !HubIdSchema.safeParse(target).success) {
     throw new AgentHubError(
       'INVALID_HUB_TARGET',
-      `无效的 Hub 目标 "${target}"，仅支持 personal | company | all`,
+      `无效的 Hub 目标 "${target}"，请传入有效 Hub ID 或 all`,
       EXIT_CODES.USAGE,
     );
   }
 
-  if (target === 'company') {
-    await detachCompanyDomain(homeDir, dryRun);
-    return;
+  if (target !== 'all') {
+    const paths = getHubPaths(homeDir);
+    const machine = await loadMachineConfig(paths.machineConfigPath);
+    const hubMap = await discoverHubs(paths, machine.external_hubs);
+    const discovered = hubMap.get(target);
+    if (discovered?.manifest.isolated) {
+      await detachIsolatedHub(homeDir, target, dryRun);
+      return;
+    }
   }
 
   const result = await removeHub(homeDir, target as HubRemoveTarget, {
@@ -370,18 +397,18 @@ export function registerDetachCommand(program: Command): void {
   program
     .command('detach [project]')
     .description('解绑指定项目或命名配置库（Hub），安全剥离托管块、JSON 键与技能软链')
-    .option('--hub <id>', '按 Hub 批量卸载（personal | company | all）')
+    .option('--hub <id>', '按 Hub ID 批量卸载（或传 all 卸载全部 Hub）')
     .option('-d, --dry-run', '模拟执行，预览将要解绑与清理的目标但不实际修改磁盘')
     .option('--purge-overlay', '单项目解绑时同时彻底清理 Hub 中的 overlays/<project>/ 覆盖层目录')
     .addHelpText(
       'after',
       `
 示例:
-  ahub detach my-web-app              解绑项目并安全清理托管块、MCP 投影与技能软链
-  ahub detach my-web-app --dry-run    预览单项目解绑与清理影响面（不写盘）
-  ahub detach --hub company --dry-run 预览卸载公司域将清理的全部项目投影与全局状态
-  ahub detach --hub company           卸载公司域并执行系统级跨域零残留复检
-  ahub detach --hub all               全量卸载所有 Hub 的本机绑定与投影
+  ahub detach my-web-app           解绑项目并安全清理托管块、MCP 投影与技能软链
+  ahub detach my-web-app --dry-run 预览单项目解绑与清理影响面（不写盘）
+  ahub detach --hub work --dry-run 预览卸载受控隔离子库将清理的全部项目投影与全局状态
+  ahub detach --hub work           卸载受控隔离子库并执行系统级跨域零残留复检
+  ahub detach --hub all            全量卸载所有 Hub 的本机绑定与投影
 `,
     )
     .action(async (project: string | undefined, options: DetachCliOptions, cmd: Command) => {
@@ -409,9 +436,11 @@ export function registerDetachCommand(program: Command): void {
         return;
       }
 
-      await detachSingleProject(homeDir, project as string, {
-        dryRun,
-        purgeOverlay: Boolean(options.purgeOverlay),
-      });
+      if (project) {
+        await detachSingleProject(homeDir, project, {
+          dryRun,
+          purgeOverlay: Boolean(options.purgeOverlay),
+        });
+      }
     });
 }

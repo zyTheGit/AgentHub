@@ -71,7 +71,7 @@ export interface RunDoctorOptions {
 
 /**
  * 执行 AgentHub 全套 10 项双层健康体检：
- * 1. Hub 目录、machine.local.yaml 完整性与纳管项目路径可达性
+ * 1. Hub 目录、.local/machine.yaml 完整性与纳管项目路径可达性
  * 2. 系统级投影完整性、SHA-256 漂移、Skill Junction 与遗留冲突（checkSystemProjection）
  * 3. 项目级规则漂移检测（AGENTS.md 托管块 + 真实 SHA-256 漂移对比）
  * 4. 规则声明的 `npm run <script>` 真实性门禁校验
@@ -79,7 +79,7 @@ export interface RunDoctorOptions {
  * 6. 重复注入检测（AGENTS.md 内联 / rules/ 常驻双写 / 跨层同源 Skill）
  * 7. 跨层与手写文档 3-gram 相似度重复提示词检测
  * 8. 上下文体积（22KB/24KB）与系统+项目合并估算 Token（8K/15K）预算门禁
- * 9. 域隔离与安全合规审计（GLOBAL_COMPANY_LEAK / PROJECT_STALE_MCP_KEY / SKILL_SECRET_FILE 等 6 项）
+ * 9. 域隔离与安全合规审计（GLOBAL_ISOLATED_LEAK / PROJECT_STALE_MCP_KEY / SKILL_SECRET_FILE 等）
  * 10. 外部文档同步清单（.sync-manifest.json）源文档变更检测
  */
 export async function runDoctor(

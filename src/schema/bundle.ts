@@ -1,0 +1,45 @@
+import { z } from 'zod';
+
+/** 命名配置库 ID（匹配 `^[a-z0-9][a-z0-9-_]*$`）。 */
+export const HubIdSchema = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-_]*$/, 'Hub ID 必须匹配 ^[a-z0-9][a-z0-9-_]*$');
+export type HubId = z.infer<typeof HubIdSchema>;
+
+/** 客户端权限声明集合（allow / ask / deny）。 */
+export const SettingsPermissionsSchema = z.object({
+  allow: z.array(z.string().min(1)).optional(),
+  ask: z.array(z.string().min(1)).optional(),
+  deny: z.array(z.string().min(1)).optional(),
+});
+export type SettingsPermissions = z.infer<typeof SettingsPermissionsSchema>;
+
+/** 客户端 Settings 声明结构（permissions 与原生 hooks）。 */
+export const BundleSettingsSchema = z.object({
+  permissions: SettingsPermissionsSchema.optional(),
+  hooks: z.record(z.string(), z.unknown()).optional(),
+});
+export type BundleSettings = z.infer<typeof BundleSettingsSchema>;
+
+/**
+ * 同构资产声明模型（BundleSpec）：
+ * Repo-local（.agenthub/config.yaml）、System（system/config.yaml）、
+ * Profile（profile.yaml）与 Overlay（overlay.yaml）共享同一套资产声明字段。
+ */
+export const BundleSpecSchema = z.object({
+  rules: z.array(z.string().min(1)).optional(),
+  skills: z.array(z.string().min(1)).optional(),
+  agents: z.array(z.string().min(1)).optional(),
+  mcp: z.array(z.string().min(1)).optional(),
+  settings: BundleSettingsSchema.optional(),
+  ignore: z.array(z.string().min(1)).optional(),
+});
+export type BundleSpec = z.infer<typeof BundleSpecSchema>;
+
+/** Layer 0 系统通用底座配置（system/config.yaml）。 */
+export const SystemConfigSchema = BundleSpecSchema.extend({
+  version: z.literal(1).default(1),
+  description: z.string().default(''),
+  extends: z.array(z.string().min(1)).optional(),
+});
+export type SystemConfig = z.infer<typeof SystemConfigSchema>;
