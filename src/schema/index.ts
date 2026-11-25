@@ -42,3 +42,4 @@ export {
 } from './mcp.js';
 export { type OverlayConfig, OverlaySchema } from './overlay.js';
 export { type ProfileConfig, ProfileSchema } from './profile.js';
+export { type RepoConfig, RepoConfigSchema } from './project-config.js';

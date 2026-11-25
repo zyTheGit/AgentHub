@@ -6,6 +6,7 @@ export {
   type GlobalCleanOptions,
   type GlobalCleanReport,
 } from './cleaner.js';
+export { cleanLocalProjections, syncLocalProject } from './local-sync.js';
 export {
   type SyncAllResult,
   type SyncOptions,

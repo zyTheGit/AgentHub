@@ -66,7 +66,7 @@ async function collectMcpNamesInDir(mcpDir: string): Promise<Set<string>> {
   return names;
 }
 
-async function walkFiles(
+export async function walkFiles(
   rootDir: string,
   predicate: (fullPath: string, name: string) => boolean,
 ): Promise<string[]> {
@@ -91,7 +91,7 @@ async function walkFiles(
   return results;
 }
 
-function isSecretFileName(fileName: string): boolean {
+export function isSecretFileName(fileName: string): boolean {
   const lower = fileName.toLowerCase();
   if (ENV_EXEMPT_NAMES.has(lower)) {
     return false;

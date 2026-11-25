@@ -10,6 +10,7 @@ import {
   type DoctorIssueLevel,
   type DoctorReport,
 } from './checks.js';
+export { type RunDoctorCiOptions, runDoctorCi } from './checks-ci.js';
 import { checkDuplicateRuleContent } from './checks-dedup.js';
 import {
   CONTEXT_BYTE_ERROR_LIMIT,

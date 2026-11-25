@@ -48,6 +48,13 @@ export {
   resolveProfileChain,
 } from './loader.js';
 export {
+  getRepoLocalPaths,
+  hasRepoLocalConfig,
+  loadRepoLocalConfig,
+  type RepoLocalPaths,
+  resolveRepoLocalProject,
+} from './local-resolver.js';
+export {
   type AddProjectOptions,
   type AddProjectResult,
   addProject,
