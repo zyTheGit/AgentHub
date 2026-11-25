@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { stringify as stringifyYaml } from 'yaml';
 import { buildCli } from '../../src/cli.js';
 import { EXIT_CODES } from '../../src/core/errors.js';
-import { initGlobalHome } from '../../src/core/sot/index.js';
+import { initHub } from '../../src/core/sot/index.js';
 import {
   getManifestPath,
   listSnapshots,
@@ -35,6 +35,7 @@ describe('diff renderer & transactional snapshot/revert', () => {
   let userHomeDir: string;
   let projectDir: string;
   let origHomeEnv: string | undefined;
+  let origConfigRootEnv: string | undefined;
 
   beforeEach(async () => {
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'ahub-diff-revert-'));
@@ -46,9 +47,11 @@ describe('diff renderer & transactional snapshot/revert', () => {
     await fs.mkdir(projectDir, { recursive: true });
 
     origHomeEnv = process.env.AGENT_HUB_HOME;
+    origConfigRootEnv = process.env.AGENT_HUB_CONFIG_ROOT;
     process.env.AGENT_HUB_HOME = homeDir;
+    process.env.AGENT_HUB_CONFIG_ROOT = path.join(tmpRoot, 'config-root');
 
-    await initGlobalHome(homeDir);
+    await initHub({ home: homeDir });
 
     // 配置 machine.yaml：纳管 my-project，启用 claude + cursor + codex
     const machinePath = path.join(homeDir, '.local', 'machine.yaml');
@@ -73,18 +76,19 @@ describe('diff renderer & transactional snapshot/revert', () => {
 
     // 配置 default hub 的规则、条件规则、Skill 与 MCP
     const hubDir = path.join(homeDir, 'hubs', 'default');
-    await fs.mkdir(path.join(hubDir, 'rules'), { recursive: true });
+    const profileDir = path.join(hubDir, 'profiles', 'default');
+    await fs.mkdir(path.join(profileDir, 'rules'), { recursive: true });
     await fs.mkdir(path.join(hubDir, 'skills', 'demo-skill'), { recursive: true });
     await fs.mkdir(path.join(hubDir, 'mcp'), { recursive: true });
 
     await fs.writeFile(
-      path.join(hubDir, 'rules', 'base.md'),
+      path.join(profileDir, 'rules', 'base.md'),
       '---\nactivation: always\n---\n# Base Rule\nAlways use strict types.\n',
       'utf8',
     );
     await fs.writeFile(
-      path.join(hubDir, 'rules', 'ts-only.md'),
-      '---\nactivation: glob\nglobs:\n  - "**/*.ts"\ndescription: TS rules\n---\nPrefer const.\n',
+      path.join(profileDir, 'rules', 'ts-only.md'),
+      '---\nactivation: scoped\nglobs:\n  - "**/*.ts"\ndescription: TS rules\n---\nPrefer const.\n',
       'utf8',
     );
     await fs.writeFile(
@@ -106,13 +110,13 @@ describe('diff renderer & transactional snapshot/revert', () => {
       'utf8',
     );
     await fs.writeFile(
-      path.join(hubDir, 'profiles', 'default.yaml'),
+      path.join(profileDir, 'profile.yaml'),
       stringifyYaml({
         version: 1,
-        name: 'default',
+        id: 'default',
         rules: ['base', 'ts-only'],
         skills: ['demo-skill'],
-        mcp: ['context7'],
+        mcp: ['servers'],
       }),
       'utf8',
     );
@@ -123,6 +127,11 @@ describe('diff renderer & transactional snapshot/revert', () => {
       delete process.env.AGENT_HUB_HOME;
     } else {
       process.env.AGENT_HUB_HOME = origHomeEnv;
+    }
+    if (origConfigRootEnv === undefined) {
+      delete process.env.AGENT_HUB_CONFIG_ROOT;
+    } else {
+      process.env.AGENT_HUB_CONFIG_ROOT = origConfigRootEnv;
     }
     await fs.rm(tmpRoot, { recursive: true, force: true });
   });
@@ -152,7 +161,7 @@ describe('diff renderer & transactional snapshot/revert', () => {
     const mcpDiff = report.diffs?.find((d) => path.resolve(d.filePath) === path.resolve(mcpJsonPath));
     expect(mcpDiff).toBeDefined();
     expect(mcpDiff?.status).toBe('modified');
-    expect(mcpDiff?.unifiedDiff).toContain('+"context7"');
+    expect(mcpDiff?.unifiedDiff).toContain('+    "context7"');
 
     const codexDiff = report.diffs?.find(
       (d) => path.resolve(d.filePath) === path.resolve(path.join(projectDir, '.codex', 'config.toml')),
@@ -200,7 +209,7 @@ describe('diff renderer & transactional snapshot/revert', () => {
     await syncProject(homeDir, 'my-project', { userHomeDir });
 
     expect(await exists(path.join(projectDir, '.mcp.json'))).toBe(true);
-    expect(await exists(path.join(projectDir, '.cursor', 'rules', 'ts-only.mdc'))).toBe(true);
+    expect(await exists(path.join(projectDir, '.cursor', 'rules', '01-ts-only.mdc'))).toBe(true);
     expect(await exists(path.join(projectDir, '.claude', 'skills', 'demo-skill', 'SKILL.md'))).toBe(true);
     expect(await loadManifest(getManifestPath(homeDir, 'project', 'my-project'))).toBeDefined();
 
@@ -214,7 +223,7 @@ describe('diff renderer & transactional snapshot/revert', () => {
 
     // 新建的文件与 Skill 链接均被移除
     expect(await exists(path.join(projectDir, '.mcp.json'))).toBe(false);
-    expect(await exists(path.join(projectDir, '.cursor', 'rules', 'ts-only.mdc'))).toBe(false);
+    expect(await exists(path.join(projectDir, '.cursor', 'rules', '01-ts-only.mdc'))).toBe(false);
     expect(await exists(path.join(projectDir, '.claude', 'skills', 'demo-skill'))).toBe(false);
     expect(await exists(getManifestPath(homeDir, 'project', 'my-project'))).toBe(false);
     expect(await listSnapshots(homeDir)).toHaveLength(0);
@@ -273,7 +282,7 @@ describe('diff renderer & transactional snapshot/revert', () => {
   });
 
   it('retains a rolling window of the 10 most recent snapshots and prunes older ones', async () => {
-    const baseRulePath = path.join(homeDir, 'hubs', 'default', 'rules', 'base.md');
+    const baseRulePath = path.join(homeDir, 'hubs', 'default', 'profiles', 'default', 'rules', 'base.md');
 
     for (let i = 1; i <= 12; i += 1) {
       await fs.writeFile(

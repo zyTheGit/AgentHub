@@ -224,7 +224,8 @@ export class SnapshotRecorder {
       }
     }
 
-    if (changedFiles.length === 0 && changedManifests.length === 0) {
+    // 仅当有实际投影文件/软链/配置发生变更时才落盘事务快照（避免 manifest updatedAt 引起空快照）
+    if (changedFiles.length === 0) {
       return undefined;
     }
 

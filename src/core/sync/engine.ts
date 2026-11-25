@@ -29,7 +29,6 @@ import {
   type CleanupSnapshot,
   rollbackCleanupSnapshots,
 } from './stale-cleaner.js';
-import { collectExcludeEntries } from './sync-helpers.js';
 import {
   assertIsolatedWritesInsideProject,
   captureSyncBeforeState,
