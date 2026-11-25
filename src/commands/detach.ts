@@ -16,6 +16,7 @@ import {
 } from '../core/sot/index.js';
 import {
   cleanGlobalProjections,
+  cleanLocalProjections,
   cleanProjectProjections,
   collectProjectCleanContext,
   type HubRemoveTarget,
@@ -26,6 +27,7 @@ import { type HubId, HubIdSchema, type TargetId } from '../schema/index.js';
 
 export interface DetachCliOptions {
   readonly hub?: string;
+  readonly local?: boolean;
   readonly dryRun?: boolean;
   readonly purgeOverlay?: boolean;
 }
@@ -392,18 +394,20 @@ async function detachHubTarget(homeDir: string, target: string, dryRun: boolean)
   console.log(`  注：SoT 源码目录已安全保留: ${result.preservedHubDirs.join(', ')}`);
 }
 
-/** 注册统一解绑命令 `ahub detach [<project>] [--hub <id>] [--dry-run]`。 */
+/** 注册统一解绑命令 `ahub detach [<project>] [--hub <id>] [--local] [--dry-run]`。 */
 export function registerDetachCommand(program: Command): void {
   program
     .command('detach [project]')
-    .description('解绑指定项目或命名配置库（Hub），安全剥离托管块、JSON 键与技能软链')
+    .description('解绑指定项目、本地 .agenthub/ 或命名配置库（Hub），安全剥离托管块、JSON 键与技能软链')
     .option('--hub <id>', '按 Hub ID 批量卸载（或传 all 卸载全部 Hub）')
+    .option('--local', '按当前目录 .agenthub/state/manifest.json 剥离本地投影（零 Global Home 依赖）', false)
     .option('-d, --dry-run', '模拟执行，预览将要解绑与清理的目标但不实际修改磁盘')
     .option('--purge-overlay', '单项目解绑时同时彻底清理 Hub 中的 overlays/<project>/ 覆盖层目录')
     .addHelpText(
       'after',
       `
 示例:
+  ahub detach --local              剥离当前仓库 .agenthub/ 管理的投影（保留块外手写内容）
   ahub detach my-web-app           解绑项目并安全清理托管块、MCP 投影与技能软链
   ahub detach my-web-app --dry-run 预览单项目解绑与清理影响面（不写盘）
   ahub detach --hub work --dry-run 预览卸载受控隔离子库将清理的全部项目投影与全局状态
@@ -412,24 +416,37 @@ export function registerDetachCommand(program: Command): void {
 `,
     )
     .action(async (project: string | undefined, options: DetachCliOptions, cmd: Command) => {
-      if (project && options.hub) {
+      const modeCount = [Boolean(project), Boolean(options.hub), Boolean(options.local)].filter(
+        Boolean,
+      ).length;
+      if (modeCount > 1) {
         throw new AgentHubError(
           'INVALID_USAGE',
-          '不能同时指定 <project> 与 --hub <id>',
+          '不能同时指定 <project>、--hub <id> 或 --local',
           EXIT_CODES.USAGE,
         );
       }
-      if (!project && !options.hub) {
+      if (modeCount === 0) {
         throw new AgentHubError(
           'INVALID_USAGE',
-          '请指定项目名 <project> 或 --hub <id>',
+          '请指定项目名 <project>、--hub <id> 或 --local',
           EXIT_CODES.USAGE,
         );
       }
 
+      const dryRun = Boolean(options.dryRun);
+      if (options.local) {
+        const report = await cleanLocalProjections(process.cwd(), { dryRun });
+        const prefix = dryRun ? '[Dry-Run] ' : '';
+        console.log(`✔ ${prefix}已剥离当前仓库 .agenthub/ 托管投影 (${process.cwd()})`);
+        console.log(
+          `  * 清理文件 ${report.cleanedFiles.length} 个, 移除空壳/托管文件 ${report.removedFiles.length} 个, 移除目录/技能链接 ${report.removedDirs.length} 项`,
+        );
+        return;
+      }
+
       const globalOpts = cmd.optsWithGlobals() as { home?: string };
       const homeDir = await resolveHubHome(globalOpts.home);
-      const dryRun = Boolean(options.dryRun);
 
       if (options.hub) {
         await detachHubTarget(homeDir, options.hub, dryRun);

@@ -29,7 +29,7 @@ import {
 
 /** 合并后的单段规则内容（含激活模式与触发元数据）。 */
 export interface RuleSegment {
-  readonly layer: 'global' | 'profile' | 'overlay';
+  readonly layer: 'global' | 'repo-local' | 'profile' | 'overlay';
   readonly source: string;
   readonly name: string;
   /** 去除 YAML frontmatter 后的规则正文（LF 归一化、去尾部空白） */

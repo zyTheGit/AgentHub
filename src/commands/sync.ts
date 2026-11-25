@@ -1,10 +1,11 @@
 import type { Command } from 'commander';
-import { resolveHubHome } from '../core/sot/index.js';
+import { hasRepoLocalConfig, resolveHubHome } from '../core/sot/index.js';
 import {
   type AgyPluginVariableGuide,
   type SyncOptions,
   type SyncReport,
   syncAllProjects,
+  syncLocalProject,
   syncProject,
   syncSystem,
   syncSystemAndAllProjects,
@@ -15,6 +16,7 @@ interface SyncCliOptions {
   readonly system?: boolean;
   readonly globalOnly?: boolean;
   readonly projectsOnly?: boolean;
+  readonly local?: boolean;
   readonly dryRun?: boolean;
   readonly force?: boolean;
 }
@@ -110,13 +112,15 @@ export function registerSyncCommand(program: Command): void {
     .option('--system', '仅同步系统级配置（Rules / Skills / Agents / System MCP）')
     .option('-g, --global-only', '--system 的兼容别名，仅同步系统级配置')
     .option('--projects-only', '仅批量同步所有项目，不修改用户主目录')
+    .option('--local', '使用当前目录 .agenthub/ 配置进行单仓同步（零 Global Home 依赖）')
     .option('-d, --dry-run', '模拟执行，不实际修改磁盘文件')
     .option('-f, --force', '强制覆盖被手动修改的托管块（并允许 >24KB 规则文件带告警放行）')
     .addHelpText(
       'after',
       `
 示例:
-  ahub sync                           同步系统级 + 全部项目（等同 ahub sync --all）
+  ahub sync                           在含 .agenthub/ 目录优先本地同步，否则同步系统级 + 全部项目
+  ahub sync --local                   强制使用当前目录 .agenthub/ 同步（不依赖 Global Home）
   ahub sync --system                  仅同步系统级（~/.gemini/config/、~/.qoder/ 等）
   ahub sync --projects-only           仅批量同步项目级，不触碰用户主目录
   ahub sync my-web-app                仅同步指定单项目（系统级漂移时末尾提示）
@@ -124,14 +128,26 @@ export function registerSyncCommand(program: Command): void {
     )
     .action(async (project: string | undefined, options: SyncCliOptions, cmd: Command) => {
       const globalOpts = cmd.optsWithGlobals() as { home?: string };
-      const homeDir = await resolveHubHome(globalOpts.home);
-
       const isSystemOnly = Boolean(options.system || options.globalOnly);
       const isProjectsOnly = Boolean(options.projectsOnly);
       const syncOpts: SyncOptions = {
         dryRun: options.dryRun,
         force: options.force,
       };
+
+      const shouldUseLocal =
+        Boolean(options.local) ||
+        (!project && !options.all && !isSystemOnly && !isProjectsOnly && (await hasRepoLocalConfig(process.cwd())));
+
+      if (shouldUseLocal) {
+        const targetDir =
+          project && (await hasRepoLocalConfig(project)) ? project : process.cwd();
+        const report = await syncLocalProject(targetDir, syncOpts);
+        printSyncReport(report);
+        return;
+      }
+
+      const homeDir = await resolveHubHome(globalOpts.home);
 
       if (isSystemOnly) {
         console.log('[System] 正在同步系统级配置...');

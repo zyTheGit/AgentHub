@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { pathIdentityKey, readTextIfExists } from '../../infra/fsutil.js';
-import type { McpServerConfig } from '../../schema/index.js';
+import type { BundleSettings, McpServerConfig } from '../../schema/index.js';
 import { DEFAULT_TARGETS } from '../../schema/index.js';
 import { AgentHubError } from '../errors.js';
 import { getHubPaths } from './home.js';
@@ -14,6 +14,7 @@ import {
   parseScopedRef,
   resolveProfileChain,
 } from './loader.js';
+import { hasRepoLocalConfig, resolveRepoLocalProject } from './local-resolver.js';
 import {
   collectProfileRules,
   hubDirOf,
@@ -83,6 +84,10 @@ export async function resolveProject(
   }
 
   const system = await resolveSystemInternal(paths, machine, hubMap);
+  const repoLocal =
+    binding.path && (await hasRepoLocalConfig(binding.path))
+      ? await resolveRepoLocalProject(binding.path)
+      : undefined;
   const effectiveProfile = overlay?.profile ?? binding.profile;
   const profileChain = await resolveProfileChain(
     paths,
@@ -96,6 +101,20 @@ export async function resolveProject(
   const skillMap = new Map<string, ResolvedSkillRef>();
   const agentMap = new Map<string, ResolvedAgentRef>();
   const sourcedMcpMap = new Map<string, SourcedMcpEntry>();
+
+  // Layer 1: Repo-local (.agenthub/) 基线资产
+  if (repoLocal) {
+    ruleSegments.push(...repoLocal.ruleSegments);
+    for (const skill of repoLocal.skills) {
+      skillMap.set(skill.name, skill);
+    }
+    for (const agent of repoLocal.agents) {
+      agentMap.set(agent.name, agent);
+    }
+    for (const [serverName, cfg] of Object.entries(repoLocal.mcpServers)) {
+      sourcedMcpMap.set(serverName, { config: cfg, sourceHub: 'repo-local' });
+    }
+  }
 
   for (const node of profileChain) {
     const nodeHubDir = hubDirOf(paths, node.hub, hubMap, machine.external_hubs);
@@ -261,6 +280,9 @@ export async function resolveProject(
   const targets = overlay?.targets ?? binding.targets ?? machine.global_targets ?? [...DEFAULT_TARGETS];
   const gitExclude = overlay?.git_exclude ?? binding.git_exclude ?? Boolean(ownerManifest?.isolated);
 
+  const mergedSettings = mergeBundleSettings(repoLocal?.settings, overlay?.settings);
+  const mergedIgnore = mergeStringList(repoLocal?.ignore, overlay?.ignore);
+
   return {
     projectName,
     projectPath: binding.path,
@@ -278,7 +300,44 @@ export async function resolveProject(
     mcpServers,
     deduplicatedMcpServers: deduplicatedMcpServers.sort((a, b) => a.localeCompare(b)),
     inheritedSystem,
-    ...(overlay?.settings ? { settings: overlay.settings } : {}),
-    ...(overlay?.ignore ? { ignore: overlay.ignore } : {}),
+    ...(mergedSettings ? { settings: mergedSettings } : {}),
+    ...(mergedIgnore ? { ignore: mergedIgnore } : {}),
+  };
+}
+
+function mergeStringList(
+  base?: readonly string[],
+  extra?: readonly string[],
+): string[] | undefined {
+  if (!base?.length && !extra?.length) {
+    return undefined;
+  }
+  return Array.from(new Set([...(base ?? []), ...(extra ?? [])]));
+}
+
+function mergeBundleSettings(
+  base?: BundleSettings,
+  override?: BundleSettings,
+): BundleSettings | undefined {
+  if (!base && !override) {
+    return undefined;
+  }
+  const allow = mergeStringList(base?.permissions?.allow, override?.permissions?.allow);
+  const ask = mergeStringList(base?.permissions?.ask, override?.permissions?.ask);
+  const deny = mergeStringList(base?.permissions?.deny, override?.permissions?.deny);
+  const hasPerms = Boolean(allow || ask || deny);
+  const hooks =
+    base?.hooks || override?.hooks ? { ...(base?.hooks ?? {}), ...(override?.hooks ?? {}) } : undefined;
+  return {
+    ...(hasPerms
+      ? {
+          permissions: {
+            ...(allow ? { allow } : {}),
+            ...(ask ? { ask } : {}),
+            ...(deny ? { deny } : {}),
+          },
+        }
+      : {}),
+    ...(hooks ? { hooks } : {}),
   };
 }
