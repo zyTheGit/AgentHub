@@ -4,12 +4,12 @@ import { pathIdentityKey, readTextIfExists } from '../../infra/fsutil.js';
 import type { MachineConfig, ProjectBinding } from '../../schema/index.js';
 import { extractManagedBlock, sha256 } from '../markers.js';
 import type { HubPaths } from '../sot/home.js';
-import { loadCustomTargets, loadMachineConfig } from '../sot/loader.js';
+import { discoverHubs, loadCustomTargets, loadMachineConfig } from '../sot/loader.js';
 import { resolveProject, resolveSystem } from '../sot/resolver.js';
 import { createTargetRegistry, planProjectProjections } from '../sync/index.js';
 import { isDir, readJsonObj } from './checks-budget.js';
 
-export { checkPendingCards, checkSyncedSkillDocs } from './checks-misc.js';
+export { checkSyncedSkillDocs } from './checks-misc.js';
 
 export type DoctorIssueLevel = 'error' | 'warn' | 'info';
 
@@ -47,7 +47,7 @@ async function readFingerprintMap(fpPath: string): Promise<Record<string, string
   return out;
 }
 
-/** 1. 检查 Hub 目录、machine.local.yaml 与纳管项目路径是否存在 */
+/** 1. 检查 Hub 目录、machine.yaml 与纳管项目路径是否存在 */
 export async function checkHubAndProjects(
   _homeDir: string,
   paths: HubPaths,
@@ -60,17 +60,17 @@ export async function checkHubAndProjects(
       level: 'error',
       code: 'HUB_HOME_NOT_FOUND',
       message: `Hub 根目录不存在: ${paths.homeDir}`,
-      hint: '请先运行 "ahub hub init" 初始化 Hub',
+      hint: '请先运行 "ahub init --global" 初始化 Global Home',
     });
     return { issues };
   }
 
-  if (!(await isDir(paths.personalDir))) {
+  if (!(await isDir(paths.systemDir))) {
     issues.push({
-      level: 'error',
-      code: 'PERSONAL_HUB_NOT_FOUND',
-      message: `Personal Hub 目录不存在: ${paths.personalDir}`,
-      hint: '请运行 "ahub hub init" 或 "ahub hub restore" 恢复',
+      level: 'warn',
+      code: 'SYSTEM_DIR_NOT_FOUND',
+      message: `System 全局底座目录不存在: ${paths.systemDir}`,
+      hint: '请运行 "ahub init --global" 或 "ahub hub restore" 恢复',
     });
   }
 
@@ -82,27 +82,23 @@ export async function checkHubAndProjects(
     issues.push({
       level: 'error',
       code: 'MACHINE_CONFIG_INVALID',
-      message: `machine.local.yaml 缺失或格式错误: ${msg}`,
-      hint: '请检查 .local/machine.local.yaml 或运行 "ahub hub restore"',
+      message: `machine.yaml 缺失或格式错误: ${msg}`,
+      hint: '请检查 .local/machine.yaml 或运行 "ahub hub restore"',
     });
     return { issues };
   }
 
-  const hasCompanyProjects = Object.values(machine.projects).some((p) => p.hub === 'company');
-  if (!(await isDir(paths.companyDir))) {
-    if (hasCompanyProjects) {
+  const hubMap = await discoverHubs(paths, machine.external_hubs);
+  const missingHubs = new Set<string>();
+  for (const [name, binding] of Object.entries(machine.projects)) {
+    if (!hubMap.has(binding.hub) && !missingHubs.has(binding.hub)) {
+      missingHubs.add(binding.hub);
       issues.push({
         level: 'error',
-        code: 'COMPANY_HUB_NOT_FOUND',
-        message: `已注册 company 域项目但 Company Hub 目录缺失: ${paths.companyDir}`,
-        hint: '请恢复 company Hub 目录，或运行 "ahub hub detach company" 卸载公司域',
-      });
-    } else if (machine.hubs.company !== undefined) {
-      issues.push({
-        level: 'info',
-        code: 'COMPANY_HUB_NOT_FOUND',
-        message: `Company Hub 目录未挂载（当前以纯个人单库模式运行）: ${paths.companyDir}`,
-        hint: '如无需公司域可运行 "ahub hub detach company" 清理残留配置',
+        code: 'HUB_NOT_FOUND',
+        project: name,
+        message: `项目 "${name}" 绑定的配置库 "${binding.hub}" 目录缺失`,
+        hint: `请恢复配置库 "${binding.hub}"，或运行 "ahub detach --hub ${binding.hub}" 解绑`,
       });
     }
   }
@@ -112,7 +108,7 @@ export async function checkHubAndProjects(
       level: 'error',
       code: 'PROJECT_NOT_REGISTERED',
       project: projectFilter,
-      message: `项目 "${projectFilter}" 未在 machine.local.yaml 中注册`,
+      message: `项目 "${projectFilter}" 未在 machine.yaml 中注册`,
       hint: '运行 "ahub project add <path>" 注册项目',
     });
   }
@@ -130,7 +126,7 @@ export async function checkHubAndProjects(
         code: 'PROJECT_PATH_NOT_FOUND',
         project: name,
         message: `项目 "${name}" 路径不存在或不是目录: ${binding.path || '(空路径)'}`,
-        hint: '请更新 machine.local.yaml 中对应项目的 path',
+        hint: '请更新 .local/machine.yaml 中对应项目的 path',
       });
     }
   }

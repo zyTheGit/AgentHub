@@ -1,31 +1,35 @@
 import path from 'node:path';
-import { isDir, readTextIfExists } from '../../infra/fsutil.js';
+import { readTextIfExists } from '../../infra/fsutil.js';
 import type {
-  HubKind,
+  BundleSettings,
+  HubId,
   MachineConfig,
   McpServerConfig,
   SkillLinkMode,
   TargetId,
   TargetOptions,
 } from '../../schema/index.js';
-import { AgentHubError } from '../errors.js';
 import {
   parseRuleFrontmatter,
   type RuleActivation,
   type RuleTriggerMetadata,
 } from '../sync/target-registry.js';
-import { getHubPaths, type HubPaths } from './home.js';
+import { getHubPaths, getNamedHubDir, type HubPaths } from './home.js';
 import {
+  assertHubReferenceAllowed,
   assertPathInsideHubDir,
+  type DiscoveredHub,
+  discoverHubs,
   listMarkdownFiles,
-  loadGlobalProfile,
   loadMachineConfig,
   loadMcpRegistry,
+  loadSystemConfig,
+  parseScopedRef,
 } from './loader.js';
 
 /** 合并后的单段规则内容（含激活模式与触发元数据）。 */
 export interface RuleSegment {
-  readonly layer: 'global' | 'profile' | 'overlay';
+  readonly layer: 'global' | 'repo-local' | 'profile' | 'overlay';
   readonly source: string;
   readonly name: string;
   /** 去除 YAML frontmatter 后的规则正文（LF 归一化、去尾部空白） */
@@ -41,43 +45,39 @@ export interface RuleSegment {
 /** 解析后的 Skill 引用（指向源目录）。 */
 export interface ResolvedSkillRef {
   readonly name: string;
-  readonly sourceHub: HubKind;
+  readonly sourceHub: HubId | 'system';
   readonly sourceDir: string;
 }
 
 /** 解析后的 Agent 角色定义引用。 */
 export interface ResolvedAgentRef {
   readonly name: string;
-  readonly sourceHub: HubKind;
+  readonly sourceHub: HubId | 'system';
   readonly sourcePath: string;
   readonly content: string;
 }
 
-/** 系统级（Layer 0 / User Scope）解析结果（Fail-Closed 仅允许 personal 或 system 域资产）。 */
+/** 系统级（Layer 0 / User Scope）解析结果（Fail-Closed 严禁混入 isolated: true 子库资产）。 */
 export interface ResolvedSystemConfig {
-  readonly hub: 'personal' | 'system';
+  readonly hub: 'system';
   readonly globalDir: string;
-  /** 是否存在显式声明的 personal/global/profile.yaml */
-  readonly hasGlobalProfile: boolean;
+  readonly hasSystemConfig: boolean;
   readonly targets: TargetId[];
   readonly skillLinkMode: SkillLinkMode;
   readonly ruleSegments: RuleSegment[];
   readonly skills: ResolvedSkillRef[];
   readonly agents: ResolvedAgentRef[];
   readonly mcpServers: Record<string, McpServerConfig>;
+  readonly settings?: BundleSettings;
+  readonly ignore?: string[];
 }
 
 /** 项目继承链中剥离的系统级审计摘要（System Scope ∩ Project Scope = ∅）。 */
 export interface InheritedSystemAudit {
-  /** Profile extends 链中是否声明了 personal:global（或简写 global） */
   readonly declaredInExtends: boolean;
-  /** 从项目继承链中剥离的系统级 Profile key 列表 */
   readonly strippedProfileKeys: readonly string[];
-  /** 当前系统级生效规则文件名列表 */
   readonly systemRuleNames: readonly string[];
-  /** 当前系统级生效 Skill 名称列表 */
   readonly systemSkillNames: readonly string[];
-  /** 当前系统级生效 MCP Server 名称列表 */
   readonly systemMcpNames: readonly string[];
 }
 
@@ -85,7 +85,7 @@ export interface InheritedSystemAudit {
 export interface ResolvedProjectConfig {
   readonly projectName: string;
   readonly projectPath: string;
-  readonly hub: HubKind;
+  readonly hub: HubId;
   readonly profile: string;
   readonly targets: TargetId[];
   readonly gitExclude: boolean;
@@ -102,58 +102,29 @@ export interface ResolvedProjectConfig {
   readonly deduplicatedMcpServers: string[];
   /** 系统级剥离与基线来源审计信息 */
   readonly inheritedSystem: InheritedSystemAudit;
+  readonly settings?: BundleSettings;
+  readonly ignore?: string[];
 }
 
 export interface SourcedMcpEntry {
   readonly config: McpServerConfig;
-  readonly sourceHub: HubKind;
+  readonly sourceHub: HubId | 'system';
 }
 
-export function hubDirOf(paths: HubPaths, hub: HubKind): string {
-  if (hub === 'personal') {
-    return paths.personalDir;
-  }
+export function hubDirOf(
+  paths: HubPaths,
+  hub: HubId | 'system',
+  hubMap?: ReadonlyMap<HubId, DiscoveredHub>,
+  externalHubs?: Record<string, string>,
+): string {
   if (hub === 'system') {
     return paths.systemDir;
   }
-  return paths.companyDir;
-}
-
-export function assertIsolation(ownerHub: HubKind, ref: string, kind: string): void {
-  if (ownerHub === 'personal' && ref.trim().startsWith('company:')) {
-    throw new AgentHubError(
-      'ISOLATION_VIOLATION',
-      `域隔离违规：personal 项目禁止引用 company 域${kind} "${ref}"`,
-      1,
-    );
-  }
-}
-
-function assertSystemPersonalRef(ref: string, kind: string): void {
-  if (ref.trim().startsWith('company:')) {
-    throw new AgentHubError(
-      'ISOLATION_VIOLATION',
-      `系统级隔离违规：系统级配置严禁引用 company 域${kind} "${ref}"`,
-      1,
-    );
-  }
-}
-
-export function parseScopedName(ref: string, defaultHub: HubKind): { hub: HubKind; name: string } {
-  const idx = ref.indexOf(':');
-  if (idx === -1) {
-    return { hub: defaultHub, name: ref.trim() };
-  }
-  const prefix = ref.slice(0, idx).trim();
-  const name = ref.slice(idx + 1).trim();
-  if (prefix !== 'personal' && prefix !== 'company' && prefix !== 'system') {
-    throw new AgentHubError('CONFIG_VALIDATION_ERROR', `无效的域前缀 "${prefix}": ${ref}`, 2);
-  }
-  return { hub: prefix as HubKind, name };
+  return hubMap?.get(hub)?.dir ?? getNamedHubDir(paths, hub, externalHubs);
 }
 
 export function toRuleSegment(
-  layer: 'global' | 'profile' | 'overlay',
+  layer: RuleSegment['layer'],
   source: string,
   name: string,
   rawText: string,
@@ -175,7 +146,7 @@ export function toRuleSegment(
 
 export async function collectProfileRules(
   profileDir: string,
-  layer: 'global' | 'profile',
+  layer: RuleSegment['layer'],
   sourceLabel: string,
   declaredRules: string[] | undefined,
   ownerHubDir: string,
@@ -198,24 +169,19 @@ export async function collectProfileRules(
 
 export async function resolveMcpRefWithSource(
   paths: HubPaths,
-  ownerHub: HubKind,
-  defaultHub: HubKind,
+  ownerScope: 'system' | HubId,
+  defaultHub: 'system' | HubId,
   ref: string,
+  hubMap: ReadonlyMap<HubId, DiscoveredHub>,
+  externalHubs?: Record<string, string>,
 ): Promise<Record<string, SourcedMcpEntry>> {
-  assertIsolation(ownerHub, ref, 'MCP');
-  const { hub, name } = parseScopedName(ref, defaultHub);
-  if (ownerHub === 'personal' && hub === 'company') {
-    throw new AgentHubError(
-      'ISOLATION_VIOLATION',
-      `域隔离违规：personal 项目禁止引用 company 域 MCP "${ref}"`,
-      1,
-    );
-  }
+  const parsed = parseScopedRef(ref, defaultHub);
+  assertHubReferenceAllowed(ownerScope, parsed.hub, hubMap, 'MCP', ref);
 
-  const hubDir = hubDirOf(paths, hub);
-  const candidate = name.endsWith('.yaml')
-    ? path.join(hubDir, name)
-    : path.join(hubDir, 'mcp', `${name}.yaml`);
+  const hubDir = hubDirOf(paths, parsed.hub, hubMap, externalHubs);
+  const candidate = parsed.name.endsWith('.yaml')
+    ? path.join(hubDir, parsed.name)
+    : path.join(hubDir, 'mcp', `${parsed.name}.yaml`);
   await assertPathInsideHubDir(candidate, hubDir, `MCP 配置 "${ref}"`);
 
   const text = await readTextIfExists(candidate);
@@ -223,19 +189,17 @@ export async function resolveMcpRefWithSource(
     const registry = await loadMcpRegistry(candidate);
     const out: Record<string, SourcedMcpEntry> = {};
     for (const [serverName, config] of Object.entries(registry.servers)) {
-      out[serverName] = { config, sourceHub: hub };
+      out[serverName] = { config, sourceHub: parsed.hub };
     }
     return out;
   }
 
-  // personal 域不再 fallback 到 personal/mcp/personal.yaml；
-  // company 域允许按 server 名从 company/mcp/company.yaml 精准拾取同名条目（绝不扩散其它 server）
-  if (hub === 'company' && !name.endsWith('.yaml')) {
-    const companyPoolPath = path.join(hubDir, 'mcp', 'company.yaml');
-    const pool = await loadMcpRegistry(companyPoolPath);
-    const matched = pool.servers[name];
+  if (parsed.hub !== 'system' && !parsed.name.endsWith('.yaml')) {
+    const hubPoolPath = path.join(hubDir, 'mcp', `${parsed.hub}.yaml`);
+    const pool = await loadMcpRegistry(hubPoolPath);
+    const matched = pool.servers[parsed.name];
     if (matched) {
-      return { [name]: { config: matched, sourceHub: 'company' } };
+      return { [parsed.name]: { config: matched, sourceHub: parsed.hub } };
     }
   }
 
@@ -264,79 +228,43 @@ export function stableMcpSignature(cfg: McpServerConfig): string {
 export async function resolveSystemInternal(
   paths: HubPaths,
   machine: MachineConfig,
+  hubMapArg?: ReadonlyMap<HubId, DiscoveredHub>,
 ): Promise<ResolvedSystemConfig> {
-  const explicitSystemDir = machine.hubs.system?.trim();
-  const configuredSystemDir = explicitSystemDir
-    ? path.resolve(explicitSystemDir).replaceAll('\\', '/')
-    : paths.systemDir;
-  const isSystemRoot = await isDir(configuredSystemDir);
+  const hubMap = hubMapArg ?? (await discoverHubs(paths, machine.external_hubs));
+  const systemDir = paths.systemDir;
+  await assertPathInsideHubDir(systemDir, paths.homeDir, '系统级 system 目录');
 
-  const globalDir = isSystemRoot ? configuredSystemDir : path.join(paths.personalDir, 'global');
-  const ownerRootDir = isSystemRoot ? configuredSystemDir : paths.personalDir;
-  const systemHub: 'personal' | 'system' = isSystemRoot ? 'system' : 'personal';
-  await assertPathInsideHubDir(globalDir, ownerRootDir, '系统级 global 目录');
-
-  const loadedProfile = await loadGlobalProfile(
-    isSystemRoot ? configuredSystemDir : paths.personalDir,
-    isSystemRoot,
-  );
+  const loadedConfig = await loadSystemConfig(systemDir);
   const ruleSegments: RuleSegment[] = [];
   const skillMap = new Map<string, ResolvedSkillRef>();
   const agentMap = new Map<string, ResolvedAgentRef>();
   const mcpServers: Record<string, McpServerConfig> = {};
 
-  if (loadedProfile.exists && loadedProfile.config) {
-    const config = loadedProfile.config;
+  if (loadedConfig.exists && loadedConfig.config) {
+    const config = loadedConfig.config;
 
     for (const parentRef of config.extends ?? []) {
-      assertSystemPersonalRef(parentRef, 'Profile');
-      const parsed = parseScopedName(parentRef, systemHub);
-      if (parsed.hub !== 'personal' && parsed.hub !== 'system') {
-        throw new AgentHubError(
-          'ISOLATION_VIOLATION',
-          `系统级隔离违规：系统 Profile 禁止继承非受信任 Profile "${parentRef}"`,
-          1,
-        );
-      }
+      const parsed = parseScopedRef(parentRef, 'system');
+      assertHubReferenceAllowed('system', parsed.hub, hubMap, 'Profile', parentRef);
     }
 
     ruleSegments.push(
-      ...(await collectProfileRules(
-        globalDir,
-        'global',
-        isSystemRoot ? 'system:global' : 'personal:global',
-        config.rules,
-        ownerRootDir,
-      )),
+      ...(await collectProfileRules(systemDir, 'global', 'system', config.rules, systemDir)),
     );
 
     for (const skillRef of config.skills ?? []) {
-      assertSystemPersonalRef(skillRef, 'Skill');
-      const parsed = parseScopedName(skillRef, systemHub);
-      if (parsed.hub !== 'personal' && parsed.hub !== 'system') {
-        throw new AgentHubError(
-          'ISOLATION_VIOLATION',
-          `系统级隔离违规：系统级 Skill "${skillRef}" 必须归属 personal 或 system 域`,
-          1,
-        );
-      }
-      const skillHubDir = parsed.hub === 'system' ? configuredSystemDir : paths.personalDir;
+      const parsed = parseScopedRef(skillRef, 'system');
+      assertHubReferenceAllowed('system', parsed.hub, hubMap, 'Skill', skillRef);
+      const skillHubDir = hubDirOf(paths, parsed.hub, hubMap, machine.external_hubs);
       const sourceDir = path.join(skillHubDir, 'skills', parsed.name);
       await assertPathInsideHubDir(sourceDir, skillHubDir, `系统级 Skill "${parsed.name}"`);
       skillMap.set(parsed.name, { name: parsed.name, sourceHub: parsed.hub, sourceDir });
     }
 
     for (const agentRef of config.agents ?? []) {
-      assertSystemPersonalRef(agentRef, 'Agent');
-      const parsed = parseScopedName(agentRef, systemHub);
-      if (parsed.hub !== 'personal' && parsed.hub !== 'system') {
-        throw new AgentHubError(
-          'ISOLATION_VIOLATION',
-          `系统级隔离违规：系统级 Agent "${agentRef}" 必须归属 personal 或 system 域`,
-          1,
-        );
-      }
-      const agentHubDir = parsed.hub === 'system' ? configuredSystemDir : paths.personalDir;
+      const parsed = parseScopedRef(agentRef, 'system');
+      assertHubReferenceAllowed('system', parsed.hub, hubMap, 'Agent', agentRef);
+      const agentHubDir = hubDirOf(paths, parsed.hub, hubMap, machine.external_hubs);
       const fileName = parsed.name.endsWith('.md') ? parsed.name : `${parsed.name}.md`;
       const sourcePath = path.join(agentHubDir, 'agents', fileName);
       await assertPathInsideHubDir(sourcePath, agentHubDir, `系统级 Agent "${parsed.name}"`);
@@ -352,89 +280,62 @@ export async function resolveSystemInternal(
     }
 
     for (const mcpRef of config.mcp ?? []) {
-      assertSystemPersonalRef(mcpRef, 'MCP');
-      const entries = await resolveMcpRefWithSource(paths, 'personal', systemHub, mcpRef);
+      const entries = await resolveMcpRefWithSource(
+        paths,
+        'system',
+        'system',
+        mcpRef,
+        hubMap,
+        machine.external_hubs,
+      );
       for (const [serverName, entry] of Object.entries(entries)) {
-        if (entry.sourceHub !== 'personal' && entry.sourceHub !== 'system') {
-          throw new AgentHubError(
-            'ISOLATION_VIOLATION',
-            `系统级隔离违规：系统级 MCP "${serverName}" 必须归属 personal 或 system 域`,
-            1,
-          );
-        }
+        assertHubReferenceAllowed('system', entry.sourceHub, hubMap, 'MCP', mcpRef);
         mcpServers[serverName] = entry.config;
       }
     }
   } else {
-    // 兼容模式：缺失 profile.yaml 时仅扫描 rules/*.md
     ruleSegments.push(
-      ...(await collectProfileRules(
-        globalDir,
-        'global',
-        isSystemRoot ? 'system:global' : 'personal:global',
-        undefined,
-        ownerRootDir,
-      )),
+      ...(await collectProfileRules(systemDir, 'global', 'system', undefined, systemDir)),
     );
   }
 
-  // 系统级 MCP 唯一收口于 mcp.yaml
-  const globalMcpPath = path.join(globalDir, 'mcp.yaml');
+  const globalMcpPath = path.join(systemDir, 'mcp.yaml');
   if (await readTextIfExists(globalMcpPath)) {
-    await assertPathInsideHubDir(globalMcpPath, ownerRootDir, '系统级 MCP 配置');
+    await assertPathInsideHubDir(globalMcpPath, systemDir, '系统级 MCP 配置');
     const globalMcp = await loadMcpRegistry(globalMcpPath);
     Object.assign(mcpServers, globalMcp.servers);
   }
 
-  // Fail-Closed 终检：确保返回的所有系统级资产严格归属 personal/system 域且路径不溢出
+  // Fail-Closed 终检：确保返回的所有系统级资产不引用 isolated: true 配置库且路径不溢出
   const skills = Array.from(skillMap.values());
   const agents = Array.from(agentMap.values());
   for (const skill of skills) {
-    if (skill.sourceHub !== 'personal' && skill.sourceHub !== 'system') {
-      throw new AgentHubError(
-        'ISOLATION_VIOLATION',
-        `系统级隔离违规：Skill "${skill.name}" 来源域非法 (${skill.sourceHub})`,
-        1,
-      );
-    }
-    const skillHubDir = skill.sourceHub === 'system' ? configuredSystemDir : paths.personalDir;
+    assertHubReferenceAllowed('system', skill.sourceHub, hubMap, 'Skill', skill.name);
+    const skillHubDir = hubDirOf(paths, skill.sourceHub, hubMap, machine.external_hubs);
     await assertPathInsideHubDir(skill.sourceDir, skillHubDir, `系统级 Skill "${skill.name}"`);
   }
   for (const agent of agents) {
-    if (agent.sourceHub !== 'personal' && agent.sourceHub !== 'system') {
-      throw new AgentHubError(
-        'ISOLATION_VIOLATION',
-        `系统级隔离违规：Agent "${agent.name}" 来源域非法 (${agent.sourceHub})`,
-        1,
-      );
-    }
-    const agentHubDir = agent.sourceHub === 'system' ? configuredSystemDir : paths.personalDir;
+    assertHubReferenceAllowed('system', agent.sourceHub, hubMap, 'Agent', agent.name);
+    const agentHubDir = hubDirOf(paths, agent.sourceHub, hubMap, machine.external_hubs);
     await assertPathInsideHubDir(agent.sourcePath, agentHubDir, `系统级 Agent "${agent.name}"`);
   }
 
-  const targets = Array.isArray(machine.targets)
-    ? [...machine.targets]
-    : [...machine.targets.global];
-
   return {
-    hub: systemHub,
-    globalDir,
-    hasGlobalProfile: loadedProfile.exists,
-    targets,
+    hub: 'system',
+    globalDir: systemDir,
+    hasSystemConfig: loadedConfig.exists,
+    targets: [...machine.global_targets],
     skillLinkMode: machine.skill_link_mode,
     ruleSegments,
     skills,
     agents,
     mcpServers,
+    ...(loadedConfig.config?.settings ? { settings: loadedConfig.config.settings } : {}),
+    ...(loadedConfig.config?.ignore ? { ignore: loadedConfig.config.ignore } : {}),
   };
 }
 
-/**
- * 解析系统级（Layer 0 / User Scope）资产：
- * - 读取 `personal/global/profile.yaml`（缺失时 rules 兼容扫描 `global/rules/*.md`，skills 为空）
- * - 读取 `personal/global/mcp.yaml`（无 `personal/mcp/personal.yaml` fallback）
- * - 强制 Fail-Closed 校验所有资产归属 `personalDir` 且 `sourceHub === 'personal'`
- */
+/** 解析系统级（Layer 0 / User Scope）资产（<home>/system/config.yaml + system/mcp.yaml）。 */
 export async function resolveSystem(homeDir: string): Promise<ResolvedSystemConfig> {
   const paths = getHubPaths(homeDir);
   const machine = await loadMachineConfig(paths.machineConfigPath);

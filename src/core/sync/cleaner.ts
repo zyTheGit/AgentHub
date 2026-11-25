@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pathIdentityKey } from '../../infra/fsutil.js';
 import type { CustomTargetDefinition, TargetId } from '../../schema/index.js';
 import { getHubPaths } from '../sot/home.js';
+import { discoverHubs, loadMachineConfig } from '../sot/loader.js';
 import {
   cleanManagedFile,
   cleanTomlManagedFile,
@@ -16,6 +17,7 @@ import {
 import { removeGitExclude } from './exclude.js';
 import { getManifestPath, loadManifest } from './manifest.js';
 import { CODEX_MCP_START, removeManagedJsonKeys } from './mcp-matrix.js';
+import { removeManagedJsonSetItems } from './settings-merger.js';
 import { removeManagedSkillTarget } from './skill-linker.js';
 import { hasSourceHeaderSignature } from './stale-cleaner.js';
 import { createTargetRegistry } from './target-registry.js';
@@ -77,9 +79,13 @@ export async function cleanProjectProjections(
   const fileReport: FileCleanAccumulator = { cleanedFiles, removedFiles };
   const dirsToPruneIfEmpty = new Set<string>();
 
-  const hubRoots = options.homeDir
-    ? [getHubPaths(options.homeDir).personalDir, getHubPaths(options.homeDir).companyDir]
-    : undefined;
+  let hubRoots: string[] | undefined;
+  if (options.homeDir) {
+    const paths = getHubPaths(options.homeDir);
+    const machine = await loadMachineConfig(paths.machineConfigPath).catch(() => undefined);
+    const hubMap = await discoverHubs(paths, machine?.external_hubs);
+    hubRoots = [paths.systemDir, ...Array.from(hubMap.values()).map((h) => h.dir)];
+  }
 
   // Tier 1: Manifest 精确回收
   let manifestRemoved: boolean | undefined;
@@ -139,6 +145,20 @@ export async function cleanProjectProjections(
           dirsToPruneIfEmpty.add(path.dirname(jsonRec.filePath));
         } else if (res.action === 'updated') {
           addUnique(cleanedFiles, jsonRec.filePath);
+        }
+      }
+
+      for (const setRec of manifest.managedJsonSets ?? []) {
+        const res = await removeManagedJsonSetItems(setRec.filePath, setRec.jsonPath, setRec.items, {
+          preserveFileWhenEmpty: setRec.preserveFileWhenEmpty,
+          projectPath,
+          dryRun,
+        });
+        if (res.action === 'removed') {
+          addUnique(removedFiles, setRec.filePath);
+          dirsToPruneIfEmpty.add(path.dirname(setRec.filePath));
+        } else if (res.action === 'updated') {
+          addUnique(cleanedFiles, setRec.filePath);
         }
       }
 
@@ -228,6 +248,9 @@ export async function cleanProjectProjections(
     }
   }
 
+  for (const ignoreRel of ['.claudeignore', '.cursorignore', '.aiignore']) {
+    tomlFiles.add(path.join(projectPath, ignoreRel));
+  }
   for (const filePath of managedBlockFiles) {
     await cleanManagedFile(filePath, fileReport, dryRun);
   }

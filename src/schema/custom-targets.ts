@@ -1,64 +1,61 @@
 import { z } from 'zod';
 
-/** 自定义 Target 的规则输出模式 */
-export const CustomTargetRulesSchema = z.object({
-  /** 单文件输出路径（项目级如 ".cursorrules" / "AGENTS.md"，系统级如 "~/.qoder-cn/AGENTS.md"） */
-  single_file: z.string().min(1).optional(),
-  /** 多规则分文件目录（相对于项目根目录，如 ".cursor/rules"） */
-  dir: z.string().min(1).optional(),
-  /** 多规则文件扩展名（默认 .md，如 .mdc） */
-  ext: z.string().default('.md'),
-});
-export type CustomTargetRules = z.infer<typeof CustomTargetRulesSchema>;
-
-/** 自定义 Target 的 MCP 序列化格式 */
+/** Target MCP 序列化格式（供内置 TargetDescriptor 使用） */
 export const CustomTargetMcpFormatSchema = z.enum(['json_mcp_servers', 'toml_mcp_servers']);
 export type CustomTargetMcpFormat = z.infer<typeof CustomTargetMcpFormatSchema>;
 
-/** 自定义 Target 的 MCP 映射模式 */
-export const CustomTargetMcpSchema = z.object({
-  /** MCP 文件路径（如 ".cursor/mcp.json" 或 "~/.qoder-cn/settings.json"） */
-  path: z.string().min(1),
-  /** 当项目 git_exclude=true 时的私有 MCP 文件路径（如 ".qoder/settings.local.json"） */
-  local_path: z.string().min(1).optional(),
-  /** 格式类型：支持 json_mcp_servers ({ mcpServers: {...} }) 或 toml_mcp_servers */
-  format: CustomTargetMcpFormatSchema.default('json_mcp_servers'),
-  /** 顶级键名覆盖（默认 mcpServers） */
-  root_key: z.string().default('mcpServers'),
-});
-export type CustomTargetMcp = z.infer<typeof CustomTargetMcpSchema>;
-
-/** 自定义 Target 单层作用域配置（用于 system / project 双层定义） */
-export const CustomTargetScopeSchema = z.object({
-  rules: CustomTargetRulesSchema.optional(),
-  mcp: CustomTargetMcpSchema.optional(),
-  skills_dir: z.string().min(1).optional(),
-  agents_dir: z.string().min(1).optional(),
-});
-export type CustomTargetScope = z.infer<typeof CustomTargetScopeSchema>;
+const LEGACY_CUSTOM_TARGET_FIELDS = new Set([
+  'rules',
+  'mcp',
+  'skills_dir',
+  'agents_dir',
+  'system',
+  'project',
+]);
 
 /**
- * 自定义 Target 完整定义（100% 向后兼容 v1 扁平字段）：
- * - `extends`: 继承内置 Target（如 `qoder`）或其他自定义 Target
- * - `home_root`: 覆写客户端用户主目录根路径（如 `"~/.qoder-cn"`）
- * - `system` / `project`: v2 双层投影覆写配置
- * - 顶层 `rules` / `mcp` / `skills_dir` / `agents_dir`: v1 向后兼容字段
+ * custom-targets.yaml v1.0 变体派生定义（Clean Slate）：
+ * 仅允许基于内置 Target ID 派生并重定向 `home_root`，拒绝旧版 v0.x 扁平定义字段。
  */
-export const CustomTargetDefinitionSchema = z.object({
-  description: z.string().optional(),
-  extends: z.string().min(1).optional(),
-  home_root: z.string().min(1).optional(),
-  system: CustomTargetScopeSchema.optional(),
-  project: CustomTargetScopeSchema.optional(),
-  rules: CustomTargetRulesSchema.optional(),
-  mcp: CustomTargetMcpSchema.optional(),
-  skills_dir: z.string().optional(),
-  agents_dir: z.string().min(1).optional(),
-});
+export const CustomTargetDefinitionSchema = z
+  .object({
+    extends: z
+      .string({ error: 'custom-targets.yaml v1.0 变体必须指定 extends（内置 Target ID）' })
+      .min(1, 'custom-targets.yaml v1.0 变体必须指定 extends（内置 Target ID）'),
+    home_root: z
+      .string({ error: 'custom-targets.yaml v1.0 变体必须指定 home_root' })
+      .min(1, 'custom-targets.yaml v1.0 变体必须指定 home_root'),
+    description: z.string().optional(),
+  })
+  .passthrough()
+  .superRefine((val, ctx) => {
+    const allowed = new Set(['extends', 'home_root', 'description']);
+    for (const key of Object.keys(val)) {
+      if (allowed.has(key)) {
+        continue;
+      }
+      if (LEGACY_CUSTOM_TARGET_FIELDS.has(key)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: `custom-targets.yaml v1.0 仅支持变体派生（extends + home_root + 可选 description），不再支持旧版 v0.x 字段 "${key}"`,
+        });
+      } else {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: `custom-targets.yaml v1.0 不支持未知字段 "${key}"（仅允许 extends、home_root、description）`,
+        });
+      }
+    }
+  });
 export type CustomTargetDefinition = z.infer<typeof CustomTargetDefinitionSchema>;
 
-/** custom-targets.yaml 根结构 */
-export const CustomTargetsRegistrySchema = z.object({
-  targets: z.record(z.string(), CustomTargetDefinitionSchema).default({}),
-});
+/** custom-targets.yaml v1.0 根结构 */
+export const CustomTargetsRegistrySchema = z
+  .object({
+    version: z.literal(1).default(1),
+    targets: z.record(z.string(), CustomTargetDefinitionSchema).default({}),
+  })
+  .strict();
 export type CustomTargetsRegistry = z.infer<typeof CustomTargetsRegistrySchema>;

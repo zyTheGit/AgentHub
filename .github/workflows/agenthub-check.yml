@@ -1,0 +1,23 @@
+name: AgentHub Config Gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  agenthub-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint:size
+      - run: npx vitest run --configLoader native
+      - run: npm run build
+      - name: Verify managed blocks and context budget
+        run: node dist/ahub.js doctor --ci

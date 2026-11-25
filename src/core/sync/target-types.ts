@@ -5,13 +5,27 @@ import { parse as parseYaml } from 'yaml';
 import type {
   CustomTargetDefinition,
   CustomTargetMcpFormat,
-  HubKind,
+  HubId,
   SkillLinkMode,
   TargetId,
 } from '../../schema/index.js';
 
-/** 内置 7 大 AI 客户端标识 */
-export type BuiltinTargetId = 'claude' | 'codex' | 'pi' | 'agy' | 'qoder' | 'qoder-cn' | 'trae';
+/** 内置 14 大 AI 客户端标识 */
+export type BuiltinTargetId =
+  | 'agy'
+  | 'qoder'
+  | 'qoder-cn'
+  | 'claude'
+  | 'codex'
+  | 'pi'
+  | 'trae'
+  | 'cursor'
+  | 'copilot'
+  | 'windsurf'
+  | 'cline'
+  | 'roo'
+  | 'gemini'
+  | 'opencode';
 
 /** 规则激活模式：always 常驻注入 AGENTS.md；scoped 条件触发写入模块化 rules/ 目录 */
 export type RuleActivation = 'always' | 'scoped';
@@ -178,7 +192,7 @@ export function expandUserPath(rawPath: string, userHomeDir?: string): string {
 }
 
 /** 基于跨机稳定的 `${hub}:${projectName}` 计算 6 位 SHA-256 十六进制短哈希。 */
-export function computeProjectHash6(hub: HubKind, projectName: string): string {
+export function computeProjectHash6(hub: HubId, projectName: string): string {
   return createHash('sha256').update(`${hub}:${projectName}`, 'utf8').digest('hex').slice(0, 6);
 }
 
@@ -194,7 +208,7 @@ export function slugifyProjectName(projectName: string): string {
 }
 
 /** 构造 AGY 项目级独占 Workspace Plugin 标识（agenthub-proj-<slug>-<hash6>） */
-export function buildAgyProjectPluginId(hub: HubKind, projectName: string): string {
+export function buildAgyProjectPluginId(hub: HubId, projectName: string): string {
   return `agenthub-proj-${slugifyProjectName(projectName)}-${computeProjectHash6(hub, projectName)}`;
 }
 

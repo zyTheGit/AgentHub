@@ -6,6 +6,15 @@ export {
   type GlobalCleanOptions,
   type GlobalCleanReport,
 } from './cleaner.js';
+export { cleanLocalProjections, syncLocalProject } from './local-sync.js';
+export {
+  type ComputeUnifiedDiffOptions,
+  collectPlannedDiffs,
+  computeUnifiedDiff,
+  type ExtraDiffPair,
+  type FileDiffEntry,
+  renderUnifiedDiffColored,
+} from './diff-renderer.js';
 export {
   type SyncAllResult,
   type SyncOptions,
@@ -74,17 +83,25 @@ export {
   type SkillLinkResult,
 } from './skill-linker.js';
 export {
+  captureProjectDetachBefore,
+  getSnapshotsDir,
+  listSnapshots,
+  MAX_SNAPSHOTS,
+  type RevertResult,
+  revertSnapshot,
+  type SnapshotFileEntry,
+  type SnapshotManifestBackup,
+  type SnapshotMetadata,
+  type SnapshotOperation,
+  SnapshotRecorder,
+  type SnapshotSummary,
+} from './snapshot.js';
+export {
   type ApplyManifestDiffOptions,
   applyManifestDiffCleanup,
   type CleanupSnapshot,
   hasSourceHeaderSignature,
   isGitTracked,
-  type PruneLegacyItem,
-  type PruneLegacyOptions,
-  type PruneLegacyReport,
-  pruneLegacyAllProjects,
-  pruneLegacyGlobal,
-  pruneLegacyProject,
   rollbackCleanupSnapshots,
 } from './stale-cleaner.js';
 export { detectSystemDrift } from './system-sync.js';

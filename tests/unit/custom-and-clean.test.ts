@@ -78,8 +78,9 @@ describe('custom-targets & cleanProjectProjections', () => {
 
     await initHub({ home: hubHome });
 
-    // Prepare skill & MCP in personal hub
-    const skillDir = path.join(hubHome, 'personal', 'skills', 'demo-skill');
+    // Prepare skill & MCP in default hub
+    const defaultHubDir = path.join(hubHome, 'hubs', 'default');
+    const skillDir = path.join(defaultHubDir, 'skills', 'demo-skill');
     await fs.mkdir(skillDir, { recursive: true });
     await fs.writeFile(
       path.join(skillDir, 'SKILL.md'),
@@ -87,19 +88,19 @@ describe('custom-targets & cleanProjectProjections', () => {
       'utf8',
     );
     await fs.writeFile(
-      path.join(hubHome, 'personal', 'profiles', 'personal-dev', 'profile.yaml'),
+      path.join(defaultHubDir, 'profiles', 'default', 'profile.yaml'),
       stringifyYaml({
-        id: 'personal-dev',
-        description: 'personal dev',
-        extends: ['global'],
+        version: 1,
+        id: 'default',
+        description: 'default dev',
         skills: ['demo-skill'],
-        mcp: ['personal'],
+        mcp: ['default'],
       }),
       'utf8',
     );
-    await fs.mkdir(path.join(hubHome, 'personal', 'mcp'), { recursive: true });
+    await fs.mkdir(path.join(defaultHubDir, 'mcp'), { recursive: true });
     await fs.writeFile(
-      path.join(hubHome, 'personal', 'mcp', 'personal.yaml'),
+      path.join(defaultHubDir, 'mcp', 'default.yaml'),
       stringifyYaml({
         servers: {
           demoMcp: {
@@ -112,68 +113,72 @@ describe('custom-targets & cleanProjectProjections', () => {
       'utf8',
     );
 
-    // Declare custom target "cursor" in custom-targets.yaml
+    // Declare v1 variant target "my-cursor" in custom-targets.yaml
     await fs.writeFile(
       path.join(hubHome, 'custom-targets.yaml'),
       stringifyYaml({
+        version: 1,
         targets: {
-          cursor: {
-            description: 'Cursor IDE',
-            rules: { single_file: '.cursorrules', dir: '.cursor/rules', ext: '.mdc' },
-            mcp: { path: '.cursor/mcp.json', format: 'json_mcp_servers' },
-            skills_dir: '.cursor/skills',
+          'my-cursor': {
+            extends: 'cursor',
+            home_root: '~/.my-cursor',
+            description: 'Custom Cursor Variant',
           },
         },
       }),
       'utf8',
     );
 
-    await addProject(hubHome, { path: projectDir, hub: 'personal', profile: 'personal-dev' });
+    await addProject(hubHome, { path: projectDir, hub: 'default', profile: 'default' });
 
-    // Enable cursor target & git_exclude in overlay.yaml
-    const overlayYamlPath = path.join(hubHome, 'personal', 'overlays', 'demo-app', 'overlay.yaml');
+    // Enable builtin gemini (singleFile GEMINI.md), my-cursor variant, and claude with git_exclude
+    const overlayYamlPath = path.join(defaultHubDir, 'overlays', 'demo-app', 'overlay.yaml');
     await fs.writeFile(
       overlayYamlPath,
       stringifyYaml({
+        version: 1,
         name: 'demo-app',
-        hub: 'personal',
-        profile: 'personal-dev',
-        targets: ['claude', 'cursor'],
+        hub: 'default',
+        profile: 'default',
+        targets: ['claude', 'gemini', 'my-cursor'],
         git_exclude: true,
       }),
       'utf8',
     );
 
-    // 1. Sync: verify custom target rules, MCP, skills, and git exclude are ALL created
+    // 1. Sync: verify variant target MCP/skills, gemini singleFile, and git exclude are ALL created
     await syncProject(hubHome, 'demo-app');
-    expect(await pathExists(path.join(projectDir, '.cursorrules'))).toBe(true);
+    expect(await pathExists(path.join(projectDir, 'GEMINI.md'))).toBe(true);
     expect(await pathExists(path.join(projectDir, '.cursor', 'mcp.json'))).toBe(true);
     expect(
       await pathExists(path.join(projectDir, '.cursor', 'skills', 'demo-skill', 'SKILL.md')),
     ).toBe(true);
     const excludeText = await fs.readFile(path.join(projectDir, '.git', 'info', 'exclude'), 'utf8');
-    expect(excludeText).toContain('.cursorrules');
+    expect(excludeText).toContain('GEMINI.md');
     expect(excludeText).toContain('.cursor/mcp.json');
     expect(excludeText).toContain('.cursor/skills/demo-skill');
 
     // 2. Clean: verify AGENTS.md keeps user notes, pure generated files & dirs are removed
-    const cleanRes = await cleanProjectProjections(projectDir, ['claude', 'cursor'], {
-      cursor: {
-        description: 'Cursor IDE',
-        rules: { single_file: '.cursorrules', dir: '.cursor/rules', ext: '.mdc' },
-        mcp: { path: '.cursor/mcp.json', format: 'json_mcp_servers', root_key: 'mcpServers' },
-        skills_dir: '.cursor/skills',
+    const cleanRes = await cleanProjectProjections(
+      projectDir,
+      ['claude', 'gemini', 'my-cursor'],
+      {
+        'my-cursor': {
+          extends: 'cursor',
+          home_root: '~/.my-cursor',
+          description: 'Custom Cursor Variant',
+        },
       },
-    });
+    );
     expect(cleanRes.cleanedFiles).toContain(path.join(projectDir, 'AGENTS.md'));
-    expect(cleanRes.removedFiles).toContain(path.join(projectDir, '.cursorrules'));
+    expect(cleanRes.removedFiles).toContain(path.join(projectDir, 'GEMINI.md'));
     expect(cleanRes.excludeCleaned).toBe(true);
 
     const remainingAgents = await fs.readFile(path.join(projectDir, 'AGENTS.md'), 'utf8');
     expect(remainingAgents).toContain('# User Custom Project Guide');
     expect(remainingAgents).toContain('Keep me forever!');
     expect(remainingAgents).not.toContain('BEGIN AGENTHUB');
-    expect(await pathExists(path.join(projectDir, '.cursorrules'))).toBe(false);
+    expect(await pathExists(path.join(projectDir, 'GEMINI.md'))).toBe(false);
     expect(await pathExists(path.join(projectDir, '.cursor', 'skills'))).toBe(false);
   });
 });

@@ -5,7 +5,7 @@ import { parse as parseYaml } from 'yaml';
 import { pathIdentityKey, readTextIfExists } from '../../infra/fsutil.js';
 import type { MachineConfig, ProjectBinding } from '../../schema/index.js';
 import { type HubPaths, normalizeHubPath } from '../sot/home.js';
-import { loadCustomTargets, loadHubManifest, loadMcpRegistry } from '../sot/loader.js';
+import { discoverHubs, loadCustomTargets, loadMcpRegistry } from '../sot/loader.js';
 import {
   type ResolvedProjectConfig,
   type ResolvedSkillRef,
@@ -66,7 +66,7 @@ async function collectMcpNamesInDir(mcpDir: string): Promise<Set<string>> {
   return names;
 }
 
-async function walkFiles(
+export async function walkFiles(
   rootDir: string,
   predicate: (fullPath: string, name: string) => boolean,
 ): Promise<string[]> {
@@ -91,7 +91,7 @@ async function walkFiles(
   return results;
 }
 
-function isSecretFileName(fileName: string): boolean {
+export function isSecretFileName(fileName: string): boolean {
   const lower = fileName.toLowerCase();
   if (ENV_EXEMPT_NAMES.has(lower)) {
     return false;
@@ -197,7 +197,7 @@ async function auditSkillFrontmatters(
   }
 }
 
-/** 10. 域隔离与安全合规审计（6 项审计码） */
+/** 10. 元数据驱动域隔离与安全合规审计 */
 export async function checkDomainIsolationAudit(
   homeDir: string,
   paths: HubPaths,
@@ -209,19 +209,32 @@ export async function checkDomainIsolationAudit(
   const effectiveUserHome = path.resolve(userHomeDir ?? os.homedir());
   const customTargets = await loadCustomTargets(homeDir);
   const registry = createTargetRegistry({ customTargets: customTargets.targets, userHomeDir });
+  const hubMap = await discoverHubs(paths, machine.external_hubs);
+  const isolatedHubs = Array.from(hubMap.values()).filter((h) => h.manifest.isolated);
+  const sharedHubs = Array.from(hubMap.values()).filter((h) => !h.manifest.isolated);
 
-  const personalGlobalMcp = await loadMcpRegistry(
-    path.join(paths.personalDir, 'global', 'mcp.yaml'),
-  ).catch(() => ({ servers: {} }));
-  const personalMcpPool = await collectMcpNamesInDir(path.join(paths.personalDir, 'mcp'));
-  const companyMcpNames = await collectMcpNamesInDir(path.join(paths.companyDir, 'mcp'));
-  const personalGlobalNames = new Set(Object.keys(personalGlobalMcp.servers));
-  const companyExclusiveMcp = new Set(
-    Array.from(companyMcpNames).filter((k) => !personalGlobalNames.has(k)),
+  const systemMcp = await loadMcpRegistry(path.join(paths.systemDir, 'mcp.yaml')).catch(() => ({
+    servers: {},
+  }));
+  const systemMcpNames = new Set(Object.keys(systemMcp.servers));
+  const sharedMcpNames = new Set<string>();
+  for (const hub of sharedHubs) {
+    for (const k of await collectMcpNamesInDir(path.join(hub.dir, 'mcp'))) {
+      sharedMcpNames.add(k);
+    }
+  }
+  const isolatedMcpNames = new Set<string>();
+  for (const hub of isolatedHubs) {
+    for (const k of await collectMcpNamesInDir(path.join(hub.dir, 'mcp'))) {
+      isolatedMcpNames.add(k);
+    }
+  }
+  const isolatedExclusiveMcp = new Set(
+    Array.from(isolatedMcpNames).filter((k) => !systemMcpNames.has(k) && !sharedMcpNames.has(k)),
   );
-  const allKnownHubMcp = new Set([...personalGlobalNames, ...personalMcpPool, ...companyMcpNames]);
+  const allKnownHubMcp = new Set([...systemMcpNames, ...sharedMcpNames, ...isolatedMcpNames]);
 
-  // 1) GLOBAL_COMPANY_LEAK
+  // 1) GLOBAL_ISOLATED_LEAK
   const globalSkillDirs = new Set<string>([
     path.join(effectiveUserHome, '.gemini', 'config', 'skills'),
     path.join(effectiveUserHome, '.qoder', 'skills'),
@@ -249,12 +262,13 @@ export async function checkDomainIsolationAudit(
     for (const entryName of (await readdir(skillDir)).sort()) {
       const full = path.join(skillDir, entryName);
       const origin = await getSkillEntryOrigin(full);
-      if (origin && isInsideDir(origin, paths.companyDir)) {
+      const leakedHub = origin ? isolatedHubs.find((h) => isInsideDir(origin, h.dir)) : undefined;
+      if (origin && leakedHub) {
         issues.push({
           level: 'error',
-          code: 'GLOBAL_COMPANY_LEAK',
-          message: `系统级 Skill 目录发现 company 域链接泄漏: ${normalizeHubPath(full)} -> ${normalizeHubPath(origin)}`,
-          hint: '立即移除该全局链接或运行 "ahub hub detach company" 清理公司域残留',
+          code: 'GLOBAL_ISOLATED_LEAK',
+          message: `系统级 Skill 目录发现隔离子库 "${leakedHub.id}" 链接泄漏: ${normalizeHubPath(full)} -> ${normalizeHubPath(origin)}`,
+          hint: `立即移除该全局链接或运行 "ahub detach --hub ${leakedHub.id}" 清理残留`,
         });
       }
     }
@@ -262,11 +276,11 @@ export async function checkDomainIsolationAudit(
 
   for (const mcpFile of globalMcpFiles) {
     for (const key of extractMcpKeys(await readJsonObj(mcpFile))) {
-      if (companyExclusiveMcp.has(key)) {
+      if (isolatedExclusiveMcp.has(key)) {
         issues.push({
           level: 'error',
-          code: 'GLOBAL_COMPANY_LEAK',
-          message: `系统级 MCP 配置 ${normalizeHubPath(mcpFile)} 泄漏了 company 专属 MCP 键 "${key}"`,
+          code: 'GLOBAL_ISOLATED_LEAK',
+          message: `系统级 MCP 配置 ${normalizeHubPath(mcpFile)} 泄漏了受控隔离子库专属 MCP 键 "${key}"`,
           hint: '请运行 "ahub sync --system" 或手动移除该键',
         });
       }
@@ -275,21 +289,28 @@ export async function checkDomainIsolationAudit(
 
   for (const ruleFile of globalRuleFiles) {
     const content = await readTextIfExists(ruleFile);
-    if (content && (content.includes('(company:') || content.includes(paths.companyDir))) {
+    if (!content) {
+      continue;
+    }
+    const leakedHub = isolatedHubs.find(
+      (h) => content.includes(`(${h.id}:`) || content.includes(h.dir),
+    );
+    if (leakedHub) {
       issues.push({
         level: 'error',
-        code: 'GLOBAL_COMPANY_LEAK',
-        message: `系统级规则文件 ${normalizeHubPath(ruleFile)} 疑似混入 company 域内容`,
-        hint: '检查 personal/global/rules/ 并重新运行 "ahub sync --system --force"',
+        code: 'GLOBAL_ISOLATED_LEAK',
+        message: `系统级规则文件 ${normalizeHubPath(ruleFile)} 疑似混入隔离子库 "${leakedHub.id}" 内容`,
+        hint: '检查 system/rules/ 并重新运行 "ahub sync --system --force"',
       });
     }
   }
 
   // 2) SKILL_SECRET_FILE
-  for (const root of [
-    path.join(paths.personalDir, 'skills'),
-    path.join(paths.companyDir, 'skills'),
-  ]) {
+  const skillRoots = [
+    path.join(paths.systemDir, 'skills'),
+    ...Array.from(hubMap.values()).map((h) => path.join(h.dir, 'skills')),
+  ];
+  for (const root of skillRoots) {
     for (const secretPath of await walkFiles(root, (_f, fname) => isSecretFileName(fname))) {
       issues.push({
         level: 'error',
@@ -300,21 +321,20 @@ export async function checkDomainIsolationAudit(
     }
   }
 
-  // 3) PERSONAL_HUB_TERM_AUDIT（基于内网 IP、company 专属 MCP 名及 hub.yaml 可选配置的 forbidden_terms）
-  const personalManifest = await loadHubManifest(path.join(paths.personalDir, 'hub.yaml')).catch(
-    () => undefined,
-  );
-  const companyManifest = await loadHubManifest(path.join(paths.companyDir, 'hub.yaml')).catch(
-    () => undefined,
-  );
-  const configuredTerms = new Set<string>([
-    ...(personalManifest?.forbidden_terms ?? []),
-    ...(companyManifest?.forbidden_terms ?? []),
-    ...companyExclusiveMcp,
-  ]);
-  for (const sub of ['global', 'profiles', 'skills', 'agents', 'overlays']) {
+  // 3) HUB_TERM_AUDIT（基于内网 IP、隔离子库专属 MCP 名及 hub.yaml 声明的 forbidden_terms）
+  const configuredTerms = new Set<string>(isolatedExclusiveMcp);
+  for (const hub of hubMap.values()) {
+    for (const term of hub.manifest.forbidden_terms ?? []) {
+      configuredTerms.add(term);
+    }
+  }
+  const nonIsolatedRoots = [
+    { label: 'system', dir: paths.systemDir },
+    ...sharedHubs.map((h) => ({ label: `hubs/${h.id}`, dir: h.dir })),
+  ];
+  for (const targetRoot of nonIsolatedRoots) {
     const files = await walkFiles(
-      path.join(paths.personalDir, sub),
+      targetRoot.dir,
       (_f, fname) => fname.endsWith('.md') || fname.endsWith('.yaml') || fname.endsWith('.yml'),
     );
     for (const filePath of files) {
@@ -335,9 +355,9 @@ export async function checkDomainIsolationAudit(
       if (hits.length > 0) {
         issues.push({
           level: 'warn',
-          code: 'PERSONAL_HUB_TERM_AUDIT',
-          message: `personal Hub 文件 ${normalizeHubPath(path.relative(paths.personalDir, filePath))} 命中敏感特征: ${hits.join(', ')}`,
-          hint: '个人库严禁混入内网 IP 或公司内部标识，请脱敏或移至 company Hub',
+          code: 'HUB_TERM_AUDIT',
+          message: `${targetRoot.label} 文件 ${normalizeHubPath(path.relative(targetRoot.dir, filePath))} 命中禁用词或内网地址: ${hits.join(', ')}`,
+          hint: '非隔离配置域严禁混入内网 IP 或受控禁用词，请脱敏或移至 isolated: true 子库',
         });
       }
     }
@@ -355,8 +375,7 @@ export async function checkDomainIsolationAudit(
     path.join(effectiveUserHome, '.gemini', 'config', 'config.json'),
   );
   const disabledPlugins = readDisabledAgyPlugins(agyConfig);
-  const globalTargets = Array.isArray(machine.targets) ? machine.targets : machine.targets.global;
-  if (globalTargets.includes('agy') && disabledPlugins.has('agenthub-global')) {
+  if (machine.global_targets.includes('agy') && disabledPlugins.has('agenthub-global')) {
     issues.push({
       level: 'warn',
       code: 'AGY_PLUGIN_DISABLED',
@@ -397,7 +416,7 @@ export async function checkDomainIsolationAudit(
             code: 'PROJECT_STALE_MCP_KEY',
             project: projName,
             message: `项目 "${projName}" 的 ${relPath} 残留未授权/过期托管 MCP 键 "${key}"`,
-            hint: `运行 "ahub sync ${projName} --prune-legacy" 清理残留 MCP 键`,
+            hint: `运行 "ahub sync ${projName}" 清理残留 MCP 键`,
           });
         }
       }

@@ -12,6 +12,7 @@ import {
   safeUnlink,
 } from './clean-helpers.js';
 import { SKILL_MANIFEST_FILE } from './skill-linker.js';
+import { createTargetRegistry } from './target-registry.js';
 
 export interface GlobalCleanOptions {
   readonly hubSkillRoots: readonly string[];
@@ -176,26 +177,23 @@ export async function cleanGlobalProjections(
   }
 
   if (options.customTargets) {
-    for (const [targetName, def] of Object.entries(options.customTargets)) {
-      if (!targetSet.has(targetName) || !def.mcp) {
+    const registry = createTargetRegistry({
+      customTargets: options.customTargets,
+      userHomeDir: userHome,
+    });
+    for (const targetName of Object.keys(options.customTargets)) {
+      if (!targetSet.has(targetName)) {
         continue;
       }
-      const rawPath = def.mcp.path;
-      const isHomePath = rawPath.startsWith('~/') || rawPath.startsWith('~\\');
-      if (!isHomePath && !path.isAbsolute(rawPath)) {
+      const desc = registry.has(targetName) ? registry.require(targetName) : undefined;
+      const mcpDesc = desc?.system.mcp;
+      if (!mcpDesc) {
         continue;
       }
-      const filePath = isHomePath ? path.join(userHome, rawPath.slice(2)) : rawPath;
-      if (def.mcp.format === 'toml_mcp_servers') {
-        await cleanTomlManagedFile(filePath, mcpReport, dryRun);
+      if (mcpDesc.format === 'toml_mcp_servers') {
+        await cleanTomlManagedFile(mcpDesc.filePath, mcpReport, dryRun);
       } else {
-        await cleanJsonMcpFile(
-          filePath,
-          mcpServerNames,
-          def.mcp.root_key ?? 'mcpServers',
-          mcpReport,
-          dryRun,
-        );
+        await cleanJsonMcpFile(mcpDesc.filePath, mcpServerNames, mcpDesc.rootKey, mcpReport, dryRun);
       }
     }
   }

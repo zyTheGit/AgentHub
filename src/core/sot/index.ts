@@ -1,5 +1,7 @@
 export {
+  discoverHubIds,
   getHubPaths,
+  getNamedHubDir,
   type HubPaths,
   normalizeHubPath,
   removeBootstrapHomeIfMatches,
@@ -9,34 +11,49 @@ export {
 export {
   type AgyPluginCleanupReminder,
   collectMissingMcpEnvVars,
-  type DetachCompanyHubOptions,
-  type DetachCompanyHubResult,
-  type DetachedCompanyProject,
-  detachCompanyHub,
+  type DetachedHubProject,
+  type DetachHubOptions,
+  type DetachHubResult,
+  detachNamedHub,
   type HubInitResult,
   type HubRestoreResult,
   type InitHubOptions,
+  type InitRepoLocalOptions,
   initHub,
+  initRepoLocal,
   type MissingMcpEnvVar,
+  type RepoLocalInitResult,
   type RestoreHubOptions,
   restoreHub,
 } from './hub-init.js';
 export {
+  assertHubReferenceAllowed,
   assertPathInsideHubDir,
-  type LoadedGlobalProfile,
+  type DiscoveredHub,
+  discoverHubs,
   type LoadedProfileNode,
+  type LoadedSystemConfig,
   listMarkdownFiles,
   loadCustomTargets,
-  loadGlobalProfile,
   loadHubManifest,
+  loadHubManifestOrDefault,
   loadMachineConfig,
   loadMcpRegistry,
   loadOverlayConfig,
   loadOverlayMarkdown,
   loadProfileConfig,
+  loadSystemConfig,
   loadYamlWithSchema,
+  parseScopedRef,
   resolveProfileChain,
 } from './loader.js';
+export {
+  getRepoLocalPaths,
+  hasRepoLocalConfig,
+  loadRepoLocalConfig,
+  type RepoLocalPaths,
+  resolveRepoLocalProject,
+} from './local-resolver.js';
 export {
   type AddProjectOptions,
   type AddProjectResult,
@@ -58,8 +75,3 @@ export {
   resolveProject,
   resolveSystem,
 } from './resolver.js';
-export {
-  type DetectedStack,
-  detectProjectStack,
-  type ProjectTechSignals,
-} from './stack-detector.js';

@@ -3,16 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { buildCli } from '../../src/cli.js';
 import { runDoctor } from '../../src/core/doctor/index.js';
-import type { AgentHubError } from '../../src/core/errors.js';
-import {
-  addLearningCard,
-  discardCard,
-  distillHarvested,
-  forgeSkill,
-  listPendingCards,
-  promoteCard,
-} from '../../src/core/learn/index.js';
 import { extractManagedBlock } from '../../src/core/markers.js';
 import {
   addProject,
@@ -129,86 +121,91 @@ go 1.23
     await rm(tempRoot, { recursive: true, force: true });
   });
 
-  it('completes init -> project add -> learn/distill/promote/forge -> sync -> idempotency -> doctor -> restore', async () => {
-    // 1. hub init (自定义 home)
+  it('completes init -> project add -> sync -> idempotency -> doctor -> restore -> detach', async () => {
+    // 1. ahub init --global (via initHub)
     const initRes = await initHub({ home: hubHome });
     expect(initRes.homeDir).toBe(hubHome.replace(/\\/g, '/'));
-    expect(await exists(path.join(hubHome, 'personal', 'hub.yaml'))).toBe(true);
-    expect(await exists(path.join(hubHome, 'company', 'hub.yaml'))).toBe(true);
+    expect(await exists(path.join(hubHome, 'system', 'config.yaml'))).toBe(true);
+    expect(await exists(path.join(hubHome, 'hubs', 'default', 'hub.yaml'))).toBe(true);
     expect(await exists(path.join(hubHome, 'README.md'))).toBe(true);
-    expect(await exists(path.join(hubHome, 'personal', 'README.md'))).toBe(true);
-    expect(await exists(path.join(hubHome, 'company', 'README.md'))).toBe(true);
-    expect(await exists(path.join(hubHome, '.local', 'machine.local.yaml'))).toBe(true);
+    expect(await exists(path.join(hubHome, '.local', 'machine.yaml'))).toBe(true);
     expect(await exists(initRes.bootstrapPath)).toBe(true);
 
     const paths = getHubPaths(hubHome);
+    const workDir = path.join(paths.hubsDir, 'work');
+    const personalDir = path.join(paths.hubsDir, 'personal');
 
-    // 补充 company profiles、skills 与 MCP 注册表以便完整验证投影链路
-    await mkdir(path.join(paths.companyDir, 'profiles', 'company-web-app', 'rules'), {
-      recursive: true,
-    });
+    await mkdir(path.join(workDir, 'profiles', 'work-web-app', 'rules'), { recursive: true });
     await writeFile(
-      path.join(paths.companyDir, 'profiles', 'company-web-app', 'profile.yaml'),
+      path.join(workDir, 'hub.yaml'),
+      stringifyYaml({ version: 1, id: 'work', isolated: true }),
+      'utf8',
+    );
+    await writeFile(
+      path.join(workDir, 'profiles', 'work-web-app', 'profile.yaml'),
       stringifyYaml({
-        id: 'company-web-app',
-        description: '企业前端 Web 应用规范',
+        version: 1,
+        id: 'work-web-app',
+        description: 'Frontend Web App baseline',
         extends: [],
         rules: [],
         skills: ['fe-helper'],
-        mcp: ['company'],
-        detect: { dependencies: ['@acme/ui-kit'] },
+        mcp: ['work'],
       }),
       'utf8',
     );
     await writeFile(
-      path.join(paths.companyDir, 'profiles', 'company-web-app', 'rules', '10-web.md'),
-      '# Web App\n\n- 使用统一 Design Tokens 与路由懒加载约定。\n',
+      path.join(workDir, 'profiles', 'work-web-app', 'rules', '10-web.md'),
+      '# Web App\n\n- Use unified Design Tokens and route lazy-loading conventions.\n',
       'utf8',
     );
 
-    await mkdir(path.join(paths.companyDir, 'profiles', 'company-api-service', 'rules'), {
-      recursive: true,
-    });
+    await mkdir(path.join(workDir, 'profiles', 'work-api-service', 'rules'), { recursive: true });
     await writeFile(
-      path.join(paths.companyDir, 'profiles', 'company-api-service', 'profile.yaml'),
+      path.join(workDir, 'profiles', 'work-api-service', 'profile.yaml'),
       stringifyYaml({
-        id: 'company-api-service',
-        description: '企业后端 API 服务规范',
+        version: 1,
+        id: 'work-api-service',
+        description: 'Backend API service baseline',
         extends: [],
         rules: [],
         skills: [],
-        detect: {
-          file_contains: [{ file: 'go.mod', contains: 'github.com/acme-corp/' }],
-        },
       }),
       'utf8',
     );
     await writeFile(
-      path.join(paths.companyDir, 'profiles', 'company-api-service', 'rules', '10-api.md'),
-      '# API Service\n\n- Handler 层禁止直接拼接 SQL 语句。\n',
+      path.join(workDir, 'profiles', 'work-api-service', 'rules', '10-api.md'),
+      '# API Service\n\n- Never concatenate raw SQL strings in Handler layer.\n',
       'utf8',
     );
 
-    await mkdir(path.join(paths.companyDir, 'skills', 'fe-helper'), { recursive: true });
+    await mkdir(path.join(workDir, 'skills', 'fe-helper'), { recursive: true });
     await writeFile(
-      path.join(paths.companyDir, 'skills', 'fe-helper', 'SKILL.md'),
-      '---\nname: fe-helper\ndescription: 公司前端辅助技能\n---\n\n# fe-helper\n',
+      path.join(workDir, 'skills', 'fe-helper', 'SKILL.md'),
+      '---\nname: fe-helper\ndescription: Frontend helper skill\n---\n\n# fe-helper\n',
       'utf8',
     );
 
-    await mkdir(path.join(paths.personalDir, 'skills', 'ts-helper'), { recursive: true });
+    await mkdir(path.join(personalDir, 'skills', 'ts-helper'), { recursive: true });
+    await mkdir(path.join(personalDir, 'profiles', 'personal-dev', 'rules'), { recursive: true });
     await writeFile(
-      path.join(paths.personalDir, 'skills', 'ts-helper', 'SKILL.md'),
-      '---\nname: ts-helper\ndescription: TS 辅助技能\n---\n\n# ts-helper\n',
+      path.join(personalDir, 'hub.yaml'),
+      stringifyYaml({ version: 1, id: 'personal', isolated: false }),
+      'utf8',
+    );
+    await writeFile(
+      path.join(personalDir, 'skills', 'ts-helper', 'SKILL.md'),
+      '---\nname: ts-helper\ndescription: TS helper skill\n---\n\n# ts-helper\n',
       'utf8',
     );
 
     await writeFile(
-      path.join(paths.personalDir, 'profiles', 'personal-dev', 'profile.yaml'),
+      path.join(personalDir, 'profiles', 'personal-dev', 'profile.yaml'),
       stringifyYaml({
+        version: 1,
         id: 'personal-dev',
-        description: '个人通用开发技术栈',
-        extends: ['global'],
+        description: 'General TypeScript dev stack',
+        extends: [],
         rules: [],
         skills: ['ts-helper'],
       }),
@@ -216,8 +213,9 @@ go 1.23
     );
 
     const apiTokenPlaceholder = `\${API_TOKEN}`;
+    await mkdir(path.join(workDir, 'mcp'), { recursive: true });
     await writeFile(
-      path.join(paths.companyDir, 'mcp', 'company.yaml'),
+      path.join(workDir, 'mcp', 'work.yaml'),
       stringifyYaml({
         servers: {
           context7: {
@@ -232,100 +230,32 @@ go 1.23
       'utf8',
     );
 
-    // 2. project add（自动识别前端 Web / 后端 API / TS 个人项目）
-    const addedWeb = await addProject(hubHome, { path: webProjectDir });
-    expect(addedWeb.detected.hub).toBe('company');
-    expect(addedWeb.detected.profile).toBe('company-web-app');
-
-    const addedApi = await addProject(hubHome, { path: apiProjectDir });
-    expect(addedApi.detected.hub).toBe('company');
-    expect(addedApi.detected.profile).toBe('company-api-service');
-
-    const addedTs = await addProject(hubHome, { path: tsProjectDir });
-    expect(addedTs.detected.hub).toBe('personal');
-    expect(addedTs.detected.profile).toBe('personal-dev');
-
-    // 3. learn add + distillHarvested(heuristic) + promoteCard + forgeSkill
-    const personalCard = await addLearningCard(hubHome, {
-      title: 'TS 严格类型检查规范',
-      trigger: '编写 TypeScript 模块导出时',
-      rule: '必须显式声明公共函数返回类型并避免 any 透传。',
-      evidence: 'src/index.ts#L10',
-      scope: 'personal',
-      profile: 'personal-dev',
-      tags: ['typescript', 'testing'],
-      sourceCwd: tsProjectDir,
+    // 2. project add
+    const addedWeb = await addProject(hubHome, {
+      path: webProjectDir,
+      hub: 'work',
+      profile: 'work-web-app',
     });
-    expect(personalCard.status).toBe('pending');
+    expect(addedWeb.binding.hub).toBe('work');
+    expect(addedWeb.binding.profile).toBe('work-web-app');
 
-    const companyCard = await addLearningCard(hubHome, {
-      title: '公司内部网关鉴权头约定',
-      trigger: '调用内部微服务接口时',
-      rule: '禁止在前端硬编码内部网关签名密钥。',
-      scope: 'company',
-      tags: ['security'],
-      sourceCwd: webProjectDir,
+    const addedApi = await addProject(hubHome, {
+      path: apiProjectDir,
+      hub: 'work',
+      profile: 'work-api-service',
     });
+    expect(addedApi.binding.hub).toBe('work');
+    expect(addedApi.binding.profile).toBe('work-api-service');
 
-    // 写入脱敏收割片段以验证 heuristic 提纯
-    await mkdir(path.join(paths.stateDir, 'harvested'), { recursive: true });
-    await writeFile(
-      path.join(paths.stateDir, 'harvested', 'session-001.json'),
-      JSON.stringify([
-        {
-          source: 'claude',
-          project: 'personal-ts-app',
-          cwd: tsProjectDir,
-          file: 'session.jsonl',
-          line: 12,
-          timestamp: new Date().toISOString(),
-          text: '必须使用 vitest 隔离临时目录运行端到端测试，禁止污染真实仓库。',
-        },
-      ]),
-      'utf8',
-    );
-
-    const distillRes = await distillHarvested(hubHome, { provider: 'heuristic' });
-    expect(distillRes.providerUsed).toBe('heuristic');
-    expect(distillRes.cardsCreated).toBeGreaterThanOrEqual(1);
-
-    // 验证跨库拦截：源自公司项目的卡片禁止直接晋升到 personal
-    await expect(promoteCard(hubHome, companyCard.id, { hub: 'personal' })).rejects.toMatchObject({
-      code: 'CROSS_HUB_BLOCKED',
-    } satisfies Partial<AgentHubError>);
-
-    // 正常晋升 personalCard 到 personal-dev profile
-    const promoteRes = await promoteCard(hubHome, personalCard.id, {
+    const addedTs = await addProject(hubHome, {
+      path: tsProjectDir,
       hub: 'personal',
       profile: 'personal-dev',
     });
-    expect(promoteRes.card.status).toBe('promoted');
-    expect(await exists(promoteRes.targetFile)).toBe(true);
+    expect(addedTs.binding.hub).toBe('personal');
+    expect(addedTs.binding.profile).toBe('personal-dev');
 
-    // 锻造 Skill（需要至少 3 张匹配卡片）
-    await addLearningCard(hubHome, {
-      title: 'E2E 临时目录隔离',
-      trigger: '编写测试夹具时',
-      rule: '始终使用 os.tmpdir() 创建隔离目录并在 afterAll 清理。',
-      tags: ['testing'],
-    });
-    await addLearningCard(hubHome, {
-      title: '断言真实文件产物',
-      trigger: '验收同步引擎输出时',
-      rule: '不要只检查返回值，务必读取磁盘实际生成的文件内容。',
-      tags: ['testing'],
-    });
-
-    const forgeRes = await forgeSkill(hubHome, {
-      topic: 'testing',
-      hub: 'personal',
-      minCards: 3,
-    });
-    expect(forgeRes.cardCount).toBeGreaterThanOrEqual(3);
-    const forgedContent = await readFile(forgeRes.skillPath, 'utf8');
-    expect(forgedContent.split(/\r?\n/).length).toBeLessThanOrEqual(120);
-
-    // 4. syncSystemAndAllProjects（验证双层零重叠全端产物生成）
+    // 3. syncSystemAndAllProjects
     const { systemReport, projectReports: firstSyncReports } = await syncSystemAndAllProjects(
       hubHome,
       { userHomeDir: fakeUserHome },
@@ -333,7 +263,6 @@ go 1.23
     expect(systemReport.scope).toBe('global');
     expect(firstSyncReports).toHaveLength(3);
 
-    // 验证系统级规则产物落盘（AGY 独占插件 + Qoder 用户级 AGENTS.md）
     expect(
       await exists(
         path.join(
@@ -349,8 +278,7 @@ go 1.23
     ).toBe(true);
     expect(await exists(path.join(fakeUserHome, '.qoder', 'AGENTS.md'))).toBe(true);
 
-    // 验证公司前端项目产物（Always-On 单槽位写 AGENTS.md，不向 .claude/.agents/.qoder/rules 复制常驻规则）
-    const webPluginId = buildAgyProjectPluginId('company', 'acme-shop-web');
+    const webPluginId = buildAgyProjectPluginId('work', 'acme-shop-web');
     for (const relPath of [
       'AGENTS.md',
       'CLAUDE.md',
@@ -370,12 +298,10 @@ go 1.23
       expect(await exists(path.join(webProjectDir, relPath)), `${relPath} should exist`).toBe(true);
     }
 
-    // 验证常驻规则未双写到模块化条件目录
     expect(await exists(path.join(webProjectDir, '.claude', 'rules', '01-10-web.md'))).toBe(false);
     expect(await exists(path.join(webProjectDir, '.agents', 'rules', '01-10-web.md'))).toBe(false);
     expect(await exists(path.join(webProjectDir, '.qoder', 'rules', '01-10-web.md'))).toBe(false);
 
-    // 验证环境变量占位符保留，且公司项目 MCP 绝不泄漏至全局 ~/.gemini/config/mcp_config.json
     const webMcpJson = await readFile(path.join(webProjectDir, '.mcp.json'), 'utf8');
     expect(webMcpJson).toContain(apiTokenPlaceholder);
     const agyGlobalMcpPath = path.join(fakeUserHome, '.gemini', 'config', 'mcp_config.json');
@@ -384,29 +310,27 @@ go 1.23
       expect(globalMcp).not.toContain('context7');
     }
 
-    // 验证 .git/info/exclude 托管块（company 项目启用，personal 项目未启用）
     const webExclude = await readFile(path.join(webProjectDir, '.git', 'info', 'exclude'), 'utf8');
     expect(extractManagedBlock(webExclude, '# BEGIN AGENTHUB', '# END AGENTHUB').found).toBe(true);
     expect(webExclude).toContain('AGENTS.md');
 
-    // 验证 TS 个人项目包含晋升后的规则，且未重复内联系统级 [global] 规则
     const tsAgentsMd = await readFile(path.join(tsProjectDir, 'AGENTS.md'), 'utf8');
-    expect(tsAgentsMd).toContain('TS 严格类型检查规范');
+    expect(tsAgentsMd).toContain('personal-ts-app 项目覆盖规则');
     expect(tsAgentsMd).not.toContain('## [global]');
     expect(
       await exists(path.join(tsProjectDir, '.claude', 'skills', 'ts-helper', 'SKILL.md')),
     ).toBe(true);
 
-    // 5. 幂等性验证（二次 syncAllProjects 无多余修改）
+    // 5. Idempotency
     const secondSyncReports = await syncAllProjects(hubHome, { userHomeDir: fakeUserHome });
     for (const report of secondSyncReports) {
       expect(report.writtenFiles).toEqual([]);
       expect(report.excludeUpdated).toBe(false);
     }
 
-    // 6. doctor 验证（检出规则中虚假 npm run test 引用，修正后 0 error 且 0 重复注入）
+    // 6. doctor verification
     const fakeScriptRulePath = path.join(
-      paths.personalDir,
+      personalDir,
       'profiles',
       'personal-dev',
       'rules',
@@ -426,11 +350,8 @@ go 1.23
       ),
     ).toBe(true);
 
-    // 移除虚假引用并清理剩余 pending 卡片后重新同步体检
+    // 移除虚假引用后重新同步体检
     await rm(fakeScriptRulePath, { force: true });
-    for (const card of await listPendingCards(hubHome)) {
-      await discardCard(hubHome, card.id);
-    }
     await syncSystemAndAllProjects(hubHome, { userHomeDir: fakeUserHome });
 
     const cleanDoctor = await runDoctor(hubHome, { userHomeDir: fakeUserHome });
@@ -488,5 +409,16 @@ go 1.23
     };
     expect(Object.keys(parsedYaml.projects)).toHaveLength(3);
     expect((await stat(path.join(webProjectDir, 'AGENTS.md'))).isFile()).toBe(true);
+
+    // 8. 验证统一 ahub detach 命令解绑单项目并清理托管产物
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const detachCli = buildCli();
+    detachCli.exitOverride();
+    await detachCli.parseAsync(['node', 'ahub', '--home', hubHome, 'detach', 'personal-ts-app']);
+    logSpy.mockRestore();
+
+    const afterDetach = await loadMachineConfig(paths.machineConfigPath);
+    expect(afterDetach.projects['personal-ts-app']).toBeUndefined();
+    expect(await exists(path.join(tsProjectDir, 'AGENTS.md'))).toBe(false);
   });
 });

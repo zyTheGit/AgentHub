@@ -1,0 +1,3 @@
+<!-- BEGIN AGENTHUB -->
+@AGENTS.md
+<!-- END AGENTHUB -->

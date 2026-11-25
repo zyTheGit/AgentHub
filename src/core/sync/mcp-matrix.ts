@@ -3,7 +3,7 @@ import path from 'node:path';
 import { pathIdentityKey, writeTextAtomic } from '../../infra/fsutil.js';
 import type {
   CustomTargetDefinition,
-  HubKind,
+  HubId,
   McpServerConfig,
   TargetId,
 } from '../../schema/index.js';
@@ -40,7 +40,8 @@ export interface ProjectMcpOptions {
   readonly userHomeDir?: string;
   readonly customTargets?: Record<string, CustomTargetDefinition>;
   readonly registry?: TargetRegistry;
-  readonly hub?: HubKind;
+  readonly hub?: HubId;
+  readonly isolated?: boolean;
   readonly projectName?: string;
   readonly gitExclude?: boolean;
   readonly staleKeysByFile?: ReadonlyMap<string, readonly string[]>;
@@ -58,19 +59,19 @@ function isInsideRoot(candidatePath: string, rootDir: string): boolean {
   return candKey === rootKey || candKey.startsWith(`${rootKey}/`);
 }
 
-function assertCompanyProjectWriteBoundary(
+function assertIsolatedProjectWriteBoundary(
   filePath: string,
   projectPath: string,
-  hub: HubKind,
+  isolated: boolean | undefined,
   label: string,
 ): void {
-  if (hub !== 'company') {
+  if (!isolated) {
     return;
   }
   if (!isInsideRoot(filePath, projectPath)) {
     throw new AgentHubError(
       'ISOLATION_VIOLATION',
-      `域隔离阻断：company 项目禁止向项目目录外写入 ${label} (${filePath} 不在 ${projectPath} 内)`,
+      `域隔离阻断：受控隔离项目禁止向项目目录外写入 ${label} (${filePath} 不在 ${projectPath} 内)`,
       EXIT_CODES.ERROR,
     );
   }
@@ -150,7 +151,7 @@ export async function planSystemMcpProjections(
 
 /**
  * 规划项目级 MCP 投影：
- * - 彻底切断 P0 漏洞：绝不写入 `~/.gemini/config/mcp_config.json`，company 项目严禁越界写盘；
+ * - 彻底切断越界写盘漏洞：绝不写入用户全局 MCP 配置，受控隔离项目严禁越界写盘；
  * - AGY 投影至独占 Workspace Plugin（`.agents/plugins/agenthub-proj-<slug>-<hash6>/`）；
  * - Qoder 按 `git_exclude` 路由 `.qoder/settings.local.json` / `.mcp.json` 并按规范化路径去重合并。
  */
@@ -160,7 +161,8 @@ export async function planProjectMcpProjections(
   targets: readonly TargetId[],
   registry: TargetRegistry,
   opts: {
-    readonly hub: HubKind;
+    readonly hub: HubId;
+    readonly isolated?: boolean;
     readonly projectName: string;
     readonly gitExclude: boolean;
     readonly staleKeysByFile?: ReadonlyMap<string, readonly string[]>;
@@ -195,10 +197,10 @@ export async function planProjectMcpProjections(
       }
       seenPluginDirs.add(pluginKey);
 
-      assertCompanyProjectWriteBoundary(
+      assertIsolatedProjectWriteBoundary(
         pluginAbsDir,
         projectPath,
-        opts.hub,
+        opts.isolated,
         'AGY Workspace Plugin',
       );
       const built = buildAgyWorkspacePlugin(
@@ -211,10 +213,10 @@ export async function planProjectMcpProjections(
         notices,
       );
       for (const f of built.files) {
-        assertCompanyProjectWriteBoundary(
+        assertIsolatedProjectWriteBoundary(
           f.filePath,
           projectPath,
-          opts.hub,
+          opts.isolated,
           'AGY Workspace Plugin',
         );
         files.push(f);
@@ -238,10 +240,10 @@ export async function planProjectMcpProjections(
     }
     seenFileKeys.add(key);
 
-    assertCompanyProjectWriteBoundary(
+    assertIsolatedProjectWriteBoundary(
       filePath,
       projectPath,
-      opts.hub,
+      opts.isolated,
       `MCP 配置 (${item.relPath})`,
     );
 
@@ -303,7 +305,8 @@ export async function projectMcpConfigs(
         staleKeysByFile: opts.staleKeysByFile,
       })
     : await planProjectMcpProjections(servers, projectPath, targets, registry, {
-        hub: opts.hub ?? 'personal',
+        hub: opts.hub ?? 'default',
+    isolated: opts.isolated,
         projectName: opts.projectName ?? path.basename(projectPath),
         gitExclude: opts.gitExclude ?? false,
         staleKeysByFile: opts.staleKeysByFile,

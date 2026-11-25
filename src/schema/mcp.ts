@@ -19,7 +19,7 @@ export const McpServerSchema = z.object({
 });
 export type McpServerConfig = z.infer<typeof McpServerSchema>;
 
-/** MCP 注册表文件（global/mcp.yaml、mcp/company.yaml 等）。 */
+/** MCP 注册表文件（system/mcp.yaml、hubs/<id>/mcp/*.yaml 等）。 */
 export const McpRegistrySchema = z.object({
   servers: z.record(z.string(), McpServerSchema).default({}),
 });

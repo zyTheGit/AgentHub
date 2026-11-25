@@ -1,10 +1,11 @@
 import type { Command } from 'commander';
-import { runDoctor } from '../core/doctor/index.js';
+import { runDoctor, runDoctorCi } from '../core/doctor/index.js';
 import { EXIT_CODES } from '../core/errors.js';
 import { resolveHubHome } from '../core/sot/index.js';
 
 interface DoctorCliOptions {
   readonly all?: boolean;
+  readonly ci?: boolean;
   readonly json?: boolean;
 }
 
@@ -14,13 +15,15 @@ export function registerDoctorCommand(program: Command): void {
     .alias('d')
     .description('健康体检：系统级/项目级漂移、重复注入、预算门禁与域隔离巡检 (别名: d)')
     .option('-a, --all', '体检系统级配置与所有项目（默认行为）')
+    .option('--ci', 'CI 门禁模式：零 Global Home 依赖，校验当前仓库 .agenthub/ 与工作区文件一致性', false)
     .option('-j, --json', '以标准 JSON 格式输出体检报告')
     .action(async (project: string | undefined, options: DoctorCliOptions, cmd: Command) => {
       const globalOpts = cmd.optsWithGlobals() as { home?: string };
-      const homeDir = await resolveHubHome(globalOpts.home);
-
-      const targetProject = options.all ? undefined : project;
-      const report = await runDoctor(homeDir, { project: targetProject });
+      const report = options.ci
+        ? await runDoctorCi(project ?? process.cwd())
+        : await runDoctor(await resolveHubHome(globalOpts.home), {
+            project: options.all ? undefined : project,
+          });
 
       if (options.json) {
         console.log(JSON.stringify(report, null, 2));

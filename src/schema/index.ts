@@ -1,37 +1,28 @@
 export {
+  type BundleSettings,
+  BundleSettingsSchema,
+  type BundleSpec,
+  BundleSpecSchema,
+  type HubId,
+  HubIdSchema,
+  type SettingsPermissions,
+  SettingsPermissionsSchema,
+  type SystemConfig,
+  SystemConfigSchema,
+} from './bundle.js';
+export {
   type CustomTargetDefinition,
   CustomTargetDefinitionSchema,
-  type CustomTargetMcp,
   type CustomTargetMcpFormat,
   CustomTargetMcpFormatSchema,
-  CustomTargetMcpSchema,
-  type CustomTargetRules,
-  CustomTargetRulesSchema,
-  type CustomTargetScope,
-  CustomTargetScopeSchema,
   type CustomTargetsRegistry,
   CustomTargetsRegistrySchema,
 } from './custom-targets.js';
-export {
-  type HubManifest,
-  HubManifestSchema,
-  type HubVisibility,
-  HubVisibilitySchema,
-} from './hub.js';
-export {
-  type LearningCard,
-  LearningCardSchema,
-  type LearningCardStatus,
-  LearningCardStatusSchema,
-} from './learning.js';
+export { type HubManifest, HubManifestSchema } from './hub.js';
 export {
   DEFAULT_TARGETS,
-  type HubKind,
-  HubKindSchema,
   type MachineConfig,
   MachineConfigSchema,
-  type MachineTargets,
-  MachineTargetsSchema,
   type ProjectBinding,
   ProjectBindingSchema,
   type SkillLinkMode,
@@ -50,9 +41,5 @@ export {
   McpTransportSchema,
 } from './mcp.js';
 export { type OverlayConfig, OverlaySchema } from './overlay.js';
-export {
-  type ProfileConfig,
-  type ProfileDetectConfig,
-  ProfileDetectSchema,
-  ProfileSchema,
-} from './profile.js';
+export { type ProfileConfig, ProfileSchema } from './profile.js';
+export { type RepoConfig, RepoConfigSchema } from './project-config.js';
