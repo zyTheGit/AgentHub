@@ -19,8 +19,12 @@ const LEGACY_CUSTOM_TARGET_FIELDS = new Set([
  */
 export const CustomTargetDefinitionSchema = z
   .object({
-    extends: z.string().min(1, 'custom-targets.yaml v1 变体必须指定 extends（内置 Target ID）'),
-    home_root: z.string().min(1, 'custom-targets.yaml v1 变体必须指定 home_root'),
+    extends: z
+      .string({ error: 'custom-targets.yaml v1.0 变体必须指定 extends（内置 Target ID）' })
+      .min(1, 'custom-targets.yaml v1.0 变体必须指定 extends（内置 Target ID）'),
+    home_root: z
+      .string({ error: 'custom-targets.yaml v1.0 变体必须指定 home_root' })
+      .min(1, 'custom-targets.yaml v1.0 变体必须指定 home_root'),
     description: z.string().optional(),
   })
   .passthrough()

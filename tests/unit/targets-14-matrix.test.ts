@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import type { ResolvedProjectConfig } from '../../src/core/sot/resolver.js';
-import { mergeJsonMcpServers } from '../../src/core/sync/mcp-formats.js';
+import { filterEnabledServers, mergeJsonMcpFile } from '../../src/core/sync/mcp-formats.js';
 import { planProjectProjections } from '../../src/core/sync/projectors.js';
 import {
   BUILTIN_TARGET_IDS,
@@ -121,12 +121,12 @@ describe('14-target builtin matrix & scoped frontmatter transpilation', () => {
 
     const resolved: ResolvedProjectConfig = {
       hub: 'default',
-      hubDir: path.join(tmpDir, 'hub'),
       projectName: 'proj',
       projectPath,
       profile: 'default',
       targets: [...BUILTIN_TARGET_IDS],
       gitExclude: false,
+      skillLinkMode: 'junction',
       ruleSegments: [
         {
           layer: 'profile',
@@ -150,6 +150,15 @@ describe('14-target builtin matrix & scoped frontmatter transpilation', () => {
       skills: [],
       agents: [],
       mcpServers: {},
+      deduplicatedSkills: [],
+      deduplicatedMcpServers: [],
+      inheritedSystem: {
+        declaredInExtends: false,
+        strippedProfileKeys: [],
+        systemRuleNames: [],
+        systemSkillNames: [],
+        systemMcpNames: [],
+      },
     };
 
     const plan = planProjectProjections(resolved, registry);
@@ -206,29 +215,26 @@ describe('14-target builtin matrix & scoped frontmatter transpilation', () => {
     });
   });
 
-  it('merges MCP servers using target-specific root keys (mcpServers / servers / mcp)', () => {
-    const servers = {
-      demo: { command: 'npx', args: ['-y', 'demo-mcp'] },
-    };
+  it('merges MCP servers using target-specific root keys (mcpServers / servers / mcp)', async () => {
+    const servers = filterEnabledServers({
+      demo: { command: 'npx', args: ['-y', 'demo-mcp'], enabled: true },
+    });
 
-    const copilotOut = JSON.parse(mergeJsonMcpServers(undefined, servers, 'servers')) as Record<
-      string,
-      unknown
-    >;
+    const copilotOut = JSON.parse(
+      await mergeJsonMcpFile(path.join(tmpDir, 'vscode-mcp.json'), servers, 'servers'),
+    ) as Record<string, unknown>;
     expect(copilotOut.servers).toBeDefined();
     expect(copilotOut.mcpServers).toBeUndefined();
 
-    const opencodeOut = JSON.parse(mergeJsonMcpServers(undefined, servers, 'mcp')) as Record<
-      string,
-      unknown
-    >;
+    const opencodeOut = JSON.parse(
+      await mergeJsonMcpFile(path.join(tmpDir, 'opencode.json'), servers, 'mcp'),
+    ) as Record<string, unknown>;
     expect(opencodeOut.mcp).toBeDefined();
     expect(opencodeOut.mcpServers).toBeUndefined();
 
-    const cursorOut = JSON.parse(mergeJsonMcpServers(undefined, servers, 'mcpServers')) as Record<
-      string,
-      unknown
-    >;
+    const cursorOut = JSON.parse(
+      await mergeJsonMcpFile(path.join(tmpDir, 'cursor-mcp.json'), servers, 'mcpServers'),
+    ) as Record<string, unknown>;
     expect(cursorOut.mcpServers).toBeDefined();
   });
 
