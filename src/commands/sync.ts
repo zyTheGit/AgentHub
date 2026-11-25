@@ -10,7 +10,7 @@ import {
   syncSystem,
   syncSystemAndAllProjects,
 } from '../core/sync/index.js';
-import { runDiffPreview } from './diff.js';
+import { printDiffReports, runDiffPreview } from './diff.js';
 
 interface SyncCliOptions {
   readonly all?: boolean;
@@ -131,13 +131,29 @@ export function registerSyncCommand(program: Command): void {
     )
     .action(async (project: string | undefined, options: SyncCliOptions, cmd: Command) => {
       const globalOpts = cmd.optsWithGlobals() as { home?: string };
+      const isSystemOnly = Boolean(options.system || options.globalOnly);
+      const isProjectsOnly = Boolean(options.projectsOnly);
       if (options.diff) {
+        if (
+          !globalOpts.home &&
+          !project &&
+          !options.all &&
+          !isSystemOnly &&
+          !isProjectsOnly &&
+          (await hasRepoLocalConfig(process.cwd()))
+        ) {
+          const report = await syncLocalProject(process.cwd(), {
+            diff: true,
+            dryRun: true,
+            force: options.force,
+          });
+          printDiffReports([report]);
+          return;
+        }
         const homeDir = await resolveHubHome(globalOpts.home);
         await runDiffPreview(homeDir, project, options);
         return;
       }
-      const isSystemOnly = Boolean(options.system || options.globalOnly);
-      const isProjectsOnly = Boolean(options.projectsOnly);
       const syncOpts: SyncOptions = {
         dryRun: options.dryRun,
         force: options.force,

@@ -19,6 +19,7 @@ import {
   safeUnlink,
 } from './clean-helpers.js';
 import { type CleanReport, cleanProjectProjections } from './cleaner.js';
+import { collectPlannedDiffs } from './diff-renderer.js';
 import {
   buildManifestFromProjection,
   diffManifest,
@@ -27,6 +28,13 @@ import {
 } from './manifest.js';
 import { CODEX_MCP_START, planProjectMcpProjections, removeManagedJsonKeys } from './mcp-matrix.js';
 import { planProjectProjections } from './projectors.js';
+import {
+  appendSettingsAndIgnoreProjections,
+  collectActiveSettingsTargets,
+  partitionFoldedStaleJsonSets,
+  removeManagedJsonSetItems,
+  splitManifestDiffForFoldedSets,
+} from './settings-merger.js';
 import { linkSkills, removeManagedSkillTarget, type SkillLinkResult } from './skill-linker.js';
 import { captureSyncBeforeState } from './sync-helpers.js';
 import {
@@ -116,9 +124,14 @@ export async function syncLocalProject(
       }
     }
 
+    const activeSetTargets = collectActiveSettingsTargets(resolved, activeJsonTargets);
     const { staleKeysByFile, foldedKeyComposites } = partitionFoldedStaleJsonKeys(
       prevManifest,
       activeJsonTargets,
+    );
+    const { staleSetsByFile, foldedSetComposites } = partitionFoldedStaleJsonSets(
+      prevManifest,
+      activeSetTargets,
     );
 
     const mcpPlan = await planProjectMcpProjections(
@@ -145,6 +158,15 @@ export async function syncLocalProject(
         allProjected.push(file);
       }
     }
+
+    await appendSettingsAndIgnoreProjections({
+      resolved,
+      allProjected,
+      seenFiles,
+      staleSetsByFile,
+      staleKeysByFile,
+      assertInsideProject: () => {},
+    });
 
     const fingerprints = await loadFingerprints(localPaths.fingerprintsPath);
     const prepared: PreparedWrite[] = [];
@@ -202,28 +224,34 @@ export async function syncLocalProject(
       skillLinks: plannedSkillLinks,
     });
     const rawDiff = diffManifest(prevManifest, nextManifest);
-    const { remainingDiff, foldedJsonKeys } = splitManifestDiffForFoldedJson(
+    const { remainingDiff: afterKeysDiff, foldedJsonKeys } = splitManifestDiffForFoldedJson(
       rawDiff,
       foldedKeyComposites,
+    );
+    const { remainingDiff, foldedJsonSets } = splitManifestDiffForFoldedSets(
+      afterKeysDiff,
+      foldedSetComposites,
     );
 
     const writtenFiles = prepared.filter((w) => w.changed).map((w) => w.filePath);
     const skippedFiles = prepared.filter((w) => !w.changed).map((w) => w.filePath);
     const hubRoots = [localPaths.configDir];
 
-    if (dryRun) {
+    if (dryRun || opts.diff) {
       const removedStaleItems = await applyManifestDiffCleanup(remainingDiff, {
         rootDir: resolved.projectPath,
         projectPath: resolved.projectPath,
         hubRoots,
         dryRun: true,
         foldedJsonKeys,
+        foldedJsonSets,
       });
       const skillResults: SkillLinkResult[] = [];
       for (const plan of skillPlans) {
         const res = await linkSkills(resolved.skills, [plan.dir], plan.mode, { dryRun: true });
         skillResults.push(...res);
       }
+      const diffs = opts.diff ? await collectPlannedDiffs(prepared) : undefined;
       return {
         scope: 'project',
         projectName: resolved.projectName,
@@ -240,6 +268,7 @@ export async function syncLocalProject(
         notices,
         agyPluginGuides: mcpPlan.agyPluginGuides,
         budget,
+        ...(diffs !== undefined ? { diffs } : {}),
       };
     }
 
@@ -266,6 +295,7 @@ export async function syncLocalProject(
         dryRun: false,
         snapshots,
         foldedJsonKeys,
+        foldedJsonSets,
       });
 
       for (const item of changedWrites) {
@@ -415,6 +445,27 @@ export async function cleanLocalProjections(
       preserveFileWhenEmpty: jsonRecord.preserveFileWhenEmpty ?? true,
       dryRun,
     });
+    if (res.action === 'updated') {
+      addUniquePath(cleanedFiles, targetPath);
+    } else if (res.action === 'removed') {
+      addUniquePath(removedFiles, targetPath);
+      dirsToPruneIfEmpty.add(path.dirname(targetPath));
+    }
+  }
+
+  for (const setRecord of manifest.managedJsonSets ?? []) {
+    const targetPath = setRecord.relativePath
+      ? path.resolve(localPaths.projectDir, setRecord.relativePath)
+      : setRecord.filePath;
+    const res = await removeManagedJsonSetItems(
+      targetPath,
+      setRecord.jsonPath,
+      setRecord.items,
+      {
+        preserveFileWhenEmpty: true,
+        dryRun,
+      },
+    );
     if (res.action === 'updated') {
       addUniquePath(cleanedFiles, targetPath);
     } else if (res.action === 'removed') {

@@ -1,6 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
-import { readTextIfExists } from '../../infra/fsutil.js';
+import { pathIdentityKey, readTextIfExists } from '../../infra/fsutil.js';
 import { extractManagedBlock, normalizeLf, sha256 } from '../markers.js';
 import { normalizeHubPath } from '../sot/home.js';
 import { getRepoLocalPaths, resolveRepoLocalProject } from '../sot/local-resolver.js';
@@ -8,6 +8,7 @@ import type { ResolvedProjectConfig } from '../sot/resolver.js';
 import { loadManifest } from '../sync/manifest.js';
 import { planProjectMcpProjections } from '../sync/mcp-matrix.js';
 import { planProjectProjections } from '../sync/projectors.js';
+import { appendSettingsAndIgnoreProjections } from '../sync/settings-merger.js';
 import { loadFingerprints } from '../sync/system-sync.js';
 import { createTargetRegistry } from '../sync/target-registry.js';
 import type { ProjectedFile } from '../sync/types.js';
@@ -316,7 +317,23 @@ export async function runDoctorCi(
     },
   );
 
-  const projectedFiles = [...rulePlan.files, ...mcpPlan.files];
+  const projectedFiles: ProjectedFile[] = [];
+  const seenFiles = new Set<string>();
+  for (const file of [...rulePlan.files, ...mcpPlan.files]) {
+    const key = pathIdentityKey(file.filePath);
+    if (!seenFiles.has(key)) {
+      seenFiles.add(key);
+      projectedFiles.push(file);
+    }
+  }
+  await appendSettingsAndIgnoreProjections({
+    resolved,
+    allProjected: projectedFiles,
+    seenFiles,
+    staleSetsByFile: new Map(),
+    staleKeysByFile: new Map(),
+    assertInsideProject: () => {},
+  });
   const fingerprints = await loadFingerprints(localPaths.fingerprintsPath);
   const manifestBlockHashes = new Map<string, string>();
   for (const block of manifest.managedBlocks) {

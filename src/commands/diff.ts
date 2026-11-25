@@ -1,10 +1,11 @@
 import type { Command } from 'commander';
-import { resolveHubHome } from '../core/sot/index.js';
+import { hasRepoLocalConfig, resolveHubHome } from '../core/sot/index.js';
 import {
   renderUnifiedDiffColored,
   type SyncOptions,
   type SyncReport,
   syncAllProjects,
+  syncLocalProject,
   syncProject,
   syncSystem,
   syncSystemAndAllProjects,
@@ -86,6 +87,24 @@ export function registerDiffCommand(program: Command): void {
     .option('-f, --force', '预览强制覆盖被手动修改托管块后的变更')
     .action(async (project: string | undefined, options: DiffCliOptions, cmd: Command) => {
       const globalOpts = cmd.optsWithGlobals() as { home?: string };
+      const isSystemOnly = Boolean(options.system || options.globalOnly);
+      const isProjectsOnly = Boolean(options.projectsOnly);
+      if (
+        !globalOpts.home &&
+        !project &&
+        !options.all &&
+        !isSystemOnly &&
+        !isProjectsOnly &&
+        (await hasRepoLocalConfig(process.cwd()))
+      ) {
+        const report = await syncLocalProject(process.cwd(), {
+          diff: true,
+          dryRun: true,
+          force: options.force,
+        });
+        printDiffReports([report]);
+        return;
+      }
       const homeDir = await resolveHubHome(globalOpts.home);
       await runDiffPreview(homeDir, project, options);
     });
