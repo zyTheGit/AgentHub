@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { pathIdentityKey, readTextIfExists } from '../../infra/fsutil.js';
-import type { McpServerConfig } from '../../schema/index.js';
+import type { BundleSettings, McpServerConfig } from '../../schema/index.js';
 import { DEFAULT_TARGETS } from '../../schema/index.js';
 import { AgentHubError } from '../errors.js';
 import { getHubPaths } from './home.js';
@@ -40,6 +40,73 @@ export {
   type RuleSegment,
   resolveSystem,
 } from './system-resolver.js';
+
+function appendUniqueStrings(target: string[], items: readonly string[] | undefined): void {
+  if (!items) {
+    return;
+  }
+  for (const item of items) {
+    if (!target.includes(item)) {
+      target.push(item);
+    }
+  }
+}
+
+function mergeBundleSettings(
+  layers: readonly (BundleSettings | undefined)[],
+): BundleSettings | undefined {
+  const allow: string[] = [];
+  const ask: string[] = [];
+  const deny: string[] = [];
+  const hooks: Record<string, unknown> = {};
+  let hasSettings = false;
+
+  for (const layer of layers) {
+    if (!layer) {
+      continue;
+    }
+    hasSettings = true;
+    appendUniqueStrings(allow, layer.permissions?.allow);
+    appendUniqueStrings(ask, layer.permissions?.ask);
+    appendUniqueStrings(deny, layer.permissions?.deny);
+    if (layer.hooks) {
+      for (const [k, v] of Object.entries(layer.hooks)) {
+        hooks[k] = v;
+      }
+    }
+  }
+
+  if (!hasSettings) {
+    return undefined;
+  }
+
+  const hasPermissions = allow.length > 0 || ask.length > 0 || deny.length > 0;
+  const hasHooks = Object.keys(hooks).length > 0;
+  if (!hasPermissions && !hasHooks) {
+    return undefined;
+  }
+
+  return {
+    ...(hasPermissions
+      ? {
+          permissions: {
+            ...(allow.length > 0 ? { allow } : {}),
+            ...(ask.length > 0 ? { ask } : {}),
+            ...(deny.length > 0 ? { deny } : {}),
+          },
+        }
+      : {}),
+    ...(hasHooks ? { hooks } : {}),
+  };
+}
+
+function mergeIgnoreLists(layers: readonly (readonly string[] | undefined)[]): string[] | undefined {
+  const out: string[] = [];
+  for (const layer of layers) {
+    appendUniqueStrings(out, layer);
+  }
+  return out.length > 0 ? out : undefined;
+}
 
 /**
  * 确定性合并项目级 SoT（Layer 2 profile+extends → Layer 3 overlay），并严格与系统级正交隔离：
@@ -261,6 +328,15 @@ export async function resolveProject(
   const targets = overlay?.targets ?? binding.targets ?? machine.global_targets ?? [...DEFAULT_TARGETS];
   const gitExclude = overlay?.git_exclude ?? binding.git_exclude ?? Boolean(ownerManifest?.isolated);
 
+  const mergedSettings = mergeBundleSettings([
+    ...profileChain.map((n) => n.config.settings),
+    overlay?.settings,
+  ]);
+  const mergedIgnore = mergeIgnoreLists([
+    ...profileChain.map((n) => n.config.ignore),
+    overlay?.ignore,
+  ]);
+
   return {
     projectName,
     projectPath: binding.path,
@@ -278,7 +354,7 @@ export async function resolveProject(
     mcpServers,
     deduplicatedMcpServers: deduplicatedMcpServers.sort((a, b) => a.localeCompare(b)),
     inheritedSystem,
-    ...(overlay?.settings ? { settings: overlay.settings } : {}),
-    ...(overlay?.ignore ? { ignore: overlay.ignore } : {}),
+    ...(mergedSettings ? { settings: mergedSettings } : {}),
+    ...(mergedIgnore ? { ignore: mergedIgnore } : {}),
   };
 }

@@ -4,8 +4,9 @@ import { pathIdentityKey, readTextIfExists, writeTextAtomic } from '../../infra/
 import { runProcess } from '../../infra/shell.js';
 import { MARKER_END, MARKER_START, removeManagedBlock } from '../markers.js';
 import { fileExists, safeRemoveDir, safeUnlink } from './clean-helpers.js';
-import type { ManifestDiff, StaleJsonKeyDiff } from './manifest.js';
+import type { ManifestDiff, StaleJsonKeyDiff, StaleJsonSetDiff } from './manifest.js';
 import { removeManagedJsonKeys } from './mcp-matrix.js';
+import { removeManagedJsonSetItems } from './settings-merger.js';
 import { inspectManagedSkillTarget, removeManagedSkillTarget } from './skill-linker.js';
 import type { StaleCleanupItem } from './types.js';
 
@@ -29,6 +30,7 @@ export interface ApplyManifestDiffOptions {
   readonly dryRun?: boolean;
   readonly snapshots?: CleanupSnapshot[];
   readonly foldedJsonKeys?: readonly StaleJsonKeyDiff[];
+  readonly foldedJsonSets?: readonly StaleJsonSetDiff[];
 }
 
 /** 校验规则文件首行是否匹配 AgentHub 托管特征 `<!-- Source: `。 */
@@ -162,6 +164,15 @@ export async function applyManifestDiffCleanup(
     });
   }
 
+  for (const foldedSet of opts.foldedJsonSets ?? []) {
+    items.push({
+      kind: 'json-set',
+      path: foldedSet.filePath,
+      keys: [...foldedSet.items],
+      reason: `移除共享 Settings 中已下线的托管权限条目 (${foldedSet.jsonPath})`,
+    });
+  }
+
   for (const pluginDir of diff.stalePluginDirs) {
     const baseName = path.basename(pluginDir);
     if (!baseName.startsWith('agenthub-') || !(await fileExists(pluginDir))) {
@@ -289,6 +300,39 @@ export async function applyManifestDiffCleanup(
           res.action === 'removed'
             ? `移除旧托管键并清理空 MCP 文件 (${jsonDiff.rootKey})`
             : `移除旧托管键 (${jsonDiff.rootKey})，保留宿主文件与其他键`,
+      });
+    }
+  }
+
+  for (const setDiff of diff.staleJsonSets) {
+    if (!dryRun && snapshots) {
+      const prev = await readTextIfExists(setDiff.filePath);
+      if (prev !== undefined) {
+        snapshots.push({
+          kind: 'file',
+          filePath: setDiff.filePath,
+          existed: true,
+          previousContent: prev,
+        });
+      }
+    }
+    const res = await removeManagedJsonSetItems(setDiff.filePath, setDiff.jsonPath, setDiff.items, {
+      preserveFileWhenEmpty: setDiff.preserveFileWhenEmpty,
+      projectPath: opts.projectPath,
+      dryRun,
+    });
+    if (res.action !== 'none') {
+      if (!dryRun && res.action === 'removed') {
+        await pruneEmptyParentsUpTo(path.dirname(setDiff.filePath), opts.rootDir);
+      }
+      items.push({
+        kind: 'json-set',
+        path: setDiff.filePath,
+        keys: res.removedItems,
+        reason:
+          res.action === 'removed'
+            ? `移除旧托管权限条目并清理空 Settings 文件 (${setDiff.jsonPath})`
+            : `移除旧托管权限条目 (${setDiff.jsonPath})，保留宿主文件与手写权限`,
       });
     }
   }

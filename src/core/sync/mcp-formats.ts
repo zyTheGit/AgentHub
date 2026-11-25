@@ -383,7 +383,7 @@ export function buildAgyWorkspacePlugin(
   return { files, ...(guide ? { guide } : {}) };
 }
 
-async function isFileTrackedByGit(projectPath: string, filePath: string): Promise<boolean> {
+export async function isFileTrackedByGit(projectPath: string, filePath: string): Promise<boolean> {
   try {
     const st = await fs.stat(path.join(projectPath, '.git'));
     if (!st.isDirectory()) {

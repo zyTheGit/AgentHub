@@ -3,7 +3,7 @@ import type { SkillLinkResult } from './skill-linker.js';
 
 export type ProjectedWriteStrategy = 'managed-block' | 'overwrite';
 
-export type ProjectedFileKind = 'rule' | 'agent' | 'mcp' | 'plugin-manifest';
+export type ProjectedFileKind = 'rule' | 'agent' | 'mcp' | 'plugin-manifest' | 'settings' | 'ignore';
 
 /** 单文件物理字节上限告警阈值（对应 AGY 24KB 硬截断前缓冲） */
 export const RULE_BYTES_WARN_THRESHOLD = 22_000;
@@ -22,6 +22,13 @@ export interface ManagedJsonKeyMeta {
   readonly preserveFileWhenEmpty?: boolean;
 }
 
+/** 共享 JSON 文件中数组集合的托管元素元信息（用于 permissions.allow/ask/deny 等精确增删） */
+export interface ManagedJsonSetMeta {
+  readonly jsonPath: string;
+  readonly items: readonly string[];
+  readonly preserveFileWhenEmpty?: boolean;
+}
+
 /** 单个待投影文件的计划描述。 */
 export interface ProjectedFile {
   readonly filePath: string;
@@ -30,11 +37,15 @@ export interface ProjectedFile {
   readonly content: string;
   readonly target?: TargetId | 'shared';
   readonly kind?: ProjectedFileKind;
-  /** 若属于托管插件目录（agenthub-global / agenthub-proj-<slug>-<hash6>），记录其目录绝对路径 */
+  /** 若属于托管插件目录（agenthub-*），记录其目录绝对路径 */
   readonly pluginDir?: string;
   /** 若采用 json-merge-managed 策略，记录本次托管写入的键名列表 */
   readonly managedJson?: ManagedJsonKeyMeta;
-  /** managed-block 自定义起始标记（默认 HTML 注释，Codex TOML 使用 # BEGIN AGENTHUB） */
+  /** 若同一共享 JSON 文件同时包含多组托管键（如 mcpServers + hooks），记录附加键组 */
+  readonly managedJsonList?: readonly ManagedJsonKeyMeta[];
+  /** 若采用集合级合并策略，记录本次托管写入的 JSON 路径与元素集合 */
+  readonly managedJsonSets?: readonly ManagedJsonSetMeta[];
+  /** managed-block 自定义起始标记（默认 HTML 注释，Codex TOML / Ignore 使用 # BEGIN AGENTHUB） */
   readonly startMarker?: string;
   /** managed-block 自定义结束标记 */
   readonly endMarker?: string;
@@ -86,7 +97,7 @@ export interface ContextBudgetSummary {
 
 /** Manifest 差集回收或清理的单项记录。 */
 export interface StaleCleanupItem {
-  readonly kind: 'file' | 'plugin-dir' | 'skill-link' | 'json-keys' | 'managed-block';
+  readonly kind: 'file' | 'plugin-dir' | 'skill-link' | 'json-keys' | 'json-set' | 'managed-block';
   readonly path: string;
   readonly keys?: readonly string[];
   readonly reason: string;

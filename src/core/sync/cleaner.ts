@@ -17,6 +17,7 @@ import {
 import { removeGitExclude } from './exclude.js';
 import { getManifestPath, loadManifest } from './manifest.js';
 import { CODEX_MCP_START, removeManagedJsonKeys } from './mcp-matrix.js';
+import { removeManagedJsonSetItems } from './settings-merger.js';
 import { removeManagedSkillTarget } from './skill-linker.js';
 import { hasSourceHeaderSignature } from './stale-cleaner.js';
 import { createTargetRegistry } from './target-registry.js';
@@ -147,6 +148,20 @@ export async function cleanProjectProjections(
         }
       }
 
+      for (const setRec of manifest.managedJsonSets ?? []) {
+        const res = await removeManagedJsonSetItems(setRec.filePath, setRec.jsonPath, setRec.items, {
+          preserveFileWhenEmpty: setRec.preserveFileWhenEmpty,
+          projectPath,
+          dryRun,
+        });
+        if (res.action === 'removed') {
+          addUnique(removedFiles, setRec.filePath);
+          dirsToPruneIfEmpty.add(path.dirname(setRec.filePath));
+        } else if (res.action === 'updated') {
+          addUnique(cleanedFiles, setRec.filePath);
+        }
+      }
+
       manifestRemoved = dryRun ? true : await safeUnlink(manifestPath);
     } else {
       manifestRemoved = false;
@@ -233,6 +248,9 @@ export async function cleanProjectProjections(
     }
   }
 
+  for (const ignoreRel of ['.claudeignore', '.cursorignore', '.aiignore']) {
+    tomlFiles.add(path.join(projectPath, ignoreRel));
+  }
   for (const filePath of managedBlockFiles) {
     await cleanManagedFile(filePath, fileReport, dryRun);
   }

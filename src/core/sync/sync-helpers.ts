@@ -7,6 +7,9 @@ import {
   sha256,
   upsertManagedBlock,
 } from '../markers.js';
+import type { TargetId } from '../../schema/index.js';
+import type { ResolvedSkillRef } from '../sot/resolver.js';
+import type { TargetRegistry } from './target-registry.js';
 import type { ManagedManifest, ManifestDiff, StaleJsonKeyDiff } from './manifest.js';
 import {
   type BudgetMetric,
@@ -251,4 +254,28 @@ export function splitManifestDiffForFoldedJson(
     remainingDiff: { ...diff, staleJsonKeys: remainingJsonKeys },
     foldedJsonKeys,
   };
+}
+
+export function collectExcludeEntries(
+  files: readonly ProjectedFile[],
+  skills: readonly ResolvedSkillRef[],
+  targets: readonly TargetId[],
+  registry: TargetRegistry,
+): string[] {
+  const entries: string[] = [];
+  for (const file of files) {
+    if (file.relativePath) {
+      entries.push(file.relativePath);
+    }
+  }
+  for (const desc of registry.resolveMany(targets)) {
+    if (!desc.project.skillsDir) {
+      continue;
+    }
+    const cleanDir = desc.project.skillsDir.replaceAll('\\', '/').replace(/\/+$/, '');
+    for (const skill of skills) {
+      entries.push(`${cleanDir}/${skill.name}`);
+    }
+  }
+  return entries;
 }

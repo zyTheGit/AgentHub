@@ -22,12 +22,19 @@ import {
 } from './manifest.js';
 import { planProjectMcpProjections } from './mcp-matrix.js';
 import { buildSystemRulesMarkdownBody, planProjectProjections } from './projectors.js';
+import {
+  appendSettingsAndIgnoreProjections,
+  collectActiveSettingsTargets,
+  partitionFoldedStaleJsonSets,
+  splitManifestDiffForFoldedSets,
+} from './settings-merger.js';
 import { linkSkills, type SkillLinkResult } from './skill-linker.js';
 import {
   applyManifestDiffCleanup,
   type CleanupSnapshot,
   rollbackCleanupSnapshots,
 } from './stale-cleaner.js';
+import { collectExcludeEntries } from './sync-helpers.js';
 import {
   detectSystemDrift,
   evaluateRuleBudgets,
@@ -68,15 +75,8 @@ function assertIsolatedWritesInsideProject(
   isolated: boolean,
   label: string,
 ): void {
-  if (!isolated) {
-    return;
-  }
-  if (!isInsideDir(candidatePath, projectPath)) {
-    throw new AgentHubError(
-      'ISOLATION_VIOLATION',
-      `域隔离阻断：受控隔离项目禁止向项目目录外写入 ${label} (${candidatePath} 不在 ${projectPath} 内)`,
-      EXIT_CODES.ERROR,
-    );
+  if (isolated && !isInsideDir(candidatePath, projectPath)) {
+    throw new AgentHubError('ISOLATION_VIOLATION', `域隔离阻断：受控隔离项目禁止向项目目录外写入 ${label} (${candidatePath} 不在 ${projectPath} 内)`, EXIT_CODES.ERROR);
   }
 }
 
@@ -136,30 +136,6 @@ function collectProjectSkillPlans(
   return plans;
 }
 
-function collectExcludeEntries(
-  files: readonly ProjectedFile[],
-  skills: readonly ResolvedSkillRef[],
-  targets: readonly TargetId[],
-  registry: TargetRegistry,
-): string[] {
-  const entries: string[] = [];
-  for (const file of files) {
-    if (file.relativePath) {
-      entries.push(file.relativePath);
-    }
-  }
-  for (const desc of registry.resolveMany(targets)) {
-    if (!desc.project.skillsDir) {
-      continue;
-    }
-    const cleanDir = desc.project.skillsDir.replaceAll('\\', '/').replace(/\/+$/, '');
-    for (const skill of skills) {
-      entries.push(`${cleanDir}/${skill.name}`);
-    }
-  }
-  return entries;
-}
-
 async function executeSyncProject(
   homeDir: string,
   projectName: string,
@@ -212,10 +188,11 @@ async function executeSyncProject(
     }
   }
 
-  const { staleKeysByFile, foldedKeyComposites } = partitionFoldedStaleJsonKeys(
-    prevManifest,
-    activeJsonTargets,
-  );
+  const activeSetTargets = !globalOnly
+    ? collectActiveSettingsTargets(resolved, activeJsonTargets)
+    : new Map<string, ReadonlySet<string>>();
+  const { staleKeysByFile, foldedKeyComposites } = partitionFoldedStaleJsonKeys(prevManifest, activeJsonTargets);
+  const { staleSetsByFile, foldedSetComposites } = partitionFoldedStaleJsonSets(prevManifest, activeSetTargets);
 
   const machine = await loadMachineConfig(paths.machineConfigPath).catch(() => undefined);
   const hubMap = await discoverHubs(paths, machine?.external_hubs);
@@ -251,6 +228,16 @@ async function executeSyncProject(
       seenFiles.add(key);
       allProjected.push(file);
     }
+  }
+  if (!globalOnly) {
+    await appendSettingsAndIgnoreProjections({
+      resolved,
+      allProjected,
+      seenFiles,
+      staleSetsByFile,
+      staleKeysByFile,
+      assertInsideProject: (fp, lbl) => assertIsolatedWritesInsideProject(fp, resolved.projectPath, isIsolatedHub, lbl),
+    });
   }
 
   const fingerprintPath = path.join(paths.stateDir, 'fingerprints', `${projectName}.json`);
@@ -295,10 +282,8 @@ async function executeSyncProject(
     skillLinks: plannedSkillLinks,
   });
   const rawDiff = diffManifest(prevManifest, nextManifest);
-  const { remainingDiff, foldedJsonKeys } = splitManifestDiffForFoldedJson(
-    rawDiff,
-    foldedKeyComposites,
-  );
+  const { remainingDiff: afterKeyDiff, foldedJsonKeys } = splitManifestDiffForFoldedJson(rawDiff, foldedKeyComposites);
+  const { remainingDiff, foldedJsonSets } = splitManifestDiffForFoldedSets(afterKeyDiff, foldedSetComposites);
 
   const excludeEntries =
     !globalOnly && resolved.gitExclude
@@ -319,6 +304,7 @@ async function executeSyncProject(
       hubRoots,
       dryRun: true,
       foldedJsonKeys,
+      foldedJsonSets,
     });
     const excludePreview =
       !globalOnly && resolved.gitExclude
@@ -368,6 +354,7 @@ async function executeSyncProject(
       dryRun: false,
       snapshots,
       foldedJsonKeys,
+      foldedJsonSets,
     });
 
     // 严格顺序 2：再写入新投影与 Skills 链接
