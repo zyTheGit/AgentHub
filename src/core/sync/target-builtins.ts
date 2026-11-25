@@ -1,15 +1,23 @@
 import path from 'node:path';
+import { buildIdeBuiltinDescriptor } from './target-builtins-ide.js';
 import type { BuiltinTargetId, TargetDescriptor } from './target-types.js';
 
-/** 内置 7 大 AI 客户端标识列表 */
+/** 内置 14 大 AI 客户端标识列表 */
 export const BUILTIN_TARGET_IDS: readonly BuiltinTargetId[] = [
-  'claude',
-  'codex',
-  'pi',
   'agy',
   'qoder',
   'qoder-cn',
+  'claude',
+  'codex',
+  'pi',
   'trae',
+  'cursor',
+  'copilot',
+  'windsurf',
+  'cline',
+  'roo',
+  'gemini',
+  'opencode',
 ];
 
 const BUILTIN_TARGET_SET = new Set<string>(BUILTIN_TARGET_IDS);
@@ -276,5 +284,14 @@ export function buildBuiltinDescriptor(
         },
       };
     }
+
+    case 'cursor':
+    case 'copilot':
+    case 'windsurf':
+    case 'cline':
+    case 'roo':
+    case 'gemini':
+    case 'opencode':
+      return buildIdeBuiltinDescriptor(id, userHomeDir, homeRootOverride);
   }
 }

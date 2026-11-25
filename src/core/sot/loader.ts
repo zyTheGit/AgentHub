@@ -209,7 +209,7 @@ export async function loadCustomTargets(homeDir: string): Promise<CustomTargetsR
   const filePath = path.join(homeDir, 'custom-targets.yaml');
   const raw = await readTextIfExists(filePath);
   if (raw === undefined || raw.trim() === '') {
-    return { targets: {} };
+    return { version: 1, targets: {} };
   }
   return loadYamlWithSchema(filePath, CustomTargetsRegistrySchema, 'custom-targets.yaml');
 }

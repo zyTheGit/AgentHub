@@ -13,14 +13,8 @@ export {
 export {
   type CustomTargetDefinition,
   CustomTargetDefinitionSchema,
-  type CustomTargetMcp,
   type CustomTargetMcpFormat,
   CustomTargetMcpFormatSchema,
-  CustomTargetMcpSchema,
-  type CustomTargetRules,
-  CustomTargetRulesSchema,
-  type CustomTargetScope,
-  CustomTargetScopeSchema,
   type CustomTargetsRegistry,
   CustomTargetsRegistrySchema,
 } from './custom-targets.js';
