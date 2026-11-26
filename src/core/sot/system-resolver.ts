@@ -87,6 +87,7 @@ export interface ResolvedProjectConfig {
   readonly projectPath: string;
   readonly hub: HubId;
   readonly profile: string;
+  readonly profileExtends?: readonly string[];
   readonly targets: TargetId[];
   readonly gitExclude: boolean;
   readonly skillLinkMode: SkillLinkMode;

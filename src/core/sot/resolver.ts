@@ -101,7 +101,9 @@ function mergeBundleSettings(
   };
 }
 
-function mergeIgnoreLists(layers: readonly (readonly string[] | undefined)[]): string[] | undefined {
+function mergeIgnoreLists(
+  layers: readonly (readonly string[] | undefined)[],
+): string[] | undefined {
   const out: string[] = [];
   for (const layer of layers) {
     appendUniqueStrings(out, layer);
@@ -110,7 +112,7 @@ function mergeIgnoreLists(layers: readonly (readonly string[] | undefined)[]): s
 }
 
 /**
- * 确定性合并项目级 SoT（Layer 2 profile+extends → Layer 3 overlay），并严格与系统级正交隔离：
+ * 确定性合并项目级 SoT（Layer 2 profile+extends → Layer 3 overlay+extends），并严格与系统级正交隔离：
  * - 自动与 `resolveSystem` 做同源差集过滤（剔除同名同源 Skill 与系统级重复 MCP）
  * - 元数据驱动隔离：禁止跨库引用 `isolated: true` 配置库的资产
  */
@@ -156,10 +158,11 @@ export async function resolveProject(
       ? await resolveRepoLocalProject(binding.path)
       : undefined;
   const effectiveProfile = overlay?.profile ?? binding.profile;
+  const overlayExtends = overlay?.extends ?? [];
   const profileChain = await resolveProfileChain(
     paths,
     ownerHub,
-    effectiveProfile,
+    [effectiveProfile, ...overlayExtends],
     hubMap,
     machine.external_hubs,
   );
@@ -344,8 +347,11 @@ export async function resolveProject(
       .sort((a, b) => a.localeCompare(b)),
   };
 
-  const targets = overlay?.targets ?? binding.targets ?? machine.global_targets ?? [...DEFAULT_TARGETS];
-  const gitExclude = overlay?.git_exclude ?? binding.git_exclude ?? Boolean(ownerManifest?.isolated);
+  const targets = overlay?.targets ??
+    binding.targets ??
+    machine.global_targets ?? [...DEFAULT_TARGETS];
+  const gitExclude =
+    overlay?.git_exclude ?? binding.git_exclude ?? Boolean(ownerManifest?.isolated);
 
   const mergedSettings = mergeBundleSettings([
     repoLocal?.settings,
@@ -363,6 +369,7 @@ export async function resolveProject(
     projectPath: binding.path,
     hub: ownerHub,
     profile: effectiveProfile,
+    ...(overlayExtends.length > 0 ? { profileExtends: [...overlayExtends] } : {}),
     targets: [...targets],
     gitExclude,
     skillLinkMode: binding.skill_link_mode ?? machine.skill_link_mode,

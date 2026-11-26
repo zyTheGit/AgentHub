@@ -160,7 +160,18 @@ globs:
    forbidden_terms: []           # 可选：全局扫描禁止泄露的敏感关键词
    ```
 3. **`hubs/<id>/profiles/<name>/profile.yaml`**：某类技术栈的共享规范基线（如 `ts-cli`、`backend-java`），支持 `extends: ["personal:base"]` 继承。多个同类项目绑定同一个 Profile 后，改一处即可批量更新全部项目。
-4. **`hubs/<id>/overlays/<project>/overlay.yaml`**：单个项目的本机薄覆盖层（仅补充该项目特有的端口、私有规则或专属 MCP），可单独覆盖 `targets` 与 `git_exclude`。
+4. **`hubs/<id>/overlays/<project>/overlay.yaml`**：单个项目的本机薄覆盖层（仅补充该项目特有的端口、私有规则或专属 MCP），可单独覆盖 `targets` 与 `git_exclude`。支持可选的 `extends` 字段，在保留主 `profile` 的基础上叠加多个正交 Profile（如工程工作流技能包，允许跨库单向复用 `isolated: false` 配置库中的 Profile，严禁引用 `isolated: true` 配置库或 `system` 层）：
+   ```yaml
+   version: 1
+   profile: work-java            # 主技术栈 Profile
+   extends:                      # 可选：按顺序叠加的正交 Profile（共享菱形去重，不重复注入基线）
+     - "personal:engineering-workflow"
+     - "security-audit"
+   targets: [claude, agy]
+   git_exclude: true
+   ```
+   合并优先级顺序（后者覆盖前者同名 `skills` / `agents` / `mcp` / `hooks`，`rules` 按层追加、`permissions` 与 `ignore` 按序去重并集）：
+   `.agenthub/`（Repo-local） → 主 `profile` 及其祖先链 → `overlay.extends` 按声明顺序展开（跳过已访问节点） → `overlay.yaml` 与 `overlay.md` 自身声明。
 5. **`.local/machine.yaml`**：记录**当前这台电脑**的全局启用客户端（`global_targets`）、软链模式（`skill_link_mode: junction | copy`）以及已纳管项目的本地路径映射（`projects`）。换新电脑时只需克隆你的配置库仓库，运行 `ahub hub restore` 即可重建本机映射。
 6. **`custom-targets.yaml`**（可选）：当你使用的客户端是某个内置客户端的定制版（只是主目录位置不同）时，用 3 行配置派生变体：
    ```yaml

@@ -33,11 +33,16 @@ function buildAgentsMarkdownBody(
   resolved: ResolvedProjectConfig,
   alwaysSegments: readonly RuleSegment[],
 ): string {
+  const profileLine =
+    resolved.profileExtends && resolved.profileExtends.length > 0
+      ? `- Profile: \`${resolved.profile}\` (+ ${resolved.profileExtends.map((p) => `\`${p}\``).join(', ')})`
+      : `- Profile: \`${resolved.profile}\``;
+
   const lines: string[] = [
     `# AgentHub Managed Rules (${resolved.projectName})`,
     '',
     `- Hub: \`${resolved.hub}\``,
-    `- Profile: \`${resolved.profile}\``,
+    profileLine,
   ];
 
   if (resolved.skills.length > 0) {

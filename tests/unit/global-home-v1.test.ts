@@ -85,6 +85,22 @@ describe('Global Home v1.0: BundleSpec, init --global, external_hubs & hub list'
       profile: 'ts-cli',
       ...bundle,
     });
+    expect(
+      OverlaySchema.parse({
+        version: 1,
+        profile: 'ts-cli',
+        extends: ['personal:engineering-workflow', 'security-audit'],
+        ...bundle,
+      }),
+    ).toMatchObject({
+      version: 1,
+      profile: 'ts-cli',
+      extends: ['personal:engineering-workflow', 'security-audit'],
+      ...bundle,
+    });
+    expect(OverlaySchema.safeParse({ version: 1, profile: 'ts-cli', extends: [''] }).success).toBe(
+      false,
+    );
 
     expect(
       HubManifestSchema.parse({

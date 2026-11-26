@@ -286,26 +286,28 @@ export function parseScopedRef(
 }
 
 /**
- * 递归解析 Profile 及其 extends 继承链（拓扑顺序：基础节点在前，当前节点在后）。
- * - 元数据驱动隔离：禁止引用 `isolated: true` 的其他 Hub Profile
+ * 递归解析一个或多个入口 Profile 及其 extends 继承链（拓扑顺序：基础节点在前，当前节点在后）。
+ * - 多入口解析共享同一个 visited 集合，菱形依赖仅注入一次
+ * - 元数据驱动隔离：禁止引用 `isolated: true` 的其他 Hub Profile，且禁止引用 system 层
  * - 自动检测循环继承并抛出 CYCLE_DETECTED
  */
 export async function resolveProfileChain(
   paths: HubPaths,
   ownerHub: HubId,
-  profileRef: string,
+  profileRefs: string | readonly string[],
   hubMap: ReadonlyMap<HubId, DiscoveredHub>,
   externalHubs?: Record<string, string>,
 ): Promise<LoadedProfileNode[]> {
   const ordered: LoadedProfileNode[] = [];
   const visited = new Set<string>();
+  const refs = typeof profileRefs === 'string' ? [profileRefs] : profileRefs;
 
   async function visit(ref: string, currentHub: HubId, stack: string[]): Promise<void> {
     const parsed = parseScopedRef(ref, currentHub);
     if (parsed.hub === 'system') {
       throw new AgentHubError(
         'CONFIG_VALIDATION_ERROR',
-        `Profile 不得通过 extends 引用 system 层: ${ref}`,
+        `Profile/Overlay 不得通过 extends 引用 system 层: ${ref}`,
         2,
       );
     }
@@ -344,7 +346,9 @@ export async function resolveProfileChain(
     });
   }
 
-  await visit(profileRef, ownerHub, []);
+  for (const ref of refs) {
+    await visit(ref, ownerHub, []);
+  }
   return ordered;
 }
 

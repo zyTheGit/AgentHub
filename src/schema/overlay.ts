@@ -8,6 +8,7 @@ export const OverlaySchema = BundleSpecSchema.extend({
   name: z.string().min(1).optional(),
   hub: HubIdSchema.optional(),
   profile: z.string().min(1),
+  extends: z.array(z.string().min(1)).optional(),
   targets: z.array(TargetIdSchema).optional(),
   git_exclude: z.boolean().optional(),
 });
