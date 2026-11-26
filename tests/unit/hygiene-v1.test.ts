@@ -21,8 +21,8 @@ async function collectFiles(dir: string, exts: readonly string[]): Promise<strin
   return out;
 }
 
-describe('v1.0.0 repository hygiene, license & CLI alignment', () => {
-  it('provides root MIT LICENSE matching package.json version 1.0.0', async () => {
+describe('v1.x repository hygiene, license & CLI alignment', () => {
+  it('provides root MIT LICENSE and valid SemVer version in package.json', async () => {
     const license = await fs.readFile(path.join(ROOT, 'LICENSE'), 'utf8');
     expect(license).toContain('MIT License');
 
@@ -31,7 +31,7 @@ describe('v1.0.0 repository hygiene, license & CLI alignment', () => {
       license: string;
     };
     expect(pkg.license).toBe('MIT');
-    expect(pkg.version).toBe('1.0.0');
+    expect(pkg.version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
   });
 
   it('contains zero forbidden non-neutral terms across src/, tests/, README.md, and docs/PRD.md', async () => {
