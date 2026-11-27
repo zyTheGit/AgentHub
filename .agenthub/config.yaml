@@ -1,9 +1,0 @@
-version: 1
-targets:
-  - agy
-  - claude
-rules:
-  - 00-project-standards.md
-skills: []
-agents: []
-mcp: []
