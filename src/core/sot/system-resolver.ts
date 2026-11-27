@@ -14,7 +14,7 @@ import {
   type RuleActivation,
   type RuleTriggerMetadata,
 } from '../sync/target-registry.js';
-import { getHubPaths, getNamedHubDir, type HubPaths } from './home.js';
+import { getBuiltinRootDir, getHubPaths, getNamedHubDir, type HubPaths } from './home.js';
 import {
   assertHubReferenceAllowed,
   assertPathInsideHubDir,
@@ -45,7 +45,7 @@ export interface RuleSegment {
 /** 解析后的 Skill 引用（指向源目录）。 */
 export interface ResolvedSkillRef {
   readonly name: string;
-  readonly sourceHub: HubId | 'system';
+  readonly sourceHub: HubId | 'system' | 'builtin';
   readonly sourceDir: string;
 }
 
@@ -114,12 +114,15 @@ export interface SourcedMcpEntry {
 
 export function hubDirOf(
   paths: HubPaths,
-  hub: HubId | 'system',
+  hub: HubId | 'system' | 'builtin',
   hubMap?: ReadonlyMap<HubId, DiscoveredHub>,
   externalHubs?: Record<string, string>,
 ): string {
   if (hub === 'system') {
     return paths.systemDir;
+  }
+  if (hub === 'builtin') {
+    return getBuiltinRootDir();
   }
   return hubMap?.get(hub)?.dir ?? getNamedHubDir(paths, hub, externalHubs);
 }

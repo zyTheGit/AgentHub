@@ -7,7 +7,7 @@ import {
   RepoConfigSchema,
 } from '../../schema/index.js';
 import { AgentHubError, EXIT_CODES } from '../errors.js';
-import { normalizeHubPath } from './home.js';
+import { BUILTIN_HUB_ID, getBuiltinRootDir, normalizeHubPath } from './home.js';
 import {
   assertPathInsideHubDir,
   listMarkdownFiles,
@@ -160,12 +160,29 @@ export async function resolveRepoLocalProject(
   const skillNames =
     config.skills !== undefined ? config.skills : await listSkillDirs(paths.skillsDir);
   const skills: ResolvedSkillRef[] = [];
+  const builtinPrefix = `${BUILTIN_HUB_ID}:`;
   for (const skillName of skillNames) {
-    const sourceDir = path.join(paths.skillsDir, skillName);
-    await assertPathInsideHubDir(sourceDir, paths.configDir, `Repo-local Skill "${skillName}"`);
+    const isBuiltin = skillName.startsWith(builtinPrefix);
+    const resolvedName = isBuiltin ? skillName.slice(builtinPrefix.length).trim() : skillName;
+    if (!resolvedName) {
+      continue;
+    }
+    const baseRoot = isBuiltin ? getBuiltinRootDir() : paths.configDir;
+    const sourceDir = isBuiltin
+      ? path.join(baseRoot, 'skills', resolvedName)
+      : path.join(paths.skillsDir, resolvedName);
+    await assertPathInsideHubDir(
+      sourceDir,
+      baseRoot,
+      isBuiltin ? `内置 Skill "${resolvedName}"` : `Repo-local Skill "${resolvedName}"`,
+    );
     try {
       if ((await stat(sourceDir)).isDirectory()) {
-        skills.push({ name: skillName, sourceHub: 'repo-local', sourceDir });
+        skills.push({
+          name: resolvedName,
+          sourceHub: isBuiltin ? BUILTIN_HUB_ID : 'repo-local',
+          sourceDir,
+        });
       }
     } catch {
       // 声明了但目录尚未创建时忽略，交由后续检查或跳过

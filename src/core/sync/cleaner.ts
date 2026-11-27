@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathIdentityKey } from '../../infra/fsutil.js';
 import type { CustomTargetDefinition, TargetId } from '../../schema/index.js';
-import { getHubPaths } from '../sot/home.js';
+import { getBuiltinRootDir, getHubPaths } from '../sot/home.js';
 import { discoverHubs, loadMachineConfig } from '../sot/loader.js';
 import {
   cleanManagedFile,
@@ -84,7 +84,11 @@ export async function cleanProjectProjections(
     const paths = getHubPaths(options.homeDir);
     const machine = await loadMachineConfig(paths.machineConfigPath).catch(() => undefined);
     const hubMap = await discoverHubs(paths, machine?.external_hubs);
-    hubRoots = [paths.systemDir, ...Array.from(hubMap.values()).map((h) => h.dir)];
+    hubRoots = [
+      paths.systemDir,
+      getBuiltinRootDir(),
+      ...Array.from(hubMap.values()).map((h) => h.dir),
+    ];
   }
 
   // Tier 1: Manifest 精确回收

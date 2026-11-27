@@ -182,14 +182,17 @@ export async function initHub(options: InitHubOptions = {}): Promise<HubInitResu
 
   await writeIfMissingOrForce(
     path.join(paths.systemDir, 'config.yaml'),
-    stringifyYaml({
-      version: 1,
-      description: 'Layer 0 system-wide baseline',
-      rules: ['00-core-habits.md'],
-      skills: [],
-      agents: [],
-      mcp: [],
-    }),
+    [
+      'version: 1',
+      'description: Layer 0 system-wide baseline',
+      'rules:',
+      '  - 00-core-habits.md',
+      '# 可添加 builtin:agent-hub-workflow 随 CLI 升级自动同步官方工作流技能',
+      'skills: []',
+      'agents: []',
+      'mcp: []',
+      '',
+    ].join('\n'),
     force,
     createdFiles,
   );

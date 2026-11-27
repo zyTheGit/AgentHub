@@ -61,7 +61,7 @@ Layer 3: 本机单仓覆盖 (overlays/)    ──┘   （AGENTS.md 托管块、
 rules:
   - "00-architecture.md"         # 规则文件名（位于同级 rules/ 目录下）
 skills:
-  - "code-review"                # 技能目录名（位于 skills/ 目录下；跨库引用可写 personal:code-review）
+  - "code-review"                # 技能目录名（位于 skills/ 目录下；跨库引用可写 personal:code-review；CLI 内置技能可写 builtin:agent-hub-workflow）
 agents:
   - "reviewer.md"                # Subagent 文件名（位于 agents/ 目录下）
 mcp:
@@ -150,7 +150,7 @@ globs:
 
 各文件含义说明：
 
-1. **`system/config.yaml`**：声明全机生效的通用规则（`rules`）、通用技能（`skills`）和无状态全局 MCP（`mcp`）。
+1. **`system/config.yaml`**：声明全机生效的通用规则（`rules`）、通用技能（`skills`）和无状态全局 MCP（`mcp`）。其中 `skills` 支持 `builtin:<name>` 虚拟命名空间（例如 `builtin:agent-hub-workflow`），直接引用随 `@zythegit/agent-hub` 发布的内置技能；升级 CLI 后执行 `ahub sync --system` 即可自动刷新，无需在配置库中手工维护副本。
 2. **`hubs/<id>/hub.yaml`**：声明一个命名配置库的身份与隔离等级：
    ```yaml
    version: 1

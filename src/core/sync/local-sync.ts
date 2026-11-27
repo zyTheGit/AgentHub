@@ -3,11 +3,8 @@ import path from 'node:path';
 import { ensureDir, pathIdentityKey, readTextIfExists, writeTextAtomic } from '../../infra/fsutil.js';
 import { withDirLock } from '../../infra/lock.js';
 import type { SkillLinkMode } from '../../schema/index.js';
-import {
-  getRepoLocalPaths,
-  hasRepoLocalConfig,
-  resolveRepoLocalProject,
-} from '../sot/local-resolver.js';
+import { getBuiltinRootDir } from '../sot/home.js';
+import { getRepoLocalPaths, hasRepoLocalConfig, resolveRepoLocalProject } from '../sot/local-resolver.js';
 import type { ResolvedProjectConfig } from '../sot/resolver.js';
 import {
   cleanManagedFile,
@@ -235,7 +232,7 @@ export async function syncLocalProject(
 
     const writtenFiles = prepared.filter((w) => w.changed).map((w) => w.filePath);
     const skippedFiles = prepared.filter((w) => !w.changed).map((w) => w.filePath);
-    const hubRoots = [localPaths.configDir];
+    const hubRoots = [localPaths.configDir, getBuiltinRootDir()];
 
     if (dryRun || opts.diff) {
       const removedStaleItems = await applyManifestDiffCleanup(remainingDiff, {
@@ -430,7 +427,7 @@ export async function cleanLocalProjections(
     if (isInsideDir(skillLink, localPaths.projectDir) && (await fileExists(skillLink))) {
       if (dryRun) {
         addUniquePath(removedDirs, skillLink);
-      } else if (await removeManagedSkillTarget(skillLink, { hubRoots: [localPaths.configDir] })) {
+      } else if (await removeManagedSkillTarget(skillLink, { hubRoots: [localPaths.configDir, getBuiltinRootDir()] })) {
         addUniquePath(removedDirs, skillLink);
       }
       dirsToPruneIfEmpty.add(path.dirname(skillLink));

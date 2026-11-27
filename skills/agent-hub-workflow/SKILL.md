@@ -1,6 +1,6 @@
 ---
 name: agent-hub-workflow
-description: "通过 AgentHub (ahub) 统一管理跨 AI 客户端的 4 层正交配置（system / .agenthub / profiles / overlays），支持 14+ 内置客户端及自定义派生。当用户提到初始化 .agenthub/ 或 Global Home、无损收编存量配置（adopt）、纳管新项目、预览 diff、全端同步、事务回滚（revert）、健康体检与 CI 门禁（doctor）、查看支持客户端（targets）、换机还原或解绑卸载隔离域（detach）时使用。"
+description: "通过 AgentHub (ahub) 统一管理跨 AI 客户端的 4 层正交配置（system / .agenthub / profiles / overlays），支持 14+ 内置客户端及自定义派生。当用户提到初始化 .agenthub/ 或 Global Home、新建或重构 system/hubs/profiles/overlays/skills/mcp 目录与 YAML 配置、无损收编存量配置（adopt）、纳管新项目、预览 diff、全端同步、事务回滚（revert）、健康体检与 CI 门禁（doctor）、查看支持客户端（targets）、换机还原或解绑卸载隔离域（detach）时使用。"
 ---
 
 # AgentHub 统一工作流技能
@@ -79,6 +79,11 @@ ahub detach <项目名> [--dry-run]     # 解绑单项目；加 --purge-overlay 
 ahub detach --hub <hub-id> --dry-run # 预览整库卸载影响面（传 all 卸载全部 Hub）
 ahub detach --hub <hub-id>           # 卸载受控隔离子库并执行系统级跨域零残留复检
 ```
+
+## 目录规范与配置模板（按需读取）
+
+- 新建或重构 `system/`、`hubs/<id>/`、`profiles/`、`overlays/`、`skills/`、`mcp/`，或核对域隔离与上下文预算红线时，先读取 [references/structure.md](references/structure.md)。
+- 编写 `system/config.yaml`、`hub.yaml`、`profile.yaml`、`overlay.yaml`、条件规则 Frontmatter 或 `mcp*.yaml` 时，参考 [references/templates.md](references/templates.md)（支持通过 `builtin:<name>` 直接引用随 CLI 发布的内置技能）。
 
 ## Skill 编写核心红线
 

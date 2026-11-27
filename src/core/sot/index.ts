@@ -1,5 +1,7 @@
 export {
+  BUILTIN_HUB_ID,
   discoverHubIds,
+  getBuiltinRootDir,
   getHubPaths,
   getNamedHubDir,
   type HubPaths,

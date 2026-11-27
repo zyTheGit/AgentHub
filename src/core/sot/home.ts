@@ -1,5 +1,7 @@
+import { existsSync } from 'node:fs';
 import { readdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   ensureDir,
   pathIdentityKey,
@@ -21,6 +23,43 @@ export interface HubPaths {
 
 interface BootstrapConfig {
   home?: string;
+}
+
+/** 随 CLI 包分发的内置资产虚拟命名空间标识。 */
+export const BUILTIN_HUB_ID = 'builtin' as const;
+
+let cachedBuiltinRootDir: string | undefined;
+
+/**
+ * 解析随 `@zythegit/agent-hub` 发布的内置资产根目录（包含 `skills/` 目录的包根）。
+ * 同时兼容打包态（`dist/ahub.js`）与源码开发/测试态（`src/core/sot/home.ts`）。
+ */
+export function getBuiltinRootDir(): string {
+  if (cachedBuiltinRootDir !== undefined) {
+    return cachedBuiltinRootDir;
+  }
+  let cursor = path.dirname(fileURLToPath(import.meta.url));
+  let pkgFallback: string | undefined;
+  for (let depth = 0; depth < 6; depth++) {
+    const hasPkg = existsSync(path.join(cursor, 'package.json'));
+    const hasSkills = existsSync(path.join(cursor, 'skills'));
+    if (hasPkg && hasSkills) {
+      cachedBuiltinRootDir = normalizeHubPath(cursor);
+      return cachedBuiltinRootDir;
+    }
+    if (hasPkg && pkgFallback === undefined) {
+      pkgFallback = cursor;
+    }
+    const parent = path.dirname(cursor);
+    if (parent === cursor) {
+      break;
+    }
+    cursor = parent;
+  }
+  cachedBuiltinRootDir = normalizeHubPath(
+    pkgFallback ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
+  );
+  return cachedBuiltinRootDir;
 }
 
 /** 将路径规范化为正斜杠绝对路径。 */

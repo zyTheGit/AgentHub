@@ -89,6 +89,20 @@ ahub sync
 | `ahub detach [project \| --hub <id>]` | 按 Manifest 精确剥离托管块、托管键/权限与软链，保留全部手写内容 |
 | `ahub project {list, add}` | 查看或注册纳管项目到全局中心库 |
 | `ahub hub {list, restore}` | 查看全局命名配置库，或在新电脑重建本机映射 |
+| `ahub targets [--default \| --json]` | 查看默认启用及全部内置/自定义 AI 客户端列表 |
+
+---
+
+## 内置工作流技能（随 CLI 自动升级）
+
+`@zythegit/agent-hub` 随包内置了官方工作流与配置结构技能 `agent-hub-workflow`。在 `system/config.yaml` 或 `.agenthub/config.yaml` 中声明：
+
+```yaml
+skills:
+  - builtin:agent-hub-workflow
+```
+
+升级 `ahub` 后执行 `ahub sync --system`（或 `ahub sync`），即可自动同步到与当前 CLI 一致的最新版技能，无需在配置库中手动维护副本。
 
 ---
 

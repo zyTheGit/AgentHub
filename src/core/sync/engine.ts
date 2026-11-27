@@ -2,7 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathIdentityKey, readTextIfExists, writeTextAtomic } from '../../infra/fsutil.js';
 import { withDirLock } from '../../infra/lock.js';
-import { getHubPaths } from '../sot/home.js';
+import { getBuiltinRootDir, getHubPaths } from '../sot/home.js';
 import { discoverHubs, loadCustomTargets, loadMachineConfig } from '../sot/loader.js';
 import { resolveProject, resolveSystem } from '../sot/resolver.js';
 import { collectPlannedDiffs } from './diff-renderer.js';
@@ -216,7 +216,11 @@ async function executeSyncProject(
 
   const writtenFiles = prepared.filter((w) => w.changed).map((w) => w.filePath);
   const skippedFiles = prepared.filter((w) => !w.changed).map((w) => w.filePath);
-  const hubRoots = [paths.systemDir, ...Array.from(hubMap.values()).map((h) => h.dir)];
+  const hubRoots = [
+    paths.systemDir,
+    getBuiltinRootDir(),
+    ...Array.from(hubMap.values()).map((h) => h.dir),
+  ];
   const systemDriftDetected = checkSystemDrift
     ? await detectSystemDrift(homeDir, { userHomeDir: userHome })
     : undefined;

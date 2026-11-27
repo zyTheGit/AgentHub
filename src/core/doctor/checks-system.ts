@@ -3,7 +3,7 @@ import path from 'node:path';
 import { pathIdentityKey, readTextIfExists } from '../../infra/fsutil.js';
 import type { MachineConfig, ProjectBinding } from '../../schema/index.js';
 import { extractManagedBlock, sha256 } from '../markers.js';
-import { type HubPaths, normalizeHubPath } from '../sot/home.js';
+import { getBuiltinRootDir, type HubPaths, normalizeHubPath } from '../sot/home.js';
 import { loadCustomTargets } from '../sot/loader.js';
 import {
   type ResolvedProjectConfig,
@@ -187,7 +187,10 @@ async function verifySystemSkillDir(
         level: 'error',
         code: 'SYSTEM_SKILL_SOURCE_NOT_FOUND',
         message: `系统级 Skill "${skill.name}" 源目录不存在: ${skill.sourceDir}`,
-        hint: '检查 system/skills/ 目录或修正 system/config.yaml',
+        hint:
+          skill.sourceHub === 'builtin'
+            ? '检查 builtin:<name> 技能名称是否正确（随 CLI 发布的内置技能位于包内 skills/ 目录）'
+            : '检查 system/skills/ 目录或修正 system/config.yaml',
       });
       continue;
     }
@@ -234,7 +237,7 @@ async function verifySystemSkillDir(
       } catch {
         const rawTarget = await readlink(full);
         const resolved = path.resolve(path.dirname(full), rawTarget.replace(/^\\\\\?\\/, ''));
-        if (isInsideDir(resolved, hubHomeDir)) {
+        if (isInsideDir(resolved, hubHomeDir) || isInsideDir(resolved, getBuiltinRootDir())) {
           issues.push({
             level: 'error',
             code: 'SYSTEM_SKILL_JUNCTION_BROKEN',

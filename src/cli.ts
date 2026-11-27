@@ -36,6 +36,10 @@ export function buildCli(): Command {
   ahub detach <项目名>             解绑项目并安全清理托管块、MCP 投影与技能软链
   ahub detach --hub <id>           按 Hub ID（或 all）卸载并清理投影
   ahub targets [--json]            查看默认启用及全部支持的客户端列表
+
+内置技能:
+  在 system/config.yaml 或 .agenthub/config.yaml 的 skills 中声明 builtin:agent-hub-workflow，
+  升级 CLI 后运行 ahub sync --system（或 ahub sync）即可同步最新版官方工作流与配置结构技能。
 `,
     );
 

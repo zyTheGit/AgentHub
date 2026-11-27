@@ -166,12 +166,12 @@ export async function discoverHubs(
  */
 export function assertHubReferenceAllowed(
   ownerScope: 'system' | HubId,
-  targetHub: 'system' | HubId,
+  targetHub: 'system' | 'builtin' | HubId,
   hubMap: ReadonlyMap<HubId, DiscoveredHub>,
   kind: string,
   ref: string,
 ): void {
-  if (targetHub === 'system') {
+  if (targetHub === 'system' || targetHub === 'builtin') {
     return;
   }
   const target = hubMap.get(targetHub);
@@ -268,18 +268,18 @@ export async function loadProfileConfig(profileYamlPath: string): Promise<Profil
   return loadYamlWithSchema(profileYamlPath, ProfileSchema, 'profile.yaml');
 }
 
-/** 解析 `<hub-id>:<name>` 或无前缀引用。 */
+/** 解析 `<hub-id>:<name>`、`builtin:<name>` 或无前缀引用。 */
 export function parseScopedRef(
   ref: string,
   defaultHub: HubId | 'system',
-): { hub: HubId | 'system'; name: string } {
+): { hub: HubId | 'system' | 'builtin'; name: string } {
   const colonIdx = ref.indexOf(':');
   if (colonIdx === -1) {
     return { hub: defaultHub, name: ref.trim() };
   }
   const prefix = ref.slice(0, colonIdx).trim();
   const name = ref.slice(colonIdx + 1).trim();
-  if (prefix !== 'system' && !HubIdSchema.safeParse(prefix).success) {
+  if (prefix !== 'system' && prefix !== 'builtin' && !HubIdSchema.safeParse(prefix).success) {
     throw new AgentHubError('CONFIG_VALIDATION_ERROR', `无效的域前缀 "${prefix}": ${ref}`, 2);
   }
   return { hub: prefix, name };
@@ -304,10 +304,10 @@ export async function resolveProfileChain(
 
   async function visit(ref: string, currentHub: HubId, stack: string[]): Promise<void> {
     const parsed = parseScopedRef(ref, currentHub);
-    if (parsed.hub === 'system') {
+    if (parsed.hub === 'system' || parsed.hub === 'builtin') {
       throw new AgentHubError(
         'CONFIG_VALIDATION_ERROR',
-        `Profile/Overlay 不得通过 extends 引用 system 层: ${ref}`,
+        `Profile/Overlay 不得通过 extends 引用 ${parsed.hub} 层: ${ref}`,
         2,
       );
     }
