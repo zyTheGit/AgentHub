@@ -8,6 +8,7 @@ import { registerInitCommand } from './commands/init.js';
 import { registerProjectCommands } from './commands/project.js';
 import { registerRevertCommand } from './commands/revert.js';
 import { registerSyncCommand } from './commands/sync.js';
+import { registerTargetsCommand } from './commands/targets.js';
 import { VERSION } from './version.js';
 
 export function buildCli(): Command {
@@ -34,6 +35,7 @@ export function buildCli(): Command {
   ahub project add <项目路径>      纳管新项目并绑定配置库与 Profile
   ahub detach <项目名>             解绑项目并安全清理托管块、MCP 投影与技能软链
   ahub detach --hub <id>           按 Hub ID（或 all）卸载并清理投影
+  ahub targets [--json]            查看默认启用及全部支持的客户端列表
 `,
     );
 
@@ -61,6 +63,7 @@ export function buildCli(): Command {
   registerDiffCommand(program);
   registerRevertCommand(program);
   registerSyncCommand(program);
+  registerTargetsCommand(program);
   registerDoctorCommand(program);
 
   return program;

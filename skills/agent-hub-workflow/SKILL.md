@@ -1,91 +1,83 @@
 ---
 name: agent-hub-workflow
-description: "统一管理个人与公司项目的双层 AI 规范、自动学习、审核晋升、全端同步与公司域卸载（AGY/Qoder/Claude/Codex/Pi/Trae）。当用户提到初始化规范库、纳管新项目、双层同步、旧仓清理迁移、收割会话踩坑、审核晋升经验、健康体检、单库换机还原或卸载公司域时使用。"
+description: "通过 AgentHub (ahub) 统一管理跨 AI 客户端的 4 层正交配置（system / .agenthub / profiles / overlays），支持 14+ 内置客户端及自定义派生。当用户提到初始化 .agenthub/ 或 Global Home、无损收编存量配置（adopt）、纳管新项目、预览 diff、全端同步、事务回滚（revert）、健康体检与 CI 门禁（doctor）、查看支持客户端（targets）、换机还原或解绑卸载隔离域（detach）时使用。"
 ---
 
 # AgentHub 统一工作流技能
 
-通过单一 CLI（`ahub`）驱动「**双层正交配置（System Scope ∩ Project Scope = ∅）→ 经验收集审核 → 一处调整多端同步**」闭环，严格隔离 `personal` 与 `company` 双域资产。
+通过单一 CLI（`ahub`）驱动「**4 层正交合成（`system/` → `.agenthub/` → `profiles/` → `overlays/`）→ 内存预览 → 手术刀式非破坏同步 → 快照可回滚**」闭环，严格隔离共享库与受控隔离库（`isolated: true`）。
 
 ## 核心红线
 
-- **严禁串库与跨域泄漏**：系统级（`personal/global/`）仅承载中立通用个人习惯与工具，严禁混入公司业务词条、内网 IP、私服配置或项目型 MCP；`company` 资产只能投影至对应公司项目目录内。
-- **双层单槽位零重复**：常驻项目规则唯一写入 `<project>/AGENTS.md` 托管块，模块化 `rules/` 目录仅放 `activation: scoped` 条件规则；已上提系统级的通用 Skills 不再重复挂载到项目。
-- **严格尊重 `machine.local.yaml` 生效边界**：日常执行 `advise` / `sync` 或语义去重时，严格以 `machine.local.yaml` 当前启用项目与目标端为唯一边界；严禁在未获用户明确确认前将 `overlays/` 中未注册的历史项目补回 `machine.local.yaml`（仅在用户明确要求全库盘点或换机恢复时使用 `--include-overlays`）。
-- **严禁绕过审核**：`learn harvest` / `distill` 产出的经验须留在 `.local/pending/`，经用户确认后再晋升。
-- **严禁污染公司 Git**：公司项目投影统一由 `ahub sync` 维护于 `.git/info/exclude`，勿手改团队共享 `.gitignore`。
-- **冲突与预算不硬覆**：遇退出码 `3`（手改托管块冲突）或单规则文件超 `24KB` 阻断时，先向用户展示 diff / 拆分建议，不擅自加 `--force`。
+- **严禁跨域泄漏**：`system/` 仅投影至用户主目录，绝不混入项目 `AGENTS.md`；`isolated: true` 的受控隔离库资产严禁流入 `system/` 或被其他库引用（`overlay.yaml` 的 `extends` 仅允许单向叠加 `isolated: false` 的正交 Profile）。
+- **单槽位零重复**：常驻规则唯一写入 `<project>/AGENTS.md` 托管块（Claude 通过 `CLAUDE.md` 自动 `@AGENTS.md` 引用），带 `globs` / `activation: scoped` 的条件规则自动转译至各端 `rules/` 目录；系统级已挂载的 Skills/MCP 不在项目层重复注入。
+- **严禁破坏手写内容与盲目强覆**：Markdown/TOML/Ignore 仅改写 `BEGIN/END AGENTHUB` 托管块，JSON 仅增删 Manifest 登记键与托管权限条目；遇退出码 `3`（手改托管块冲突）或单规则文件超 `24KB` 阻断时，先运行 `ahub diff` 展示差异或拆分建议，不擅自加 `--force`。
+- **严格尊重 `.local/machine.yaml` 边界**：日常同步与体检严格以 `.local/machine.yaml` 中已注册项目及目标端为准，不擅自补录未注册的 `overlays/` 目录。
+- **凭据外置与无痕 Git 隔离**：`${ENV_VAR}` 占位符原样透传，严禁写入明文凭据；受控项目通过 `git_exclude: true` 由 `ahub sync` 自动维护 `.git/info/exclude`，勿污染团队 `.gitignore`。
 
-## 根目录解析优先级（`--home`）
+## 根目录解析优先级（`-H, --home`）
 
-1. 命令行参数：`--home <path>`（最高优先级）
+1. 命令行参数：`-H / --home <dir>`（最高优先级）
 2. 环境变量：`AGENT_HUB_HOME`
 3. 本机引导文件：`~/.config/agent-hub/bootstrap.json` 中的 `{"home": "<AGENT_HUB_HOME>"}`
 4. 默认回退路径：`~/.config/agent-hub`（支持 `AGENT_HUB_CONFIG_ROOT` 覆盖）
 
 ## 标准场景速查
 
-### 1. 初始化与换机单库还原
+### 1. 初始化、无损收编与换机还原
 ```bash
-# 首次初始化双 Hub 骨架与本机 machine.local.yaml
-ahub hub init --home <AGENT_HUB_HOME>
+# 单项目模式：在当前仓库初始化 .agenthub/（跟随 Git，适合团队共享与 CI）
+ahub init --targets claude,cursor,agy
 
-# 换新电脑还原（支持仅克隆 personal 单库）：重建映射、自动执行 sync --system 并汇总缺失 ${ENV_VAR}
-ahub hub restore --home <AGENT_HUB_HOME>
+# 存量项目无损收编：从手写 AGENTS.md / .mcp.json / .ruler / .rulesync 导入 .agenthub/
+ahub adopt                           # 交互式勾选；加 -y 自动收编全部，--from 指定来源
+
+# 全局中心库模式：初始化 Global Home（system/、hubs/default/、.local/machine.yaml）
+ahub init --global -H <AGENT_HUB_HOME>
+
+# 换机还原：克隆配置库后重建 .local/machine.yaml、自动同步 system/ 并提示缺失 ${ENV_VAR}
+ahub hub restore -H <AGENT_HUB_HOME>
+ahub hub list                        # 查看已挂载配置库与纳管项目状态 (别名: status)
+ahub targets                         # 查看默认启用及全部内置/自定义客户端 (支持 --default / --json)
 ```
 
-### 2. 纳管新项目、配置预检、旧仓迁移与双层同步
+### 2. 纳管项目、零写盘预览与多端同步
 ```bash
-# 只读配置预检（默认严格仅扫描 machine.local.yaml 已配置项目，定位跨层/手写重复提示词）
-ahub advise
-ahub advise <项目名或路径>
-ahub advise --json                    # 输出当前启用项目的结构化报告，供 Agent 做语义去重
-ahub advise --json --include-overlays # 全库盘点/换机排查时额外附带 Hub 未注册的 overlays/
+# 纳管本地项目并绑定命名配置库与 Profile（自动生成 overlays/<project>/ 模板）
+ahub project add <项目路径> --hub <hub-id> --profile <profile-id>
+ahub project list                    # 列出已纳管项目 (别名: ls)
 
-# 纳管新项目并同步单项目（若系统级已漂移，末尾自动提示运行 sync --system）
-ahub project add <项目路径> --hub company --profile <profile-id>
-ahub sync <项目名>
+# 先预览再落盘：内存计算 Unified Diff（零磁盘写入）
+ahub diff                            # 含 .agenthub/ 优先本地，否则预览 System + All Projects
+ahub diff <项目名>                   # 或使用 ahub sync --diff
 
-# 日常同步：默认「系统级 + 全部项目」；也可按层单独同步
-ahub sync                     # 等同 ahub sync --all
-ahub sync --system            # 仅系统级（兼容别名 -g / --global-only）
-ahub sync --projects-only     # 仅项目级，不触碰用户主目录
-
-# 旧仓升级迁移：先 Dry-Run 核对历史托管残留命中依据，确认后执行精准回收
-ahub sync --prune-legacy --dry-run
-ahub sync --prune-legacy
+# 同步投影：支持按层、按项目或本地单仓模式
+ahub sync                            # 含 .agenthub/ 优先本地同步，否则等同 --all (别名: s)
+ahub sync <项目名>                   # 仅同步单项目（系统级漂移时末尾自动提醒）
+ahub sync --system                   # 仅同步系统级 Layer 0（兼容别名 -g / --global-only）
+ahub sync --projects-only            # 仅批量同步所有纳管项目，不触碰用户主目录
+ahub sync --local                    # 强制使用当前目录 .agenthub/（零 Global Home 依赖）
+ahub sync --dry-run                  # 模拟运行，核对写入、去重与预算评估
 ```
 
-### 3. 自动学习闭环（收割 → 提纯 → 审核晋升 → 同步）
+### 3. 健康体检与 CI 漂移门禁
 ```bash
-ahub learn harvest --since 7d
-ahub learn distill
-ahub learn review             # 或 --auto 按置信度批量处理
-ahub sync                     # 同步双层配置至全部客户端生效
+# 全量体检：双层 SHA-256 漂移、3-gram 重复注入、22KB/24KB 与 Token 预算、域隔离审计
+ahub doctor                          # 等同 --all (别名: d)；可指定 [project] 或加 --json
+ahub doctor --ci                     # 零 Global Home 依赖，校验 .agenthub/ 与工作区一致性
 ```
 
-> 会话中临时录入单条踩坑时，优先用 stdin 管道规避 Windows 中文乱码：
-> `ahub learn add --file - --scope company`
-
-### 4. 健康体检与门禁巡检
+### 4. 事务回滚、项目解绑与受控隔离域卸载
 ```bash
-# 巡检双层 SHA-256 漂移、重复注入、22KB/24KB 与 Token 预算、域隔离审计及待审卡片
-ahub doctor --all
-ahub doctor --json
-```
+# 每次 sync / adopt / detach 写盘前均自动保存字节级快照（保留最近 10 笔）
+ahub revert --list                   # 列出近期事务快照
+ahub revert [tx-id]                  # 默认原子回滚最近一笔事务
 
-### 5. 项目解绑、一键卸载公司域与删卡
-```bash
-# 解绑单项目并按 Manifest 精确清理（托管块外手写内容与非托管技能完好保留）
-ahub remove <项目名> --clean
-
-# 一键卸载公司域：先预览影响面，确认后清理投影/状态/待审卡并执行系统级跨域复检
-ahub hub detach company --dry-run
-ahub hub detach company
-
-# 按 Hub 批量解绑或删除指定待审经验卡
-ahub hub remove company --clean
-ahub learn remove <card-id>
+# 安全解绑与投影剥离（块外手写内容、私有 MCP 与非托管技能 100% 保留）
+ahub detach --local --dry-run        # 预览剥离当前仓库 .agenthub/ 投影
+ahub detach <项目名> [--dry-run]     # 解绑单项目；加 --purge-overlay 连同清理 overlays/
+ahub detach --hub <hub-id> --dry-run # 预览整库卸载影响面（传 all 卸载全部 Hub）
+ahub detach --hub <hub-id>           # 卸载受控隔离子库并执行系统级跨域零残留复检
 ```
 
 ## Skill 编写核心红线
