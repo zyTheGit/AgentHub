@@ -2,6 +2,7 @@ import type { Command } from 'commander';
 import { hasRepoLocalConfig, resolveHubHome } from '../core/sot/index.js';
 import {
   type AgyPluginVariableGuide,
+  type SkillLinkResult,
   type SyncOptions,
   type SyncReport,
   syncAllProjects,
@@ -42,6 +43,52 @@ function printAgyPluginGuides(guides: readonly AgyPluginVariableGuide[]): void {
   }
 }
 
+export function formatSkillSyncLines(
+  skillResults: readonly SkillLinkResult[],
+  dryRun: boolean,
+): string[] {
+  if (skillResults.length === 0) {
+    return [];
+  }
+
+  const changed: SkillLinkResult[] = [];
+  const unchanged: SkillLinkResult[] = [];
+  const skipped: SkillLinkResult[] = [];
+
+  for (const item of skillResults) {
+    if (item.mode === 'skipped') {
+      skipped.push(item);
+    } else if (item.action === 'unchanged') {
+      unchanged.push(item);
+    } else {
+      changed.push(item);
+    }
+  }
+
+  const summaryParts: string[] = [];
+  const changeVerb = dryRun ? '待更新' : '已更新';
+  if (changed.length > 0) {
+    summaryParts.push(`${changeVerb} ${changed.length} 项`);
+  }
+  if (unchanged.length > 0) {
+    summaryParts.push(`未变跳过 ${unchanged.length} 项`);
+  }
+  if (skipped.length > 0) {
+    summaryParts.push(`缺失跳过 ${skipped.length} 项`);
+  }
+
+  const lines: string[] = [`   * Skill 链接: ${summaryParts.join(', ')}`];
+  for (const item of changed) {
+    const modeLabel = item.mode === 'copy' ? '复制' : '链接';
+    lines.push(`     + ${modeLabel}: ${item.targetDir}`);
+  }
+  for (const item of skipped) {
+    const reasonText = item.reason ? ` (${item.reason})` : '';
+    lines.push(`     ! 跳过: ${item.targetDir}${reasonText}`);
+  }
+  return lines;
+}
+
 function printSyncReport(report: SyncReport): void {
   const modePrefix = report.dryRun ? '[Dry-Run] ' : '';
   const scopeTag = report.scope === 'global' ? '[System]' : '[Project]';
@@ -61,8 +108,8 @@ function printSyncReport(report: SyncReport): void {
       console.log(`   - 未变跳过: ${f}`);
     }
   }
-  if (report.skillResults.length > 0) {
-    console.log(`   * 已处理 ${report.skillResults.length} 项 Skill 链接`);
+  for (const line of formatSkillSyncLines(report.skillResults, report.dryRun)) {
+    console.log(line);
   }
   if (report.deduplicatedSkills && report.deduplicatedSkills.length > 0) {
     console.log(
