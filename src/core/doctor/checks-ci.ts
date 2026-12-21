@@ -3,7 +3,11 @@ import path from 'node:path';
 import { pathIdentityKey, readTextIfExists } from '../../infra/fsutil.js';
 import { extractManagedBlock, normalizeLf, sha256 } from '../markers.js';
 import { normalizeHubPath } from '../sot/home.js';
-import { getRepoLocalPaths, resolveRepoLocalProject } from '../sot/local-resolver.js';
+import {
+  getRepoLocalPaths,
+  hasRepoLocalConfig,
+  resolveRepoLocalProject,
+} from '../sot/local-resolver.js';
 import type { ResolvedProjectConfig } from '../sot/resolver.js';
 import { loadManifest } from '../sync/manifest.js';
 import { planProjectMcpProjections } from '../sync/mcp-matrix.js';
@@ -20,7 +24,9 @@ import {
   CONTEXT_TOKEN_WARN_LIMIT,
   estimateRuleTokens,
 } from './checks-budget.js';
+import { checkCiUnmanagedRepo } from './checks-ci-unmanaged.js';
 import { isSecretFileName, walkFiles } from './checks-isolation.js';
+import { checkRepoLocalUnmatchedAssets } from './checks-unmatched.js';
 
 export interface RunDoctorCiOptions {
   readonly userHomeDir?: string;
@@ -277,6 +283,13 @@ export async function runDoctorCi(
   const localPaths = getRepoLocalPaths(projectDir);
   const issues: DoctorIssue[] = [];
 
+  // 仓库不含 .agenthub/config.yaml 时进入轻量审计模式：不误报配置失效，
+  // 但仍执行凭据/内网地址/脚本引用/上下文预算与托管标记结构门禁。
+  if (!(await hasRepoLocalConfig(localPaths.projectDir))) {
+    issues.push(...(await checkCiUnmanagedRepo(localPaths.projectDir)));
+    return buildCiReport(localPaths.projectDir, issues);
+  }
+
   let resolved: ResolvedProjectConfig;
   try {
     resolved = await resolveRepoLocalProject(localPaths.projectDir);
@@ -376,6 +389,7 @@ export async function runDoctorCi(
 
   await checkCiBudget(resolved, rulePlan.alwaysOnBody, projectedFiles, issues);
   await checkCiPackageScripts(localPaths.projectDir, resolved, issues);
+  issues.push(...(await checkRepoLocalUnmatchedAssets(localPaths.projectDir)));
 
   for (const secretPath of await walkFiles(localPaths.configDir, (_f, fname) =>
     isSecretFileName(fname),

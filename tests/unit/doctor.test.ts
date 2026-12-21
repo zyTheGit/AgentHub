@@ -154,6 +154,57 @@ describe('doctor checks', () => {
     expect(countDriftIssues[0]?.code).toBe('SKILL_DOCS_COUNT_DRIFT');
   });
 
+  it('warns on zero-match wildcard/exact asset declarations in flat Global Home config', async () => {
+    const hubHome = path.join(tmpRoot, 'hub-unmatched');
+    const fakeUserHome = path.join(tmpRoot, 'user-home');
+    await fs.mkdir(fakeUserHome, { recursive: true });
+    vi.spyOn(os, 'homedir').mockReturnValue(fakeUserHome);
+
+    await initGlobalHome({ home: hubHome });
+    const hubPaths = getHubPaths(hubHome);
+    await fs.mkdir(path.join(hubPaths.rulesDir, 'core'), { recursive: true });
+    await fs.writeFile(
+      path.join(hubPaths.rulesDir, 'core', '00-core-habits.md'),
+      '# Core\n\n- Keep changes minimal.\n',
+      'utf8',
+    );
+    await fs.writeFile(
+      hubPaths.configPath,
+      stringifyYaml({
+        version: 1,
+        rules: ['core/*', 'missing/*', 'typo-rule.md'],
+        skills: ['no-such-skill', 'builtin:no-builtin-skill'],
+        agents: ['ghost-agent.md'],
+        mcp: ['ghost-mcp'],
+      }),
+      'utf8',
+    );
+
+    const report = await runDoctor(hubHome, { userHomeDir: fakeUserHome });
+    const unmatched = report.issues.filter((i) => i.code === 'ASSET_REF_NO_MATCH');
+    expect(unmatched.length).toBeGreaterThan(0);
+    expect(unmatched.every((i) => i.level === 'warn')).toBe(true);
+    const messages = unmatched.map((i) => i.message).join('\n');
+    expect(messages).toContain('missing/*');
+    expect(messages).toContain('typo-rule.md');
+    expect(messages).toContain('no-such-skill');
+    expect(messages).toContain('builtin:no-builtin-skill');
+    expect(messages).toContain('ghost-agent.md');
+    expect(messages).toContain('ghost-mcp');
+    expect(messages).not.toContain('core/*');
+
+    const jsonLogs: string[] = [];
+    const logSpy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      jsonLogs.push(args.map((a) => String(a)).join(' '));
+    });
+    const cli = buildCli();
+    cli.exitOverride();
+    await cli.parseAsync(['node', 'ahub', '-H', hubHome, 'doctor', '--json']);
+    logSpy.mockRestore();
+    const parsed = JSON.parse(jsonLogs.join('\n')) as { issues: Array<{ code: string }> };
+    expect(parsed.issues.some((i) => i.code === 'ASSET_REF_NO_MATCH')).toBe(true);
+  });
+
   it('checkRuleDrift detects both SoT SHA-256 drift and manual edits, and checkSkillsJunctions skips system-covered skills', async () => {
     const hubHome = path.join(tmpRoot, 'hub-drift');
     const fakeUserHome = path.join(tmpRoot, 'user-home');
