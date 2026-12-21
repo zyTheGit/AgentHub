@@ -215,6 +215,36 @@ describe('Repo-local .agenthub/ mode, 4-layer composition & ahub doctor --ci', (
     expect(clean.issues.every((i) => i.level === 'info')).toBe(true);
   });
 
+  it('does not treat pnpm built-in subcommands as undefined npm scripts but still flags real broken scripts', async () => {
+    await writeFile(
+      path.join(projectDir, 'package.json'),
+      JSON.stringify({ name: 'unmanaged-demo', scripts: { test: 'vitest', build: 'tsc' } }),
+      'utf8',
+    );
+    await writeFile(
+      path.join(projectDir, 'AGENTS.md'),
+      [
+        '# Unmanaged Repo',
+        '',
+        'Install with `pnpm install`, add tooling with `pnpm add -D foo`,',
+        'run ad-hoc commands with `pnpm exec tsc` or `pnpm dlx some-tool`.',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const builtinsOnly = await runDoctorCi(projectDir);
+    expect(builtinsOnly.issues.map((i) => i.code)).not.toContain('CI_BROKEN_NPM_SCRIPT');
+
+    await writeFile(
+      path.join(projectDir, 'AGENTS.md'),
+      '# Unmanaged Repo\n\nBefore commit, run `npm run missing-script`.\n',
+      'utf8',
+    );
+    const broken = await runDoctorCi(projectDir);
+    expect(broken.issues.map((i) => i.code)).toContain('CI_BROKEN_NPM_SCRIPT');
+  });
+
   it('warns on zero-match asset declarations in repo-local doctor --ci', async () => {
     await runCli(['node', 'ahub', 'init', projectDir, '--targets', 'codex']);
     const localPaths = getRepoLocalPaths(projectDir);

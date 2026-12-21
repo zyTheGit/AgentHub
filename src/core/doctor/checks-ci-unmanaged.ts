@@ -13,7 +13,8 @@ import { MARKER_END, MARKER_START } from '../markers.js';
 import { normalizeHubPath } from '../sot/home.js';
 
 const ROOT_DOC_NAMES = ['AGENTS.md', 'CLAUDE.md', 'README.md'] as const;
-const SCRIPT_RE = /(?:npm run|yarn run|pnpm run|pnpm)\s+([a-zA-Z0-9_\-:]+)/g;
+// 仅匹配显式 `<pm> run <script>` 调用；`pnpm install/add/exec/dlx` 等内置子命令不是脚本引用。
+const SCRIPT_RE = /(?:npm|yarn|pnpm)\s+run\s+([a-zA-Z0-9_\-:]+)/g;
 
 interface AuditDoc {
   readonly rel: string;

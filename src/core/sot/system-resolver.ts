@@ -8,7 +8,14 @@ import type {
   TargetOptions,
 } from '../../schema/index.js';
 import { AgentHubError } from '../errors.js';
-import { type AssetPoolRoots, resolveAssetPool, type UnmatchedAssetRef } from './asset-pool.js';
+import {
+  type AssetPoolDeclaration,
+  type AssetPoolRoots,
+  resolveAssetPool,
+  type UnmatchedAssetRef,
+} from './asset-pool.js';
+import { mergeBundleSettings, mergeIgnoreLists } from './config-merge.js';
+import { resolveFlatProfileChain } from './flat-config.js';
 import { getHubPaths, type HubPaths } from './home.js';
 import { loadGlobalConfig, loadMachineConfig } from './loader.js';
 import {
@@ -121,12 +128,6 @@ export async function resolveSystemInternal(
   const loadedConfig = await loadGlobalConfig(homeDir);
   const config = loadedConfig.exists ? loadedConfig.config : undefined;
 
-  if (config) {
-    for (const parentRef of config.extends ?? []) {
-      assertGlobalExtendsRef(parentRef);
-    }
-  }
-
   const roots: AssetPoolRoots = {
     rootDir: homeDir,
     rulesDir: paths.rulesDir,
@@ -134,7 +135,52 @@ export async function resolveSystemInternal(
     agentsDir: paths.agentsDir,
     mcpPath: paths.mcpPath,
   };
-  const pool = await resolveAssetPool(roots, config ?? { rules: ['**/*.md'] }, {
+
+  let declaration: AssetPoolDeclaration;
+  let settings: BundleSettings | undefined;
+  let ignore: string[] | undefined;
+
+  if (config) {
+    const parentRefs = config.extends ?? [];
+    for (const parentRef of parentRefs) {
+      assertGlobalExtendsRef(parentRef);
+    }
+    // 继承链基础在前，config.yaml 最后（最高优先级）；非法/循环/缺失引用由
+    // resolveFlatProfileChain 抛出 AgentHubError（退出码 2 + 修复提示）。
+    const chain = await resolveFlatProfileChain(paths, parentRefs);
+    const layers: readonly AssetPoolDeclaration[] = [
+      ...chain.map((node) => ({
+        rules: node.config.rules,
+        skills: node.config.skills,
+        agents: node.config.agents,
+        mcp: node.config.mcp,
+      })),
+      {
+        rules: config.rules,
+        skills: config.skills,
+        agents: config.agents,
+        mcp: config.mcp,
+      },
+    ];
+    declaration = {
+      rules: layers.flatMap((layer) => layer.rules ?? []),
+      skills: layers.flatMap((layer) => layer.skills ?? []),
+      agents: layers.flatMap((layer) => layer.agents ?? []),
+      // 全部层级都未声明 mcp 时保持 undefined，延续「解析仓库内全部 MCP」的默认行为。
+      mcp: layers.some((layer) => layer.mcp !== undefined)
+        ? layers.flatMap((layer) => layer.mcp ?? [])
+        : undefined,
+    };
+    settings = mergeBundleSettings([
+      ...chain.map((node) => node.config.settings),
+      config.settings,
+    ]);
+    ignore = mergeIgnoreLists([...chain.map((node) => node.config.ignore), config.ignore]);
+  } else {
+    declaration = { rules: ['**/*.md'] };
+  }
+
+  const pool = await resolveAssetPool(roots, declaration, {
     layer: 'global',
     sourceLabel: 'config.yaml',
   });
@@ -150,8 +196,8 @@ export async function resolveSystemInternal(
     agents: pool.agents,
     mcpServers: pool.mcpServers,
     unmatchedAssets: pool.unmatched,
-    ...(config?.settings ? { settings: config.settings } : {}),
-    ...(config?.ignore ? { ignore: config.ignore } : {}),
+    ...(settings ? { settings } : {}),
+    ...(ignore ? { ignore } : {}),
   };
 }
 

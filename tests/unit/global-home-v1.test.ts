@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stringify as stringifyYaml } from 'yaml';
 import { buildCli } from '../../src/cli.js';
 import { AgentHubError } from '../../src/core/errors.js';
-import { initGlobalHome } from '../../src/core/sot/global-init.js';
+import { assertSymlinkInsideHub, initGlobalHome } from '../../src/core/sot/global-init.js';
 import { getHubPaths } from '../../src/core/sot/home.js';
 import { loadGlobalConfig, loadMachineConfig } from '../../src/core/sot/loader.js';
 import { runProcess } from '../../src/infra/shell.js';
@@ -438,5 +438,24 @@ describe('Flat Global Home init: skeleton & remote repo sync', () => {
     await expect(
       runCli(['node', 'ahub', 'init', tmpRoot, '--repo', repoDir]),
     ).rejects.toMatchObject({ code: 'INVALID_OPTIONS' });
+  });
+
+  it('rejects symlink targets that escape the hub boundary while accepting in-hub targets', async () => {
+    const hubRoot = path.join(tmpRoot, 'hub');
+    const linkPath = path.join(hubRoot, 'rules', 'escape-link.md');
+    const outsideTarget = path.join(tmpRoot, 'outside-secret.txt');
+
+    await expect(assertSymlinkInsideHub(linkPath, outsideTarget, hubRoot)).rejects.toMatchObject({
+      code: 'ISOLATION_VIOLATION',
+      exitCode: 1,
+      hint: expect.stringContaining('符号链接'),
+    });
+
+    const parentEscape = path.join(hubRoot, 'rules', '..', '..', 'outside-secret.txt');
+    await expect(assertSymlinkInsideHub(linkPath, parentEscape, hubRoot)).rejects.toMatchObject({
+      code: 'ISOLATION_VIOLATION',
+    });
+
+    await expect(assertSymlinkInsideHub(linkPath, '../safe-link.md', hubRoot)).resolves.toBeUndefined();
   });
 });

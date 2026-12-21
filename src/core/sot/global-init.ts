@@ -28,7 +28,7 @@ import {
   resolveHubHome,
   saveBootstrapHome,
 } from './home.js';
-import { loadYamlWithSchema } from './loader.js';
+import { assertPathInsideHubDir, loadYamlWithSchema } from './loader.js';
 
 export interface GlobalInitOptions {
   readonly home?: string;
@@ -286,7 +286,36 @@ function redactGitOutput(text: string): string {
     .slice(0, 500);
 }
 
-async function copyDirMerge(srcDir: string, destDir: string): Promise<void> {
+/**
+ * Fail-Closed 符号链接边界校验：确认链接目标（词法解析 + 真实路径）严格位于中心库根目录内。
+ * 用于从远程配置仓库初始化 Global Home 时，拒绝把指向库外的符号链接复制进本地。
+ */
+export async function assertSymlinkInsideHub(
+  linkPath: string,
+  linkTarget: string,
+  hubRoot: string,
+): Promise<void> {
+  const resolvedTarget = path.resolve(path.dirname(linkPath), linkTarget);
+  try {
+    await assertPathInsideHubDir(
+      resolvedTarget,
+      hubRoot,
+      `符号链接 "${path.relative(hubRoot, linkPath)}" 的目标`,
+    );
+  } catch (err) {
+    if (err instanceof AgentHubError && err.code === 'ISOLATION_VIOLATION') {
+      throw new AgentHubError(
+        'ISOLATION_VIOLATION',
+        `符号链接 "${linkTarget}" 的目标越界，拒绝写入 Global Home`,
+        EXIT_CODES.ERROR,
+        { hint: '请移除指向中心库外部的符号链接，或将其改为库内相对路径' },
+      );
+    }
+    throw err;
+  }
+}
+
+async function copyDirMerge(srcDir: string, destDir: string, hubRoot: string = srcDir): Promise<void> {
   await ensureDir(destDir);
   const entries = await readdir(srcDir, { withFileTypes: true });
   for (const entry of entries) {
@@ -294,9 +323,11 @@ async function copyDirMerge(srcDir: string, destDir: string): Promise<void> {
     const to = path.join(destDir, entry.name);
     const info = await lstat(from);
     if (info.isDirectory()) {
-      await copyDirMerge(from, to);
+      await copyDirMerge(from, to, hubRoot);
     } else if (info.isSymbolicLink()) {
       const linkTarget = await readlink(from);
+      // 越界链接 fail-closed：AgentHubError 向外传播，不写入任何链接。
+      await assertSymlinkInsideHub(from, linkTarget, hubRoot);
       try {
         await symlink(linkTarget, to);
       } catch {
