@@ -91,18 +91,21 @@ export async function checkHubAndProjects(
 
   const hubMap = await discoverHubs(paths);
   const legacyCompat = await readLegacyMachineCompat(paths.machineConfigPath);
+  const hasLegacyHubLayout = hubMap.size > 0 || Object.keys(legacyCompat.projectHubs).length > 0;
   const missingHubs = new Set<string>();
-  for (const [name, binding] of Object.entries(machine.projects)) {
-    const projectHub = await resolveLegacyProjectHub(name, binding.profile, legacyCompat, hubMap);
-    if (!hubMap.has(projectHub) && !missingHubs.has(projectHub)) {
-      missingHubs.add(projectHub);
-      issues.push({
-        level: 'error',
-        code: 'HUB_NOT_FOUND',
-        project: name,
-        message: `项目 "${name}" 绑定的配置库 "${projectHub}" 目录缺失`,
-        hint: `请恢复配置库 "${projectHub}"，或运行 "ahub detach --hub ${projectHub}" 解绑`,
-      });
+  if (hasLegacyHubLayout) {
+    for (const [name, binding] of Object.entries(machine.projects)) {
+      const projectHub = await resolveLegacyProjectHub(name, binding.profile, legacyCompat, hubMap);
+      if (!hubMap.has(projectHub) && !missingHubs.has(projectHub)) {
+        missingHubs.add(projectHub);
+        issues.push({
+          level: 'error',
+          code: 'HUB_NOT_FOUND',
+          project: name,
+          message: `项目 "${name}" 绑定的配置库 "${projectHub}" 目录缺失`,
+          hint: `请恢复配置库 "${projectHub}"，或运行 "ahub detach --hub ${projectHub}" 解绑`,
+        });
+      }
     }
   }
 

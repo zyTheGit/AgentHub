@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runDoctor } from '../../src/core/doctor/index.js';
-import { initLegacyHub } from '../../src/core/sot/hub-init.js';
+import { initGlobalHome } from '../../src/core/sot/global-init.js';
+import { getHubPaths } from '../../src/core/sot/home.js';
 import { cleanProjectProjections } from '../../src/core/sync/cleaner.js';
 import { syncProject } from '../../src/core/sync/engine.js';
 import {
@@ -32,7 +33,7 @@ describe('Settings permissions/hooks & Ignore surgical merge', () => {
     homeDir = path.join(tmpDir, 'hub-home');
     projectDir = path.join(tmpDir, 'demo-project');
     await fs.mkdir(projectDir, { recursive: true });
-    await initLegacyHub({ home: homeDir });
+    await initGlobalHome({ home: homeDir });
   });
 
   afterEach(async () => {
@@ -239,11 +240,12 @@ describe('Settings permissions/hooks & Ignore surgical merge', () => {
   });
 
   it('syncProject, shrink, doctor drift check, and detach preserve user settings & ignore lines end-to-end', async () => {
-    const profileDir = path.join(homeDir, 'hubs', 'default', 'profiles', 'base');
-    await fs.mkdir(path.join(profileDir, 'rules'), { recursive: true });
-    await fs.writeFile(path.join(profileDir, 'rules', '00-base.md'), '# Base Rule\n', 'utf8');
+    const paths = getHubPaths(homeDir);
+    const profilePath = path.join(paths.profilesDir, 'base.yaml');
+    await fs.mkdir(paths.rulesDir, { recursive: true });
+    await fs.writeFile(path.join(paths.rulesDir, '00-base.md'), '# Base Rule\n', 'utf8');
     await fs.writeFile(
-      path.join(profileDir, 'profile.yaml'),
+      profilePath,
       [
         'version: 1',
         'id: base',
@@ -280,7 +282,6 @@ describe('Settings permissions/hooks & Ignore surgical merge', () => {
         'projects:',
         '  demo:',
         `    path: ${JSON.stringify(projectDir)}`,
-        '    hub: default',
         '    profile: base',
         '    targets:',
         '      - claude',
@@ -346,10 +347,7 @@ describe('Settings permissions/hooks & Ignore surgical merge', () => {
     const geminiSettings = JSON.parse(
       await fs.readFile(path.join(projectDir, '.gemini', 'settings.json'), 'utf8'),
     ) as { permissions: { allow: string[] } };
-    expect(geminiSettings.permissions.allow).toEqual([
-      'Bash(npm test*)',
-      'Bash(npm run lint*)',
-    ]);
+    expect(geminiSettings.permissions.allow).toEqual(['Bash(npm test*)', 'Bash(npm run lint*)']);
 
     const claudeIgnore = await fs.readFile(path.join(projectDir, '.claudeignore'), 'utf8');
     expect(claudeIgnore).toContain('# User claudeignore\ndist/\n*.log');
@@ -365,7 +363,9 @@ describe('Settings permissions/hooks & Ignore surgical merge', () => {
     // Doctor should report no settings/ignore drift right after sync
     const cleanDoctor = await runDoctor(homeDir, { project: 'demo', userHomeDir: fakeUserHome });
     expect(
-      cleanDoctor.issues.filter((i) => i.code.startsWith('SETTINGS_') || i.code.startsWith('IGNORE_')),
+      cleanDoctor.issues.filter(
+        (i) => i.code.startsWith('SETTINGS_') || i.code.startsWith('IGNORE_'),
+      ),
     ).toEqual([]);
 
     // 2. Tamper settings & ignore -> Doctor detects drift
@@ -390,7 +390,7 @@ describe('Settings permissions/hooks & Ignore surgical merge', () => {
     // Re-sync to restore, then shrink permissions in profile.yaml
     await syncProject(homeDir, 'demo', { force: true });
     await fs.writeFile(
-      path.join(profileDir, 'profile.yaml'),
+      profilePath,
       [
         'version: 1',
         'id: base',

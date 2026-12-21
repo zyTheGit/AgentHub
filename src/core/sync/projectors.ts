@@ -38,12 +38,7 @@ function buildAgentsMarkdownBody(
       ? `- Profile: \`${resolved.profile}\` (+ ${resolved.profileExtends.map((p) => `\`${p}\``).join(', ')})`
       : `- Profile: \`${resolved.profile}\``;
 
-  const lines: string[] = [
-    `# AgentHub Managed Rules (${resolved.projectName})`,
-    '',
-    `- Hub: \`${resolved.hub}\``,
-    profileLine,
-  ];
+  const lines: string[] = [`# AgentHub Managed Rules (${resolved.projectName})`, '', profileLine];
 
   if (resolved.skills.length > 0) {
     lines.push(`- Skills: ${resolved.skills.map((s) => `\`${s.name}\``).join(', ')}`);

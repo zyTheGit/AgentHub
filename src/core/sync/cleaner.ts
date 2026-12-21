@@ -4,7 +4,6 @@ import path from 'node:path';
 import { pathIdentityKey } from '../../infra/fsutil.js';
 import type { CustomTargetDefinition, TargetId } from '../../schema/index.js';
 import { getBuiltinRootDir, getHubPaths } from '../sot/home.js';
-import { discoverHubs } from '../sot/loader.js';
 import {
   cleanManagedFile,
   cleanTomlManagedFile,
@@ -82,12 +81,7 @@ export async function cleanProjectProjections(
   let hubRoots: string[] | undefined;
   if (options.homeDir) {
     const paths = getHubPaths(options.homeDir);
-    const hubMap = await discoverHubs(paths);
-    hubRoots = [
-      paths.skillsDir,
-      getBuiltinRootDir(),
-      ...Array.from(hubMap.values()).map((h) => h.dir),
-    ];
+    hubRoots = [paths.skillsDir, getBuiltinRootDir()];
   }
 
   // Tier 1: Manifest 精确回收
@@ -152,11 +146,16 @@ export async function cleanProjectProjections(
       }
 
       for (const setRec of manifest.managedJsonSets ?? []) {
-        const res = await removeManagedJsonSetItems(setRec.filePath, setRec.jsonPath, setRec.items, {
-          preserveFileWhenEmpty: setRec.preserveFileWhenEmpty,
-          projectPath,
-          dryRun,
-        });
+        const res = await removeManagedJsonSetItems(
+          setRec.filePath,
+          setRec.jsonPath,
+          setRec.items,
+          {
+            preserveFileWhenEmpty: setRec.preserveFileWhenEmpty,
+            projectPath,
+            dryRun,
+          },
+        );
         if (res.action === 'removed') {
           addUnique(removedFiles, setRec.filePath);
           dirsToPruneIfEmpty.add(path.dirname(setRec.filePath));

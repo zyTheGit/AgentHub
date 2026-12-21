@@ -3,7 +3,7 @@ import path from 'node:path';
 import { pathIdentityKey, readTextIfExists, writeTextAtomic } from '../../infra/fsutil.js';
 import { withDirLock } from '../../infra/lock.js';
 import { getBuiltinRootDir, getHubPaths } from '../sot/home.js';
-import { discoverHubs, loadCustomTargets, loadMachineConfig } from '../sot/loader.js';
+import { loadCustomTargets, loadMachineConfig } from '../sot/loader.js';
 import { resolveProject, resolveSystem } from '../sot/resolver.js';
 import { collectPlannedDiffs } from './diff-renderer.js';
 import { upsertGitExclude } from './exclude.js';
@@ -115,11 +115,15 @@ async function executeSyncProject(
   const activeSetTargets = !globalOnly
     ? collectActiveSettingsTargets(resolved, activeJsonTargets)
     : new Map<string, ReadonlySet<string>>();
-  const { staleKeysByFile, foldedKeyComposites } = partitionFoldedStaleJsonKeys(prevManifest, activeJsonTargets);
-  const { staleSetsByFile, foldedSetComposites } = partitionFoldedStaleJsonSets(prevManifest, activeSetTargets);
+  const { staleKeysByFile, foldedKeyComposites } = partitionFoldedStaleJsonKeys(
+    prevManifest,
+    activeJsonTargets,
+  );
+  const { staleSetsByFile, foldedSetComposites } = partitionFoldedStaleJsonSets(
+    prevManifest,
+    activeSetTargets,
+  );
 
-  const hubMap = await discoverHubs(paths);
-  const isIsolatedHub = Boolean(hubMap.get(resolved.hub)?.manifest.isolated);
   const mcpPlan = globalOnly
     ? { files: [] as ProjectedFile[], notices: [] as SyncNotice[], agyPluginGuides: [] }
     : await planProjectMcpProjections(
@@ -129,7 +133,7 @@ async function executeSyncProject(
         registry,
         {
           hub: resolved.hub,
-          isolated: isIsolatedHub,
+          isolated: false,
           projectName: resolved.projectName,
           gitExclude: resolved.gitExclude,
           staleKeysByFile,
@@ -143,7 +147,7 @@ async function executeSyncProject(
     assertIsolatedWritesInsideProject(
       file.filePath,
       resolved.projectPath,
-      isIsolatedHub,
+      false,
       file.relativePath ?? file.filePath,
     );
     const key = pathIdentityKey(file.filePath);
@@ -159,7 +163,8 @@ async function executeSyncProject(
       seenFiles,
       staleSetsByFile,
       staleKeysByFile,
-      assertInsideProject: (fp, lbl) => assertIsolatedWritesInsideProject(fp, resolved.projectPath, isIsolatedHub, lbl),
+      assertInsideProject: (fp, lbl) =>
+        assertIsolatedWritesInsideProject(fp, resolved.projectPath, false, lbl),
     });
   }
 
@@ -185,13 +190,7 @@ async function executeSyncProject(
 
   const skillPlans = globalOnly
     ? []
-    : collectProjectSkillPlans(
-        resolved.projectPath,
-        resolved.targets,
-        registry,
-        isIsolatedHub,
-        resolved,
-      );
+    : collectProjectSkillPlans(resolved.projectPath, resolved.targets, registry, false, resolved);
   const plannedSkillLinks = skillPlans.flatMap((plan) =>
     resolved.skills.map((skill) => path.join(plan.dir, skill.name)),
   );
@@ -205,8 +204,14 @@ async function executeSyncProject(
     skillLinks: plannedSkillLinks,
   });
   const rawDiff = diffManifest(prevManifest, nextManifest);
-  const { remainingDiff: afterKeyDiff, foldedJsonKeys } = splitManifestDiffForFoldedJson(rawDiff, foldedKeyComposites);
-  const { remainingDiff, foldedJsonSets } = splitManifestDiffForFoldedSets(afterKeyDiff, foldedSetComposites);
+  const { remainingDiff: afterKeyDiff, foldedJsonKeys } = splitManifestDiffForFoldedJson(
+    rawDiff,
+    foldedKeyComposites,
+  );
+  const { remainingDiff, foldedJsonSets } = splitManifestDiffForFoldedSets(
+    afterKeyDiff,
+    foldedSetComposites,
+  );
 
   const excludeEntries =
     !globalOnly && resolved.gitExclude
@@ -215,11 +220,7 @@ async function executeSyncProject(
 
   const writtenFiles = prepared.filter((w) => w.changed).map((w) => w.filePath);
   const skippedFiles = prepared.filter((w) => !w.changed).map((w) => w.filePath);
-  const hubRoots = [
-    paths.skillsDir,
-    getBuiltinRootDir(),
-    ...Array.from(hubMap.values()).map((h) => h.dir),
-  ];
+  const hubRoots = [paths.skillsDir, getBuiltinRootDir()];
   const systemDriftDetected = checkSystemDrift
     ? await detectSystemDrift(homeDir, { userHomeDir: userHome })
     : undefined;

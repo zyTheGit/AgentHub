@@ -66,6 +66,10 @@ export interface InheritedSystemAudit {
 export interface ResolvedProjectConfig {
   readonly projectName: string;
   readonly projectPath: string;
+  /**
+   * 扁平中心库下统一为 `'global'`（用于 AGY Workspace Plugin ID 等稳定命名，不再代表多 Hub 域）；
+   * 单仓自包含模式仍标记为 `'repo-local'`。
+   */
   readonly hub: HubId;
   readonly profile: string;
   readonly profileExtends?: readonly string[];
@@ -79,11 +83,15 @@ export interface ResolvedProjectConfig {
   /** 因与系统级同名同源而被剔除的 Skill 列表（供 --dry-run 与 doctor 审计） */
   readonly deduplicatedSkills: ResolvedSkillRef[];
   readonly agents: ResolvedAgentRef[];
+  /** 因与全局底座同名同源而被剔除的 Agent 名称列表 */
+  readonly deduplicatedAgents?: string[];
   readonly mcpServers: Record<string, McpServerConfig>;
   /** 因与系统级重复而被剔除的 MCP Server 名称列表 */
   readonly deduplicatedMcpServers: string[];
   /** 系统级剥离与基线来源审计信息 */
   readonly inheritedSystem: InheritedSystemAudit;
+  /** 声明但未匹配任何资产池条目的引用（供 #13 空匹配诊断消费） */
+  readonly unmatchedAssets?: readonly UnmatchedAssetRef[];
   readonly settings?: BundleSettings;
   readonly ignore?: string[];
 }
@@ -222,11 +230,10 @@ export async function resolveSystemInternal(
     agentsDir: paths.agentsDir,
     mcpPath: paths.mcpPath,
   };
-  const pool = await resolveAssetPool(
-    roots,
-    config ?? { rules: ['**/*.md'] },
-    { layer: 'global', sourceLabel: 'config.yaml' },
-  );
+  const pool = await resolveAssetPool(roots, config ?? { rules: ['**/*.md'] }, {
+    layer: 'global',
+    sourceLabel: 'config.yaml',
+  });
 
   return {
     hub: 'global',

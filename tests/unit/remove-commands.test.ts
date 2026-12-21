@@ -5,7 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { buildCli } from '../../src/cli.js';
 import type { AgentHubError } from '../../src/core/errors.js';
-import { addProject, getHubPaths, initLegacyHub, loadMachineConfig } from '../../src/core/sot/index.js';
+import {
+  addProject,
+  getHubPaths,
+  initGlobalHome,
+  loadMachineConfig,
+} from '../../src/core/sot/index.js';
 import {
   type HubRemoveTarget,
   removeHub,
@@ -48,6 +53,15 @@ function captureHelp(cmd: ReturnType<typeof buildCli>): string {
   });
   cmd.outputHelp();
   return out;
+}
+
+async function writeSkill(dir: string, name: string, description = name): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    path.join(dir, 'SKILL.md'),
+    `---\nname: ${name}\ndescription: ${description}\n---\n# ${name}\n`,
+    'utf8',
+  );
 }
 
 describe('remove commands & cleanup', () => {
@@ -114,32 +128,25 @@ describe('remove commands & cleanup', () => {
     expect(hubCmd?.commands.find((c) => c.name() === 'detach')).toBeUndefined();
   });
 
-  it('top-level ahub remove --clean cleans MCP projections, overlay targets, and fingerprints while preserving user content', async () => {
-    await initLegacyHub({ home: hubHome });
+  it('detach cleans MCP projections, project override targets, and fingerprints while preserving user content', async () => {
+    await initGlobalHome({ home: hubHome });
     const paths = getHubPaths(hubHome);
-    const defaultHubDir = path.join(paths.hubsDir, 'default');
 
-    const skillDir = path.join(defaultHubDir, 'skills', 'demo-skill');
-    await mkdir(skillDir, { recursive: true });
+    const skillDir = path.join(paths.skillsDir, 'demo-skill');
+    await writeSkill(skillDir, 'demo-skill', 'demo skill');
     await writeFile(
-      path.join(skillDir, 'SKILL.md'),
-      '---\nname: demo-skill\ndescription: demo skill\n---\n# Demo\n',
-      'utf8',
-    );
-    await writeFile(
-      path.join(defaultHubDir, 'profiles', 'default', 'profile.yaml'),
+      path.join(paths.profilesDir, 'default.yaml'),
       stringifyYaml({
         version: 1,
         id: 'default',
         description: 'default dev',
         skills: ['demo-skill'],
-        mcp: ['default'],
+        mcp: ['managedMcp'],
       }),
       'utf8',
     );
-    await mkdir(path.join(defaultHubDir, 'mcp'), { recursive: true });
     await writeFile(
-      path.join(defaultHubDir, 'mcp', 'default.yaml'),
+      paths.mcpPath,
       stringifyYaml({
         servers: {
           managedMcp: {
@@ -204,15 +211,14 @@ describe('remove commands & cleanup', () => {
       'utf8',
     );
 
-    await addProject(hubHome, { path: projectDir, hub: 'default', profile: 'default' });
+    await addProject(hubHome, { path: projectDir, profile: 'default' });
 
-    const overlayYamlPath = path.join(defaultHubDir, 'overlays', 'demo-app', 'overlay.yaml');
+    const projectYamlPath = path.join(paths.projectsDir, 'demo-app.yaml');
     await writeFile(
-      overlayYamlPath,
+      projectYamlPath,
       stringifyYaml({
         version: 1,
         name: 'demo-app',
-        hub: 'default',
         profile: 'default',
         targets: ['claude', 'codex', 'pi', 'qoder', 'trae', 'cursor', 'gemini'],
         git_exclude: true,
@@ -277,13 +283,13 @@ describe('remove commands & cleanup', () => {
     expect(await exists(path.join(projectDir, 'GEMINI.md'))).toBe(false);
     expect(await exists(path.join(projectDir, 'CLAUDE.md'))).toBe(false);
 
-    // Hub SoT 资产保持完好
-    expect(await exists(overlayYamlPath)).toBe(true);
+    // 扁平项目补丁文件保持完好
+    expect(await exists(projectYamlPath)).toBe(true);
     expect(await exists(path.join(skillDir, 'SKILL.md'))).toBe(true);
   });
 
-  it('supports removing a project by directory path via ahub remove <path> -c', async () => {
-    await initLegacyHub({ home: hubHome });
+  it('supports removing a project by directory path via ahub detach <path>', async () => {
+    await initGlobalHome({ home: hubHome });
     const paths = getHubPaths(hubHome);
 
     const projectDir = path.join(tmpRoot, 'path-target-app');
@@ -296,15 +302,13 @@ describe('remove commands & cleanup', () => {
     await addProject(hubHome, {
       path: projectDir,
       name: 'custom-logical-name',
-      hub: 'default',
       profile: 'default',
     });
     await writeFile(
-      path.join(paths.hubsDir, 'default', 'overlays', 'custom-logical-name', 'overlay.yaml'),
+      path.join(paths.projectsDir, 'custom-logical-name.yaml'),
       stringifyYaml({
         version: 1,
         name: 'custom-logical-name',
-        hub: 'default',
         profile: 'default',
         targets: ['claude', 'gemini'],
       }),
@@ -324,8 +328,8 @@ describe('remove commands & cleanup', () => {
     ).toBe(false);
   });
 
-  it('supports ahub remove --purge-overlay to completely clean overlays directory', async () => {
-    await initLegacyHub({ home: hubHome });
+  it('supports ahub detach --purge-overlay to clean the flat project override file', async () => {
+    await initGlobalHome({ home: hubHome });
     const paths = getHubPaths(hubHome);
     const projectDir = path.join(tmpRoot, 'purge-overlay-app');
     await mkdir(projectDir, { recursive: true });
@@ -333,20 +337,19 @@ describe('remove commands & cleanup', () => {
     await addProject(hubHome, {
       path: projectDir,
       name: 'purge-app',
-      hub: 'default',
       profile: 'default',
     });
 
-    const overlayDir = path.join(paths.hubsDir, 'default', 'overlays', 'purge-app');
-    expect(await exists(overlayDir)).toBe(true);
+    const projectFile = path.join(paths.projectsDir, 'purge-app.yaml');
+    expect(await exists(projectFile)).toBe(true);
 
     await runCli(['node', 'ahub', '--home', hubHome, 'detach', 'purge-app', '--purge-overlay']);
 
-    expect(await exists(overlayDir)).toBe(false);
+    expect(await exists(projectFile)).toBe(false);
   });
 
   it('hub remove supports dry-run, hub-scoped isolation (work vs personal), safe symlink removal, and hub remove all', async () => {
-    await initLegacyHub({ home: hubHome });
+    await initGlobalHome({ home: hubHome });
     const paths = getHubPaths(hubHome);
     const personalDir = path.join(paths.hubsDir, 'personal');
     const workDir = path.join(paths.hubsDir, 'work');
@@ -354,11 +357,6 @@ describe('remove commands & cleanup', () => {
     await writeFile(
       path.join(personalDir, 'hub.yaml'),
       stringifyYaml({ version: 1, id: 'personal', isolated: false }),
-      'utf8',
-    );
-    await writeFile(
-      path.join(personalDir, 'profiles', 'personal-dev', 'profile.yaml'),
-      stringifyYaml({ version: 1, id: 'personal-dev', rules: [] }),
       'utf8',
     );
     await mkdir(workDir, { recursive: true });
@@ -369,12 +367,7 @@ describe('remove commands & cleanup', () => {
     );
 
     const personalSkillDir = path.join(paths.skillsDir, 'personal-skill');
-    await mkdir(personalSkillDir, { recursive: true });
-    await writeFile(
-      path.join(personalSkillDir, 'SKILL.md'),
-      '---\nname: personal-skill\ndescription: personal\n---\n# Personal\n',
-      'utf8',
-    );
+    await writeSkill(personalSkillDir, 'personal-skill', 'personal');
     await writeFile(
       paths.configPath,
       stringifyYaml({
@@ -396,12 +389,9 @@ describe('remove commands & cleanup', () => {
     );
 
     const workSkillDir = path.join(workDir, 'skills', 'work-skill');
-    await mkdir(workSkillDir, { recursive: true });
-    await writeFile(
-      path.join(workSkillDir, 'SKILL.md'),
-      '---\nname: work-skill\ndescription: work\n---\n# Work\n',
-      'utf8',
-    );
+    await writeSkill(workSkillDir, 'work-skill', 'work');
+    const rootWorkSkillDir = path.join(paths.skillsDir, 'work-skill');
+    await writeSkill(rootWorkSkillDir, 'work-skill', 'work');
     await mkdir(path.join(workDir, 'profiles', 'work-web-app', 'rules'), {
       recursive: true,
     });
@@ -434,6 +424,24 @@ describe('remove commands & cleanup', () => {
       'utf8',
     );
 
+    // 扁平 Profile（供 flat sync 使用）
+    await writeFile(
+      path.join(paths.profilesDir, 'personal-dev.yaml'),
+      stringifyYaml({ version: 1, id: 'personal-dev', rules: [] }),
+      'utf8',
+    );
+    await writeFile(path.join(paths.rulesDir, '01-fe.md'), '# Work Web Rule\n', 'utf8');
+    await writeFile(
+      path.join(paths.profilesDir, 'work-web-app.yaml'),
+      stringifyYaml({
+        version: 1,
+        id: 'work-web-app',
+        rules: ['01-fe.md'],
+        skills: ['work-skill'],
+      }),
+      'utf8',
+    );
+
     const personalProjDir = path.join(tmpRoot, 'personal-app');
     await mkdir(personalProjDir, { recursive: true });
     await writeFile(
@@ -453,8 +461,32 @@ describe('remove commands & cleanup', () => {
       'utf8',
     );
 
-    await addProject(hubHome, { path: personalProjDir, hub: 'personal', profile: 'personal-dev' });
-    await addProject(hubHome, { path: workProjDir, hub: 'work', profile: 'work-web-app' });
+    // 旧版多 Hub 绑定字段保留给 removeHub/detach --hub（#12 移除前的过渡覆盖）
+    await writeFile(
+      paths.machineConfigPath,
+      stringifyYaml({
+        version: 1,
+        global_targets: ['claude', 'codex', 'pi', 'agy', 'qoder', 'trae'],
+        skill_link_mode: 'junction',
+        projects: {
+          'personal-app': {
+            hub: 'personal',
+            path: personalProjDir,
+            profile: 'personal-dev',
+            targets: ['claude', 'codex', 'pi', 'agy', 'qoder', 'trae'],
+            git_exclude: false,
+          },
+          'work-app': {
+            hub: 'work',
+            path: workProjDir,
+            profile: 'work-web-app',
+            targets: ['agy', 'qoder'],
+            git_exclude: true,
+          },
+        },
+      }),
+      'utf8',
+    );
 
     const geminiMcpPath = path.join(fakeUserHome, '.gemini', 'config', 'mcp_config.json');
     await mkdir(path.dirname(geminiMcpPath), { recursive: true });

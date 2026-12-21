@@ -34,7 +34,7 @@ export function buildCli(): Command {
   ahub revert [--list]             列出或字节级回滚最近事务快照
   ahub doctor                      全项目健康体检、3-gram 去重与隔离门禁 (别名: ahub d)
   ahub project list                列出已纳管的所有项目 (别名: ls)
-  ahub project add <项目路径>      纳管新项目并绑定配置库与 Profile
+  ahub project add <项目路径>      纳管新项目并绑定 Profile（自动触发首次同步）
   ahub detach <项目名>             解绑项目并安全清理托管块、MCP 投影与技能软链
   ahub detach --hub <id>           按 Hub ID（或 all）卸载并清理投影
   ahub targets [--json]            查看默认启用及全部支持的客户端列表

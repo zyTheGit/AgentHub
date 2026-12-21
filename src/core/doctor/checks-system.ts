@@ -49,6 +49,17 @@ function lookupFingerprint(fps: Record<string, string>, filePath: string): strin
   return fps[filePath] ?? fps[normalizeHubPath(filePath)] ?? fps[path.resolve(filePath)];
 }
 
+function extractSourceMarkerLine(text: string): string | undefined {
+  const lines = text.split(/\r?\n/, 25);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^<!--\s*Source:\s*.+\s*-->$/.test(trimmed)) {
+      return trimmed;
+    }
+  }
+  return undefined;
+}
+
 function extractSourceRuleName(text: string): string | undefined {
   const lines = text.split(/\r?\n/, 25);
   for (const line of lines) {
@@ -377,8 +388,10 @@ export async function checkDuplicateInjection(
     }
 
     const descriptors = registry.resolveMany(resolved.targets);
-    const scopedRuleNames = new Set(
-      resolved.ruleSegments.filter((s) => s.activation === 'scoped').map((s) => s.name),
+    const scopedSegments = resolved.ruleSegments.filter((s) => s.activation === 'scoped');
+    const scopedRuleNames = new Set(scopedSegments.map((s) => s.name));
+    const scopedRuleMarkers = new Set(
+      scopedSegments.map((s) => `<!-- Source: ${s.layer}:${s.source}/${s.name} -->`),
     );
     const checkedRuleDirs = new Set<string>();
     const checkedSkillDirs = new Set<string>();
@@ -403,8 +416,13 @@ export async function checkDuplicateInjection(
             if (!text) {
               continue;
             }
+            const markerLine = extractSourceMarkerLine(text);
             const sourceRuleName = extractSourceRuleName(text);
-            if (sourceRuleName && !scopedRuleNames.has(sourceRuleName)) {
+            const matchesScopedRule =
+              markerLine !== undefined &&
+              (scopedRuleMarkers.has(markerLine) ||
+                (sourceRuleName !== undefined && scopedRuleNames.has(sourceRuleName)));
+            if (markerLine !== undefined && !matchesScopedRule) {
               issues.push({
                 level: 'warn',
                 code: 'DUPLICATE_ALWAYS_ON_RULES',

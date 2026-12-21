@@ -9,6 +9,12 @@ export {
   type UnmatchedAssetRef,
 } from './asset-pool.js';
 export {
+  type FlatProfileNode,
+  type LoadedProjectOverride,
+  loadProjectOverrideIfExists,
+  resolveFlatProfileChain,
+} from './flat-config.js';
+export {
   type GlobalInitOptions,
   type GlobalInitResult,
   initGlobalHome,

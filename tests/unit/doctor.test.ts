@@ -12,7 +12,7 @@ import {
   runDoctor,
 } from '../../src/core/doctor/index.js';
 import { getHubPaths, type HubPaths } from '../../src/core/sot/home.js';
-import { addProject, initLegacyHub, loadMachineConfig } from '../../src/core/sot/index.js';
+import { addProject, initGlobalHome, loadMachineConfig } from '../../src/core/sot/index.js';
 import { syncProject, syncSystem } from '../../src/core/sync/index.js';
 import type { ProjectBinding } from '../../src/schema/index.js';
 
@@ -46,7 +46,7 @@ describe('doctor checks', () => {
     await fs.mkdir(fakeUserHome, { recursive: true });
     vi.spyOn(os, 'homedir').mockReturnValue(fakeUserHome);
 
-    await initLegacyHub({ home: hubHome });
+    await initGlobalHome({ home: hubHome });
     const dedupPaths = getHubPaths(hubHome);
 
     const sharedRule =
@@ -71,7 +71,7 @@ describe('doctor checks', () => {
       'utf8',
     );
 
-    await addProject(hubHome, { path: projDir, hub: 'default', profile: 'default' });
+    await addProject(hubHome, { path: projDir, profile: 'default' });
     await syncSystem(hubHome, { userHomeDir: fakeUserHome });
     await syncProject(hubHome, 'dedup-app', { userHomeDir: fakeUserHome });
 
@@ -172,12 +172,11 @@ describe('doctor checks', () => {
     const homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(fakeUserHome);
 
     try {
-      await initLegacyHub({ home: hubHome });
+      await initGlobalHome({ home: hubHome });
       const hubPaths = getHubPaths(hubHome);
-      const defaultHubDir = path.join(hubPaths.hubsDir, 'default');
 
       const sysSkillDir = path.join(hubPaths.skillsDir, 'sys-skill');
-      const projSkillDir = path.join(defaultHubDir, 'skills', 'proj-skill');
+      const projSkillDir = path.join(hubPaths.skillsDir, 'proj-skill');
       await fs.mkdir(sysSkillDir, { recursive: true });
       await fs.mkdir(projSkillDir, { recursive: true });
       await fs.writeFile(
@@ -196,19 +195,16 @@ describe('doctor checks', () => {
         stringifyYaml({ version: 1, rules: ['core/*'], skills: ['sys-skill'] }),
         'utf8',
       );
+      const devRulePath = path.join(hubPaths.rulesDir, '10-dev.md');
+      await fs.writeFile(devRulePath, '# Dev Rules v1\n', 'utf8');
       await fs.writeFile(
-        path.join(defaultHubDir, 'profiles', 'default', 'profile.yaml'),
+        path.join(hubPaths.profilesDir, 'default.yaml'),
         stringifyYaml({
           version: 1,
           id: 'default',
           rules: ['10-dev.md'],
-          skills: ['system:sys-skill', 'proj-skill'],
+          skills: ['sys-skill', 'proj-skill'],
         }),
-        'utf8',
-      );
-      await fs.writeFile(
-        path.join(defaultHubDir, 'profiles', 'default', 'rules', '10-dev.md'),
-        '# Dev Rules v1\n',
         'utf8',
       );
       await fs.writeFile(
@@ -219,7 +215,6 @@ describe('doctor checks', () => {
           skill_link_mode: 'copy',
           projects: {
             'demo-proj': {
-              hub: 'default',
               path: projDir,
               profile: 'default',
               targets: ['agy', 'qoder'],
@@ -239,20 +234,12 @@ describe('doctor checks', () => {
       expect(await checkSkillsJunctions(hubHome, machine.projects, fakeUserHome)).toEqual([]);
 
       // 1. Modify SoT rule -> detects SHA-256 RULE_DRIFT
-      await fs.writeFile(
-        path.join(defaultHubDir, 'profiles', 'default', 'rules', '10-dev.md'),
-        '# Dev Rules v2 (updated in SoT)\n',
-        'utf8',
-      );
+      await fs.writeFile(devRulePath, '# Dev Rules v2 (updated in SoT)\n', 'utf8');
       const sotDrift = await checkRuleDrift(machine.projects, hubHome, fakeUserHome);
       expect(sotDrift.some((i) => i.code === 'RULE_DRIFT')).toBe(true);
 
       // 2. Restore SoT & manually tamper with project AGENTS.md -> detects RULE_DRIFT_MANUAL_EDIT
-      await fs.writeFile(
-        path.join(defaultHubDir, 'profiles', 'default', 'rules', '10-dev.md'),
-        '# Dev Rules v1\n',
-        'utf8',
-      );
+      await fs.writeFile(devRulePath, '# Dev Rules v1\n', 'utf8');
       const agentsPath = path.join(projDir, 'AGENTS.md');
       const current = await fs.readFile(agentsPath, 'utf8');
       await fs.writeFile(agentsPath, current.replace('# Dev Rules v1', '# Tampered'), 'utf8');

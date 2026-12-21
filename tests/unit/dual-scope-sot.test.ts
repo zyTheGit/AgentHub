@@ -6,6 +6,7 @@ import { stringify as stringifyYaml } from 'yaml';
 import {
   detachNamedHub,
   getHubPaths,
+  initGlobalHome,
   initLegacyHub,
   loadMachineConfig,
   resolveProject,
@@ -120,28 +121,13 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
   });
 
   it('deduplicates same-source skills & MCP between System and Project while allowing cross-source override', async () => {
-    await initLegacyHub({ home: hubHome });
+    await initGlobalHome({ home: hubHome });
     const paths = getHubPaths(hubHome);
     const projDir = path.join(tmpRoot, 'proj-a');
     await mkdir(projDir, { recursive: true });
 
-    const personalDir = path.join(paths.hubsDir, 'personal');
-    const workDir = path.join(paths.hubsDir, 'work');
-    await mkdir(personalDir, { recursive: true });
-    await mkdir(workDir, { recursive: true });
-    await writeFile(
-      path.join(personalDir, 'hub.yaml'),
-      stringifyYaml({ version: 1, id: 'personal', isolated: false }),
-      'utf8',
-    );
-    await writeFile(
-      path.join(workDir, 'hub.yaml'),
-      stringifyYaml({ version: 1, id: 'work', isolated: true }),
-      'utf8',
-    );
-
-    // Flat Layer 0 asset pool: root skills/code-review + shared-override
-    for (const s of ['code-review', 'shared-override']) {
+    // Flat Layer 0 asset pool: root skills code-review + shared-override + work-only
+    for (const s of ['code-review', 'shared-override', 'work-only']) {
       const dir = path.join(paths.skillsDir, s);
       await mkdir(dir, { recursive: true });
       await writeFile(
@@ -150,16 +136,24 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
         'utf8',
       );
     }
-    // Work hub overrides shared-override with different sourceDir + work-only skill
-    for (const s of ['shared-override', 'work-only']) {
-      const dir = path.join(workDir, 'skills', s);
-      await mkdir(dir, { recursive: true });
-      await writeFile(
-        path.join(dir, 'SKILL.md'),
-        `---\nname: ${s}\ndescription: work ${s}\n---\n# ${s}\n`,
-        'utf8',
-      );
-    }
+    // Repo-local override: shared-override same name but different sourceDir
+    await mkdir(path.join(projDir, '.agenthub', 'skills', 'shared-override'), {
+      recursive: true,
+    });
+    await writeFile(
+      path.join(projDir, '.agenthub', 'skills', 'shared-override', 'SKILL.md'),
+      '---\nname: shared-override\ndescription: repo local override\n---\n# local\n',
+      'utf8',
+    );
+    await writeFile(
+      path.join(projDir, '.agenthub', 'config.yaml'),
+      stringifyYaml({
+        version: 1,
+        targets: ['agy', 'qoder'],
+        skills: ['shared-override'],
+      }),
+      'utf8',
+    );
 
     await writeFile(
       paths.configPath,
@@ -167,6 +161,7 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
         version: 1,
         rules: [],
         skills: ['code-review', 'shared-override'],
+        mcp: ['sys-tool'],
       }),
       'utf8',
     );
@@ -175,34 +170,22 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
       stringifyYaml({
         servers: {
           'sys-tool': { command: 'npx', args: ['-y', 'sys-tool'], enabled: true },
+          'mysql-biz': { command: 'npx', args: ['-y', 'mysql-mcp'], enabled: true },
         },
       }),
       'utf8',
     );
 
-    // Work profile references system:code-review (flat global pool) + work hub shared-override + work-only
-    const workProfDir = path.join(workDir, 'profiles', 'work-dev');
-    await mkdir(path.join(workProfDir, 'rules'), { recursive: true });
-    await mkdir(path.join(workDir, 'mcp'), { recursive: true });
+    // Flat profile references root code-review (deduped) + work-only; sys-tool (deduped) + mysql-biz
+    await writeFile(path.join(paths.rulesDir, '10-work.md'), '# Work Rule\n', 'utf8');
     await writeFile(
-      path.join(workProfDir, 'profile.yaml'),
+      path.join(paths.profilesDir, 'work-dev.yaml'),
       stringifyYaml({
         version: 1,
         id: 'work-dev',
         rules: ['10-work.md'],
-        skills: ['system:code-review', 'shared-override', 'work-only'],
-        mcp: ['work-db'],
-      }),
-      'utf8',
-    );
-    await writeFile(path.join(workProfDir, 'rules', '10-work.md'), '# Work Rule\n', 'utf8');
-    await writeFile(
-      path.join(workDir, 'mcp', 'work-db.yaml'),
-      stringifyYaml({
-        servers: {
-          'sys-tool': { command: 'npx', args: ['-y', 'sys-tool'], enabled: true },
-          'mysql-biz': { command: 'npx', args: ['-y', 'mysql-mcp'], enabled: true },
-        },
+        skills: ['code-review', 'work-only'],
+        mcp: ['mysql-biz', 'sys-tool'],
       }),
       'utf8',
     );
@@ -215,7 +198,6 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
         skill_link_mode: 'junction',
         projects: {
           'work-app': {
-            hub: 'work',
             path: projDir,
             profile: 'work-dev',
             targets: ['agy', 'qoder'],
@@ -375,18 +357,18 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
     expect(preview.agyPluginReminders[0]?.pluginId).toBe(
       buildAgyProjectPluginId('work', 'acme-order-api'),
     );
-    expect(
-      await fileExists(path.join(paths.stateDir, 'fingerprints', 'acme-order-api.json')),
-    ).toBe(true);
+    expect(await fileExists(path.join(paths.stateDir, 'fingerprints', 'acme-order-api.json'))).toBe(
+      true,
+    );
 
     const applied = await detachNamedHub(hubHome, 'work', { dryRun: false });
     expect(applied.machineConfigUpdated).toBe(true);
-    expect(
-      await fileExists(path.join(paths.stateDir, 'fingerprints', 'acme-order-api.json')),
-    ).toBe(false);
-    expect(
-      await fileExists(path.join(paths.stateDir, 'manifests', 'acme-order-api.json')),
-    ).toBe(false);
+    expect(await fileExists(path.join(paths.stateDir, 'fingerprints', 'acme-order-api.json'))).toBe(
+      false,
+    );
+    expect(await fileExists(path.join(paths.stateDir, 'manifests', 'acme-order-api.json'))).toBe(
+      false,
+    );
 
     const machineAfter = await loadMachineConfig(paths.machineConfigPath);
     expect(Object.keys(machineAfter.projects)).toEqual(['my-tool']);

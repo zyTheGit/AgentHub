@@ -5,7 +5,12 @@ import {
   type RuleTriggerMetadata,
 } from '../sync/target-registry.js';
 
-/** 合并后的单段规则内容（含激活模式与触发元数据）。 */
+/**
+ * 合并后的单段规则内容（含激活模式与触发元数据）。
+ * `layer`：`global` = Layer 0 `<home>/config.yaml`；`repo-local` = Layer 1 `.agenthub/`；
+ * `profile` = Layer 2 `profiles/<id>.yaml`；`overlay` = Layer 3 项目补丁
+ * `projects/<name>.yaml`（含 `inline_rules`，沿用既有 doctor/dedup 分桶语义）。
+ */
 export interface RuleSegment {
   readonly layer: 'global' | 'repo-local' | 'profile' | 'overlay';
   readonly source: string;

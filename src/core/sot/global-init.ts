@@ -69,6 +69,17 @@ const CORE_HABITS_MD = [
   '',
 ].join('\n');
 
+const DEFAULT_PROFILE_YAML = [
+  'version: 1',
+  'id: default',
+  'description: Default stack template',
+  'rules: []',
+  'skills: []',
+  'agents: []',
+  'mcp: []',
+  '',
+].join('\n');
+
 const FLAT_README_MD = [
   '# AgentHub Global Home',
   '',
@@ -176,6 +187,13 @@ async function initFlatSkeleton(
   const machineContent = stringifyYaml(buildDefaultMachine(options.targets));
 
   await writeTracked(paths.configPath, FLAT_CONFIG_YAML, force, createdFiles, updatedFiles);
+  await writeTracked(
+    path.join(paths.profilesDir, 'default.yaml'),
+    DEFAULT_PROFILE_YAML,
+    force,
+    createdFiles,
+    updatedFiles,
+  );
   await writeTracked(
     path.join(paths.rulesDir, 'core', '00-core-habits.md'),
     CORE_HABITS_MD,

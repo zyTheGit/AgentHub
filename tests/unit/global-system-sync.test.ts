@@ -4,8 +4,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stringify as stringifyYaml } from 'yaml';
 import { buildCli } from '../../src/cli.js';
-import { initGlobalHome, resolveProject, resolveSystem } from '../../src/core/sot/index.js';
 import { getHubPaths } from '../../src/core/sot/home.js';
+import { initGlobalHome, resolveProject, resolveSystem } from '../../src/core/sot/index.js';
 import {
   getManifestPath,
   listSnapshots,
@@ -41,10 +41,8 @@ async function exists(target: string): Promise<boolean> {
 
 async function listFilesRecursive(root: string): Promise<string[]> {
   const out: string[] = [];
-  let entries;
-  try {
-    entries = await readdir(root, { withFileTypes: true });
-  } catch {
+  const entries = await readdir(root, { withFileTypes: true }).catch(() => undefined);
+  if (!entries) {
     return out;
   }
   for (const entry of entries) {
@@ -136,7 +134,7 @@ describe('flat Global Home Layer 0 resolution and sync', () => {
           context7: {
             command: 'npx',
             args: ['-y', '@upstash/context7-mcp'],
-            env: { API_KEY: '${CONTEXT7_API_KEY}' },
+            env: { API_KEY: `\${CONTEXT7_API_KEY}` },
             enabled: true,
           },
         },
@@ -238,17 +236,17 @@ describe('flat Global Home Layer 0 resolution and sync', () => {
     expect(settings.env?.CUSTOM_FLAG).toBe('keep-me');
     expect(settings.mcpServers?.['private-server']?.command).toBe('custom-binary');
     expect(settings.mcpServers?.context7?.command).toBe('npx');
-    expect(settings.mcpServers?.context7?.env?.API_KEY).toBe('${CONTEXT7_API_KEY}');
+    expect(settings.mcpServers?.context7?.env?.API_KEY).toBe(`\${CONTEXT7_API_KEY}`);
 
     expect(await exists(path.join(qoderDir, 'skills', 'code-review', 'SKILL.md'))).toBe(true);
-    expect(
-      await exists(path.join(qoderDir, 'skills', 'agent-hub-workflow', 'SKILL.md')),
-    ).toBe(true);
-    expect(await exists(path.join(qoderDir, 'agents', 'reviewer.md'))).toBe(true);
-    expect(await exists(path.join(fakeUserHome, '.claude', 'CLAUDE.md'))).toBe(true);
-    expect(await exists(path.join(fakeUserHome, '.claude', 'skills', 'code-review', 'SKILL.md'))).toBe(
+    expect(await exists(path.join(qoderDir, 'skills', 'agent-hub-workflow', 'SKILL.md'))).toBe(
       true,
     );
+    expect(await exists(path.join(qoderDir, 'agents', 'reviewer.md'))).toBe(true);
+    expect(await exists(path.join(fakeUserHome, '.claude', 'CLAUDE.md'))).toBe(true);
+    expect(
+      await exists(path.join(fakeUserHome, '.claude', 'skills', 'code-review', 'SKILL.md')),
+    ).toBe(true);
 
     const manifestPath = getManifestPath(home, 'global');
     const manifest = await loadManifest(manifestPath);
@@ -269,7 +267,9 @@ describe('flat Global Home Layer 0 resolution and sync', () => {
 
     // Transactional revert restores pre-existing bytes and removes newly projected files/skills
     await revertSnapshot(home);
-    expect(await readFile(qoderAgents, 'utf8')).toBe('# Handwritten Qoder Notes\nKeep this line.\n');
+    expect(await readFile(qoderAgents, 'utf8')).toBe(
+      '# Handwritten Qoder Notes\nKeep this line.\n',
+    );
     expect(await exists(path.join(qoderDir, 'skills', 'code-review'))).toBe(false);
     expect(await exists(path.join(qoderDir, 'skills', 'agent-hub-workflow'))).toBe(false);
     expect(await exists(path.join(fakeUserHome, '.claude', 'CLAUDE.md'))).toBe(false);
@@ -299,22 +299,21 @@ describe('flat Global Home Layer 0 resolution and sync', () => {
     const paths = getHubPaths(home);
     const projectDir = path.join(tmpRoot, 'demo-project');
     await mkdir(projectDir, { recursive: true });
-    const defaultHubDir = path.join(paths.hubsDir, 'default');
-    const profileDir = path.join(defaultHubDir, 'profiles', 'default');
-    await mkdir(path.join(profileDir, 'rules'), { recursive: true });
     await writeFile(
-      path.join(defaultHubDir, 'hub.yaml'),
-      stringifyYaml({ version: 1, id: 'default', isolated: false }),
-      'utf8',
-    );
-    await writeFile(
-      path.join(profileDir, 'profile.yaml'),
-      stringifyYaml({ version: 1, id: 'default', rules: ['10-project.md'] }),
-      'utf8',
-    );
-    await writeFile(
-      path.join(profileDir, 'rules', '10-project.md'),
+      path.join(paths.rulesDir, '10-project.md'),
       '# PROJECT_ONLY_MARKER\nUse project conventions.\n',
+      'utf8',
+    );
+    await writeFile(
+      path.join(paths.profilesDir, 'default.yaml'),
+      stringifyYaml({
+        version: 1,
+        id: 'default',
+        rules: ['10-project.md', 'core/00-core-habits.md'],
+        skills: ['code-review'],
+        agents: ['reviewer.md'],
+        mcp: ['context7'],
+      }),
       'utf8',
     );
     await writeFile(
@@ -325,7 +324,6 @@ describe('flat Global Home Layer 0 resolution and sync', () => {
         skill_link_mode: 'copy',
         projects: {
           demo: {
-            hub: 'default',
             path: projectDir,
             profile: 'default',
             targets: ['qoder', 'claude'],
@@ -344,6 +342,12 @@ describe('flat Global Home Layer 0 resolution and sync', () => {
 
     const resolved = await resolveProject(home, 'demo');
     expect(resolved.ruleSegments.map((s) => s.name)).toEqual(['10-project.md']);
+    expect(resolved.deduplicatedSkills.map((s) => s.name)).toEqual(['code-review']);
+    expect(resolved.skills).toEqual([]);
+    expect(resolved.deduplicatedAgents).toEqual(['reviewer']);
+    expect(resolved.agents).toEqual([]);
+    expect(resolved.deduplicatedMcpServers).toEqual(['context7']);
+    expect(resolved.mcpServers).toEqual({});
     expect(resolved.inheritedSystem.systemRuleNames).toEqual([
       'core/00-core-habits.md',
       'ts/strict.md',

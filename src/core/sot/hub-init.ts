@@ -23,7 +23,12 @@ import {
   readLegacyMachineCompat,
   serializeMachineWithLegacyHubs,
 } from './legacy-machine-compat.js';
-import { discoverHubs, loadMachineConfig, loadOverlayConfig } from './loader.js';
+import {
+  discoverHubs,
+  loadMachineConfig,
+  loadOverlayConfig,
+  loadProjectOverride,
+} from './loader.js';
 
 export {
   type AgyPluginCleanupReminder,
@@ -351,12 +356,16 @@ export async function restoreHub(options: RestoreHubOptions = {}): Promise<HubRe
     : { projectHubs: {} };
 
   const hasSystemDir = await dirExists(paths.systemDir);
+  const hasFlatHome =
+    (await dirExists(paths.profilesDir)) ||
+    (await dirExists(paths.projectsDir)) ||
+    (await readTextIfExists(paths.configPath)) !== undefined;
   const hubMap = await discoverHubs(paths);
 
-  if (!hasSystemDir && hubMap.size === 0) {
+  if (!hasSystemDir && hubMap.size === 0 && !hasFlatHome) {
     throw new AgentHubError(
       'HUB_NOT_FOUND',
-      `还原失败：${paths.homeDir} 下未找到 system/ 或 hubs/<id>/ 目录`,
+      `还原失败：${paths.homeDir} 下未找到 config.yaml、profiles/、projects/（或旧版 system/、hubs/）`,
       2,
     );
   }
@@ -371,6 +380,35 @@ export async function restoreHub(options: RestoreHubOptions = {}): Promise<HubRe
 
   for (const hub of hubMap.values()) {
     await scanHubOverlays(hub.dir, hub.id, hub.manifest.isolated, mergedProjects, projectHubs);
+  }
+
+  // 扁平中心库：扫描 projects/<name>.yaml 重建本机项目绑定（无 hub 字段，path 待新机回填）
+  try {
+    const projectEntries = (await readdir(paths.projectsDir, { withFileTypes: true })).sort(
+      (a, b) => a.name.localeCompare(b.name),
+    );
+    for (const entry of projectEntries) {
+      if (!entry.isFile() || !entry.name.endsWith('.yaml')) {
+        continue;
+      }
+      const projName = entry.name.slice(0, -'.yaml'.length);
+      if (mergedProjects[projName]) {
+        continue;
+      }
+      const override = await loadProjectOverride(paths.homeDir, projName);
+      mergedProjects[override.name ?? projName] = {
+        path: '',
+        profile: override.profile ?? 'default',
+        targets: override.targets
+          ? [...override.targets]
+          : existingMachine?.global_targets.length
+            ? [...existingMachine.global_targets]
+            : [...DEFAULT_TARGETS],
+        git_exclude: override.git_exclude ?? false,
+      };
+    }
+  } catch {
+    // projects/ 目录缺失时跳过扁平项目发现
   }
 
   const missingProjectPaths: Array<{ name: string; path: string }> = [];

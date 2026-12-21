@@ -139,7 +139,10 @@ describe('Repo-local .agenthub/ mode, 4-layer composition & ahub doctor --ci', (
     // 1. 手工篡改 AGENTS.md 托管块内部
     const agentsPath = path.join(projectDir, 'AGENTS.md');
     const originalAgents = await readFile(agentsPath, 'utf8');
-    const tampered = originalAgents.replace('<!-- END AGENTHUB -->', 'tampered-line\n<!-- END AGENTHUB -->');
+    const tampered = originalAgents.replace(
+      '<!-- END AGENTHUB -->',
+      'tampered-line\n<!-- END AGENTHUB -->',
+    );
     await writeFile(agentsPath, tampered, 'utf8');
 
     const prevCwd = process.cwd();
@@ -273,17 +276,14 @@ describe('Repo-local .agenthub/ mode, 4-layer composition & ahub doctor --ci', (
       'utf8',
     );
 
-    // Layer 2 (Hub Profile) + Layer 3 (Overlay with git_exclude: true)
-    const hubDir = path.join(homeDir, 'hubs', 'default');
-    const profileDir = path.join(hubDir, 'profiles', 'ts-cli');
-    await mkdir(path.join(profileDir, 'rules'), { recursive: true });
+    // Layer 2 (单文件 Profile) + Layer 3 (单文件项目补丁 with git_exclude: true)
     await writeFile(
-      path.join(profileDir, 'rules', '10-ts.md'),
+      path.join(globalPaths.rulesDir, '10-ts.md'),
       '# TS Profile Rule\nUse strict TypeScript.\n',
       'utf8',
     );
     await writeFile(
-      path.join(profileDir, 'profile.yaml'),
+      path.join(globalPaths.profilesDir, 'ts-cli.yaml'),
       stringifyYaml({
         version: 1,
         id: 'ts-cli',
@@ -291,18 +291,16 @@ describe('Repo-local .agenthub/ mode, 4-layer composition & ahub doctor --ci', (
       }),
       'utf8',
     );
-
-    const overlayDir = path.join(hubDir, 'overlays', 'my-repo');
-    await mkdir(path.join(overlayDir, 'rules'), { recursive: true });
     await writeFile(
-      path.join(overlayDir, 'rules', '20-local-only.md'),
+      path.join(globalPaths.rulesDir, '20-local-only.md'),
       '# Overlay Rule\nMachine-local preference.\n',
       'utf8',
     );
     await writeFile(
-      path.join(overlayDir, 'overlay.yaml'),
+      path.join(globalPaths.projectsDir, 'my-repo.yaml'),
       stringifyYaml({
         version: 1,
+        name: 'my-repo',
         profile: 'ts-cli',
         git_exclude: true,
         rules: ['20-local-only.md'],
@@ -320,11 +318,10 @@ describe('Repo-local .agenthub/ mode, 4-layer composition & ahub doctor --ci', (
         skill_link_mode: 'junction',
         projects: {
           'my-repo': {
-            hub: 'default',
             path: projectDir,
             profile: 'ts-cli',
             targets: ['claude', 'codex'],
-            git_exclude: true,
+            git_exclude: false,
           },
         },
       }),
@@ -333,11 +330,7 @@ describe('Repo-local .agenthub/ mode, 4-layer composition & ahub doctor --ci', (
 
     const resolved = await resolveProject(homeDir, 'my-repo');
     // Layer 0 不内联进项目规则，Layer 1 -> Layer 2 -> Layer 3 顺序合成
-    expect(resolved.ruleSegments.map((s) => s.layer)).toEqual([
-      'repo-local',
-      'profile',
-      'overlay',
-    ]);
+    expect(resolved.ruleSegments.map((s) => s.layer)).toEqual(['repo-local', 'profile', 'overlay']);
     expect(resolved.gitExclude).toBe(true);
     expect(Object.keys(resolved.mcpServers)).toEqual(['repoMcp']);
 

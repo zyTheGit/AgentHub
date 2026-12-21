@@ -7,7 +7,6 @@ import { buildCli } from '../../src/cli.js';
 import { runDoctor } from '../../src/core/doctor/index.js';
 import { extractManagedBlock } from '../../src/core/markers.js';
 import {
-  addProject,
   getHubPaths,
   initGlobalHome,
   loadMachineConfig,
@@ -28,7 +27,22 @@ async function exists(targetPath: string): Promise<boolean> {
   }
 }
 
-describe('AgentHub full lifecycle E2E', () => {
+async function runCli(argv: string[]): Promise<string[]> {
+  const logs: string[] = [];
+  const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+    logs.push(args.map((a) => String(a)).join(' '));
+  });
+  try {
+    const program = buildCli();
+    program.exitOverride();
+    await program.parseAsync(argv);
+    return logs;
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+describe('AgentHub full lifecycle E2E (flat Global Home)', () => {
   let tempRoot: string;
   let hubHome: string;
   let fakeUserHome: string;
@@ -121,101 +135,51 @@ go 1.23
     await rm(tempRoot, { recursive: true, force: true });
   });
 
-  it('completes init -> project add -> sync -> idempotency -> doctor -> restore -> detach', async () => {
+  it('completes init -> project add (auto-sync) -> sync -> idempotency -> doctor -> restore -> detach', async () => {
     // 1. ahub init --global (flat Global Home)
     const initRes = await initGlobalHome({ home: hubHome });
     expect(initRes.homeDir).toBe(hubHome.replace(/\\/g, '/'));
     expect(await exists(path.join(hubHome, 'config.yaml'))).toBe(true);
     expect(await exists(path.join(hubHome, 'rules', 'core', '00-core-habits.md'))).toBe(true);
+    expect(await exists(path.join(hubHome, 'profiles', 'default.yaml'))).toBe(true);
     expect(await exists(path.join(hubHome, 'README.md'))).toBe(true);
     expect(await exists(path.join(hubHome, '.local', 'machine.yaml'))).toBe(true);
     expect(await exists(initRes.bootstrapPath)).toBe(true);
 
     const paths = getHubPaths(hubHome);
-    const workDir = path.join(paths.hubsDir, 'work');
-    const personalDir = path.join(paths.hubsDir, 'personal');
+    expect(await exists(path.join(hubHome, 'hubs'))).toBe(false);
 
-    await mkdir(path.join(workDir, 'profiles', 'work-web-app', 'rules'), { recursive: true });
+    // 扁平统一资产池：规则 / 技能 / MCP
     await writeFile(
-      path.join(workDir, 'hub.yaml'),
-      stringifyYaml({ version: 1, id: 'work', isolated: true }),
-      'utf8',
-    );
-    await writeFile(
-      path.join(workDir, 'profiles', 'work-web-app', 'profile.yaml'),
-      stringifyYaml({
-        version: 1,
-        id: 'work-web-app',
-        description: 'Frontend Web App baseline',
-        extends: [],
-        rules: [],
-        skills: ['fe-helper'],
-        mcp: ['work'],
-      }),
-      'utf8',
-    );
-    await writeFile(
-      path.join(workDir, 'profiles', 'work-web-app', 'rules', '10-web.md'),
+      path.join(paths.rulesDir, '10-web.md'),
       '# Web App\n\n- Use unified Design Tokens and route lazy-loading conventions.\n',
       'utf8',
     );
-
-    await mkdir(path.join(workDir, 'profiles', 'work-api-service', 'rules'), { recursive: true });
     await writeFile(
-      path.join(workDir, 'profiles', 'work-api-service', 'profile.yaml'),
-      stringifyYaml({
-        version: 1,
-        id: 'work-api-service',
-        description: 'Backend API service baseline',
-        extends: [],
-        rules: [],
-        skills: [],
-      }),
-      'utf8',
-    );
-    await writeFile(
-      path.join(workDir, 'profiles', 'work-api-service', 'rules', '10-api.md'),
+      path.join(paths.rulesDir, '10-api.md'),
       '# API Service\n\n- Never concatenate raw SQL strings in Handler layer.\n',
       'utf8',
     );
-
-    await mkdir(path.join(workDir, 'skills', 'fe-helper'), { recursive: true });
     await writeFile(
-      path.join(workDir, 'skills', 'fe-helper', 'SKILL.md'),
+      path.join(paths.rulesDir, '10-ts.md'),
+      '# Personal TS Rule\n\n- Prefer strict typing.\n',
+      'utf8',
+    );
+    await mkdir(path.join(paths.skillsDir, 'fe-helper'), { recursive: true });
+    await writeFile(
+      path.join(paths.skillsDir, 'fe-helper', 'SKILL.md'),
       '---\nname: fe-helper\ndescription: Frontend helper skill\n---\n\n# fe-helper\n',
       'utf8',
     );
-
-    await mkdir(path.join(personalDir, 'skills', 'ts-helper'), { recursive: true });
-    await mkdir(path.join(personalDir, 'profiles', 'personal-dev', 'rules'), { recursive: true });
+    await mkdir(path.join(paths.skillsDir, 'ts-helper'), { recursive: true });
     await writeFile(
-      path.join(personalDir, 'hub.yaml'),
-      stringifyYaml({ version: 1, id: 'personal', isolated: false }),
-      'utf8',
-    );
-    await writeFile(
-      path.join(personalDir, 'skills', 'ts-helper', 'SKILL.md'),
+      path.join(paths.skillsDir, 'ts-helper', 'SKILL.md'),
       '---\nname: ts-helper\ndescription: TS helper skill\n---\n\n# ts-helper\n',
       'utf8',
     );
-
-    await writeFile(
-      path.join(personalDir, 'profiles', 'personal-dev', 'profile.yaml'),
-      stringifyYaml({
-        version: 1,
-        id: 'personal-dev',
-        description: 'General TypeScript dev stack',
-        extends: [],
-        rules: [],
-        skills: ['ts-helper'],
-      }),
-      'utf8',
-    );
-
     const apiTokenPlaceholder = `\${API_TOKEN}`;
-    await mkdir(path.join(workDir, 'mcp'), { recursive: true });
     await writeFile(
-      path.join(workDir, 'mcp', 'work.yaml'),
+      paths.mcpPath,
       stringifyYaml({
         servers: {
           context7: {
@@ -230,30 +194,104 @@ go 1.23
       'utf8',
     );
 
-    // 2. project add
-    const addedWeb = await addProject(hubHome, {
-      path: webProjectDir,
-      hub: 'work',
-      profile: 'work-web-app',
-    });
-    expect(addedWeb.hub).toBe('work');
-    expect(addedWeb.binding.profile).toBe('work-web-app');
+    // 单文件扁平 profiles/<id>.yaml
+    await writeFile(
+      path.join(paths.profilesDir, 'work-web-app.yaml'),
+      stringifyYaml({
+        version: 1,
+        id: 'work-web-app',
+        description: 'Frontend Web App baseline',
+        rules: ['10-web.md'],
+        skills: ['fe-helper'],
+        mcp: ['context7'],
+      }),
+      'utf8',
+    );
+    await writeFile(
+      path.join(paths.profilesDir, 'work-api-service.yaml'),
+      stringifyYaml({
+        version: 1,
+        id: 'work-api-service',
+        description: 'Backend API service baseline',
+        rules: ['10-api.md'],
+      }),
+      'utf8',
+    );
+    await writeFile(
+      path.join(paths.profilesDir, 'personal-dev.yaml'),
+      stringifyYaml({
+        version: 1,
+        id: 'personal-dev',
+        description: 'General TypeScript dev stack',
+        rules: ['10-ts.md'],
+        skills: ['ts-helper'],
+      }),
+      'utf8',
+    );
 
-    const addedApi = await addProject(hubHome, {
-      path: apiProjectDir,
-      hub: 'work',
-      profile: 'work-api-service',
-    });
-    expect(addedApi.hub).toBe('work');
-    expect(addedApi.binding.profile).toBe('work-api-service');
+    // 项目补丁：web 项目启用 git_exclude: true
+    await writeFile(
+      path.join(paths.projectsDir, 'acme-shop-web.yaml'),
+      stringifyYaml({
+        version: 1,
+        name: 'acme-shop-web',
+        profile: 'work-web-app',
+        git_exclude: true,
+      }),
+      'utf8',
+    );
 
-    const addedTs = await addProject(hubHome, {
-      path: tsProjectDir,
-      hub: 'personal',
-      profile: 'personal-dev',
-    });
-    expect(addedTs.hub).toBe('personal');
-    expect(addedTs.binding.profile).toBe('personal-dev');
+    // 2. project add via CLI：自动触发首次同步
+    const webAddLogs = await runCli([
+      'node',
+      'ahub',
+      '--home',
+      hubHome,
+      'project',
+      'add',
+      webProjectDir,
+      '--profile',
+      'work-web-app',
+    ]);
+    expect(webAddLogs.some((l) => l.includes('成功纳管项目: acme-shop-web'))).toBe(true);
+    expect(webAddLogs.some((l) => l.includes('首次同步完成'))).toBe(true);
+    expect(await exists(path.join(webProjectDir, 'AGENTS.md'))).toBe(true);
+    expect(await exists(path.join(paths.stateDir, 'manifests', 'acme-shop-web.json'))).toBe(true);
+    expect(await exists(path.join(paths.stateDir, 'snapshots'))).toBe(true);
+
+    const apiAddLogs = await runCli([
+      'node',
+      'ahub',
+      '--home',
+      hubHome,
+      'project',
+      'add',
+      apiProjectDir,
+      '--profile',
+      'work-api-service',
+    ]);
+    expect(apiAddLogs.some((l) => l.includes('成功纳管项目: acme-order-api'))).toBe(true);
+    expect(apiAddLogs.some((l) => l.includes('首次同步完成'))).toBe(true);
+
+    const tsAddLogs = await runCli([
+      'node',
+      'ahub',
+      '--home',
+      hubHome,
+      'project',
+      'add',
+      tsProjectDir,
+      '--profile',
+      'personal-dev',
+    ]);
+    expect(tsAddLogs.some((l) => l.includes('成功纳管项目: personal-ts-app'))).toBe(true);
+
+    const addedMachine = await loadMachineConfig(paths.machineConfigPath);
+    expect(addedMachine.projects['acme-shop-web']?.profile).toBe('work-web-app');
+    expect(addedMachine.projects['acme-order-api']?.profile).toBe('work-api-service');
+    expect(addedMachine.projects['personal-ts-app']?.profile).toBe('personal-dev');
+    expect(await exists(path.join(paths.projectsDir, 'acme-order-api.yaml'))).toBe(true);
+    expect(await exists(path.join(paths.projectsDir, 'personal-ts-app.yaml'))).toBe(true);
 
     // 3. syncSystemAndAllProjects
     const { systemReport, projectReports: firstSyncReports } = await syncSystemAndAllProjects(
@@ -278,7 +316,7 @@ go 1.23
     ).toBe(true);
     expect(await exists(path.join(fakeUserHome, '.qoder', 'AGENTS.md'))).toBe(true);
 
-    const webPluginId = buildAgyProjectPluginId('work', 'acme-shop-web');
+    const webPluginId = buildAgyProjectPluginId('global', 'acme-shop-web');
     for (const relPath of [
       'AGENTS.md',
       'CLAUDE.md',
@@ -317,6 +355,7 @@ go 1.23
     const tsAgentsMd = await readFile(path.join(tsProjectDir, 'AGENTS.md'), 'utf8');
     expect(tsAgentsMd).toContain('personal-ts-app 项目覆盖规则');
     expect(tsAgentsMd).not.toContain('## [global]');
+    expect(tsAgentsMd).not.toContain('Core Habits (Global Baseline)');
     expect(
       await exists(path.join(tsProjectDir, '.claude', 'skills', 'ts-helper', 'SKILL.md')),
     ).toBe(true);
@@ -329,16 +368,22 @@ go 1.23
     }
 
     // 6. doctor verification
-    const fakeScriptRulePath = path.join(
-      personalDir,
-      'profiles',
-      'personal-dev',
-      'rules',
-      '99-fake-script.md',
-    );
+    const fakeScriptRulePath = path.join(paths.rulesDir, '99-fake-script.md');
     await writeFile(
       fakeScriptRulePath,
       '# Test Gate\n\n- 提交前必须运行 `npm run test`。\n',
+      'utf8',
+    );
+    const personalProfilePath = path.join(paths.profilesDir, 'personal-dev.yaml');
+    await writeFile(
+      personalProfilePath,
+      stringifyYaml({
+        version: 1,
+        id: 'personal-dev',
+        description: 'General TypeScript dev stack',
+        rules: ['10-ts.md', '99-fake-script.md'],
+        skills: ['ts-helper'],
+      }),
       'utf8',
     );
     await syncAllProjects(hubHome, { userHomeDir: fakeUserHome });
@@ -352,6 +397,17 @@ go 1.23
 
     // 移除虚假引用后重新同步体检
     await rm(fakeScriptRulePath, { force: true });
+    await writeFile(
+      personalProfilePath,
+      stringifyYaml({
+        version: 1,
+        id: 'personal-dev',
+        description: 'General TypeScript dev stack',
+        rules: ['10-ts.md'],
+        skills: ['ts-helper'],
+      }),
+      'utf8',
+    );
     await syncSystemAndAllProjects(hubHome, { userHomeDir: fakeUserHome });
 
     const cleanDoctor = await runDoctor(hubHome, { userHomeDir: fakeUserHome });
@@ -411,11 +467,7 @@ go 1.23
     expect((await stat(path.join(webProjectDir, 'AGENTS.md'))).isFile()).toBe(true);
 
     // 8. 验证统一 ahub detach 命令解绑单项目并清理托管产物
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const detachCli = buildCli();
-    detachCli.exitOverride();
-    await detachCli.parseAsync(['node', 'ahub', '--home', hubHome, 'detach', 'personal-ts-app']);
-    logSpy.mockRestore();
+    await runCli(['node', 'ahub', '--home', hubHome, 'detach', 'personal-ts-app']);
 
     const afterDetach = await loadMachineConfig(paths.machineConfigPath);
     expect(afterDetach.projects['personal-ts-app']).toBeUndefined();

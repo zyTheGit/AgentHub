@@ -199,11 +199,11 @@ async function detachSingleProject(
   }
   await recorder.commitIfChanged();
 
-  if (removed.overlayPurged) {
-    console.log(`  * 已同步清理 Hub 内 overlays/${removed.name}/ 覆盖层目录`);
-  } else if (removed.overlayExisted) {
+  if (removed.projectFilePurged) {
+    console.log(`  * 已同步清理项目补丁文件: projects/${removed.name}.yaml`);
+  } else if (removed.projectFileExisted) {
     console.log(
-      `  注：Hub 内 overlays/${removed.name}/ 资产已保留（如需连同覆盖层彻底移除可追加 --purge-overlay）`,
+      `  注：项目补丁文件 projects/${removed.name}.yaml 已保留（如需连同补丁彻底移除可追加 --purge-overlay）`,
     );
   }
 }

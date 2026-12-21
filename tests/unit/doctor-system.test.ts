@@ -123,16 +123,14 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
       'utf8',
     );
 
-    const defaultHubDir = path.join(paths.hubsDir, 'default');
-    const profRulesDir = path.join(defaultHubDir, 'profiles', 'default', 'rules');
-    await writeFile(path.join(profRulesDir, '10-always.md'), '# Always Rule\n', 'utf8');
+    await writeFile(path.join(paths.rulesDir, '10-always.md'), '# Always Rule\n', 'utf8');
     await writeFile(
-      path.join(profRulesDir, '20-scoped.md'),
+      path.join(paths.rulesDir, '20-scoped.md'),
       '---\nactivation: scoped\nglobs:\n  - "**/*.ts"\n---\n# Scoped Rule\n',
       'utf8',
     );
     await writeFile(
-      path.join(defaultHubDir, 'profiles', 'default', 'profile.yaml'),
+      path.join(paths.profilesDir, 'default.yaml'),
       stringifyYaml({ version: 1, id: 'default', rules: ['10-always.md', '20-scoped.md'] }),
       'utf8',
     );
@@ -145,7 +143,6 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
         skill_link_mode: 'copy',
         projects: {
           'dup-app': {
-            hub: 'default',
             path: projDir,
             profile: 'default',
             targets: ['agy', 'qoder'],
@@ -164,12 +161,12 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
     await mkdir(path.join(projDir, '.agents', 'rules'), { recursive: true });
     await writeFile(
       path.join(projDir, '.agents', 'rules', '01-10-always.md'),
-      '<!-- Source: profile:default:default/10-always.md -->\n\n# Always Rule\n',
+      '<!-- Source: profile:profiles/default.yaml/10-always.md -->\n\n# Always Rule\n',
       'utf8',
     );
     await writeFile(
       path.join(projDir, '.agents', 'rules', '02-20-scoped.md'),
-      '<!-- Source: profile:default:default/20-scoped.md -->\n\n# Scoped Rule\n',
+      '<!-- Source: profile:profiles/default.yaml/20-scoped.md -->\n\n# Scoped Rule\n',
       'utf8',
     );
     const dupSkillDir = path.join(projDir, '.qoder', 'skills', 'code-review');
