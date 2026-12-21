@@ -12,7 +12,7 @@ describe('CLI Version and Aliases', () => {
     const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8')) as { version: string };
 
     expect(VERSION).toBe(pkg.version);
-    expect(VERSION).toBe('1.1.2');
+    expect(VERSION).toBe('1.2.0');
   });
 
   it('supports version command and alias v', async () => {
