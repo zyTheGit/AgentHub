@@ -244,7 +244,7 @@ v1.0 内置支持 **14 个主流 AI 编码客户端**。凡原生读取 `AGENTS.
 | `qoder-cn` | Qoder CN | 继承 `qoder`（默认 `homeRoot: ~/.qoder-cn`） | `.qoder/rules/<name>.md` | 同 `qoder` |
 | `claude` | Claude Code | `CLAUDE.md` 托管块写入 `@AGENTS.md` 薄壳（系统级：`~/.claude/CLAUDE.md`） | `.claude/rules/<name>.md`（转译 `paths: [...]`） | MCP: `.mcp.json`；Settings: `.claude/settings.json`（或 `.local.json`） |
 | `codex` | OpenAI Codex CLI | 共享 `AGENTS.md` 托管块（系统级：`~/.codex/AGENTS.md`） | — | `.codex/config.toml`（`# BEGIN/END AGENTHUB`） |
-| `pi` | Pi Coding Agent | 共享 `AGENTS.md` 托管块 | — | `.pi/settings.json`（`mcpServers` 托管键） |
+| `pi` | Pi Coding Agent | 共享 `AGENTS.md` 托管块（系统级：`~/.pi/agent/APPEND_SYSTEM.md`） | — | `.pi/settings.json`（`mcpServers` 托管键） |
 | `trae` | Trae IDE | `.trae/rules/project_rules.md` 托管块 | `.trae/rules/<name>.md` | `.trae/mcp.json` |
 | `cursor` | Cursor IDE | 共享 `AGENTS.md` 托管块 | `.cursor/rules/<name>.mdc`（转译 `description`, `globs`, `alwaysApply: false`） | `.cursor/mcp.json` |
 | `copilot` | GitHub Copilot | `.github/copilot-instructions.md` 托管块 | `.github/instructions/<name>.instructions.md`（转译 `applyTo: "<glob>"`） | `.vscode/mcp.json`（根键 `servers`） |

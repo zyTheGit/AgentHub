@@ -241,6 +241,10 @@ export function buildBuiltinDescriptor(
         description: 'Pi Coding Agent',
         system: {
           homeRoot,
+          rules: {
+            strategy: 'managed-block',
+            filePath: path.join(homeRoot, 'agent', 'APPEND_SYSTEM.md'),
+          },
           skillsDir: hasCustomRoot
             ? path.join(homeRoot, 'skills')
             : path.join(userHomeDir, '.agents', 'skills'),

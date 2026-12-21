@@ -20,23 +20,36 @@ export interface DiffCliOptions {
 }
 
 export function printDiffReports(reports: readonly SyncReport[]): void {
-  let totalDiffs = 0;
+  let totalPending = 0;
   for (const report of reports) {
     const diffs = report.diffs ?? [];
-    if (diffs.length === 0) {
+    const pendingSkills = report.skillResults.filter(
+      (item) => item.mode !== 'skipped' && item.action !== 'unchanged',
+    );
+    const staleItems = report.removedStaleItems ?? [];
+    const pendingCount = diffs.length + pendingSkills.length + staleItems.length;
+    if (pendingCount === 0) {
       continue;
     }
     const label =
-      report.scope === 'global'
-        ? '[System]'
-        : `[Project: ${report.projectName ?? 'unknown'}]`;
-    console.log(`\n=== ${label} (${diffs.length} 项变更) ===`);
+      report.scope === 'global' ? '[System]' : `[Project: ${report.projectName ?? 'unknown'}]`;
+    console.log(`\n=== ${label} (${pendingCount} 项变更) ===`);
     for (const entry of diffs) {
-      totalDiffs += 1;
+      totalPending += 1;
       console.log(renderUnifiedDiffColored(entry.unifiedDiff).trimEnd());
     }
+    for (const item of pendingSkills) {
+      totalPending += 1;
+      const modeLabel = item.mode === 'copy' ? '复制' : '链接';
+      console.log(`+ [Skill ${modeLabel}] ${item.targetDir} -> ${item.sourceDir}`);
+    }
+    for (const item of staleItems) {
+      totalPending += 1;
+      const keysText = item.keys && item.keys.length > 0 ? ` [keys: ${item.keys.join(', ')}]` : '';
+      console.log(`- [过期托管 ${item.kind}] ${item.path}${keysText} — ${item.reason}`);
+    }
   }
-  if (totalDiffs === 0) {
+  if (totalPending === 0) {
     console.log('✔ 无待同步变更（工作区与目标投影已处于最新一致状态）。');
   }
 }
