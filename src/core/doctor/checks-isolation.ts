@@ -16,7 +16,7 @@ import { buildAgyProjectPluginId } from '../sync/target-registry.js';
 import type { DoctorIssue } from './checks.js';
 import { isDir, readJsonObj } from './checks-budget.js';
 
-const PRIVATE_IP_RE =
+export const PRIVATE_IP_RE =
   /\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})\b/;
 const ENV_EXEMPT_NAMES = new Set(['.env.example', '.env.sample', '.env.template', '.env.dist']);
 const SECRET_EXACT_NAMES = new Set([

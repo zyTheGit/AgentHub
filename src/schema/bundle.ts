@@ -43,7 +43,3 @@ export const GlobalConfigSchema = BundleSpecSchema.extend({
   extends: z.array(z.string().min(1)).optional(),
 }).strict();
 export type GlobalConfig = z.infer<typeof GlobalConfigSchema>;
-
-/** @deprecated 过渡期旧命名，请使用 GlobalConfigSchema（#10 完成系统层迁移后移除）。 */
-export const SystemConfigSchema = GlobalConfigSchema;
-export type SystemConfig = GlobalConfig;

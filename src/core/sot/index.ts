@@ -33,7 +33,7 @@ export {
   type InitRepoLocalOptions,
   initRepoLocal,
   type RepoLocalInitResult,
-} from './hub-init.js';
+} from './repo-local-init.js';
 export {
   assertPathInsideHubDir,
   type LoadedGlobalConfig,

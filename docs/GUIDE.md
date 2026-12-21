@@ -168,7 +168,7 @@ servers:
     enabled: true                        # 开关：设为 false 可暂时禁用但不删配置
 
   # 写法 B：远程 HTTP / SSE 服务
-  company-docs:
+  team-docs:
     transport: http                      # 传输类型：stdio | sse | http
     url: "https://mcp.example.com/docs"  # 服务端地址
     headers:                             # 可选：HTTP 请求头（同样支持 ${ENV_VAR} 占位符）
@@ -256,7 +256,7 @@ targets:
   my-qoder:
     extends: qoder                         # 基于哪个内置客户端派生
     home_root: "~/.my-qoder"               # 它的用户主目录配置放在哪
-    description: "公司定制版 Qoder"         # 可选说明
+    description: "团队定制版 Qoder"         # 可选说明
 ```
 
 ---

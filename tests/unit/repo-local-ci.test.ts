@@ -181,6 +181,71 @@ describe('Repo-local .agenthub/ mode, 4-layer composition & ahub doctor --ci', (
     expect(codes).toContain('CI_CONTEXT_BYTE_LIMIT_EXCEEDED');
   });
 
+  it('runs a meaningful light audit when the repo has no .agenthub/ config', async () => {
+    // 无 .agenthub/ 的单仓：不报 CI_CONFIG_INVALID，而是执行通用门禁审计
+    await writeFile(
+      path.join(projectDir, 'package.json'),
+      JSON.stringify({ name: 'unmanaged-demo', scripts: { test: 'vitest', build: 'tsc' } }),
+      'utf8',
+    );
+    await writeFile(
+      path.join(projectDir, 'AGENTS.md'),
+      '# Unmanaged Repo\n\nBefore commit, run `npm run nonexistent-script`.\n',
+      'utf8',
+    );
+    await writeFile(path.join(projectDir, '.env'), 'TOKEN=plaintext-secret\n', 'utf8');
+
+    const report = await runDoctorCi(projectDir);
+    const codes = report.issues.map((i) => i.code);
+    expect(codes).not.toContain('CI_CONFIG_INVALID');
+    expect(codes).toContain('CI_REPO_LOCAL_CONFIG_ABSENT');
+    expect(codes).toContain('CI_BROKEN_NPM_SCRIPT');
+    expect(codes).toContain('CI_SECRET_FILE');
+    expect(report.summary.passed).toBe(false);
+
+    // 清理问题后应通过（仅保留 info）
+    await rm(path.join(projectDir, '.env'));
+    await writeFile(
+      path.join(projectDir, 'AGENTS.md'),
+      '# Unmanaged Repo\n\nBefore commit, run `npm run test`.\n',
+      'utf8',
+    );
+    const clean = await runDoctorCi(projectDir);
+    expect(clean.summary.passed).toBe(true);
+    expect(clean.issues.every((i) => i.level === 'info')).toBe(true);
+  });
+
+  it('warns on zero-match asset declarations in repo-local doctor --ci', async () => {
+    await runCli(['node', 'ahub', 'init', projectDir, '--targets', 'codex']);
+    const localPaths = getRepoLocalPaths(projectDir);
+    await writeFile(
+      path.join(localPaths.rulesDir, '00-project.md'),
+      '# Project Rule\nKeep it minimal.\n',
+      'utf8',
+    );
+    await writeFile(
+      localPaths.configPath,
+      stringifyYaml({
+        version: 1,
+        targets: ['codex'],
+        rules: ['00-project.md', 'missing/*', 'typo-rule.md'],
+        skills: ['ghost-skill'],
+      }),
+      'utf8',
+    );
+    await syncLocalProject(projectDir);
+
+    const report = await runDoctorCi(projectDir);
+    const unmatched = report.issues.filter((i) => i.code === 'ASSET_REF_NO_MATCH');
+    expect(unmatched.length).toBeGreaterThan(0);
+    expect(unmatched.every((i) => i.level === 'warn')).toBe(true);
+    const messages = unmatched.map((i) => i.message).join('\n');
+    expect(messages).toContain('missing/*');
+    expect(messages).toContain('typo-rule.md');
+    expect(messages).toContain('ghost-skill');
+    expect(messages).not.toContain('00-project.md');
+  });
+
   it('detaches local projections via ahub detach --local while keeping handwritten content intact', async () => {
     const handwritten = '# Handwritten Intro\n\nCustom notes outside managed block.\n';
     await writeFile(path.join(projectDir, 'AGENTS.md'), handwritten, 'utf8');

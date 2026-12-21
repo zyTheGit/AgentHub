@@ -9,8 +9,6 @@ export {
   HubIdSchema,
   type SettingsPermissions,
   SettingsPermissionsSchema,
-  type SystemConfig,
-  SystemConfigSchema,
 } from './bundle.js';
 export {
   type CustomTargetDefinition,

@@ -1,57 +1,67 @@
 # AgentHub 配置文件标准模板
 
-## 1. `system/config.yaml`（Layer 0 系统底座）
+## 1. `<home>/config.yaml`（Layer 0 全局底座）
 
 ```yaml
 version: 1
-description: Layer 0 system-wide baseline
+description: Layer 0 global baseline
 rules:
-  - 00-core-habits.md
+  - core/*                      # 通配符：解析 rules/core/ 下所有 .md
 skills:
   - builtin:agent-hub-workflow
 agents: []
 mcp: []
 ```
 
-## 2. `hubs/<hub-id>/hub.yaml`（配置库元信息）
+## 2. `profiles/<id>.yaml`（Layer 2 单文件技术栈模板）
 
 ```yaml
 version: 1
-id: default                   # 必须匹配 ^[a-z0-9][a-z0-9-_]*$，且与目录名一致
-isolated: false               # 受控隔离域设为 true，禁止资产流出至 system 或其他 Hub
-description: 配置库说明
-# forbidden_terms:            # 可选：在非隔离域触发 HUB_TERM_AUDIT 告警的禁用词
-#   - internal-keyword
-```
-
-## 3. `hubs/<hub-id>/profiles/<profile-id>/profile.yaml`（Layer 2 正交积木）
-
-```yaml
-version: 1
-id: ts-cli                    # 与目录名一致
+id: ts-cli                      # 可选，建议与文件名一致
 description: Node.js ESM + TypeScript + Biome 技术栈
-extends:                      # 可选：继承基础积木（菱形依赖会自动去重）
-  - default:base
+extends:                        # 可选：继承基础模板（菱形依赖自动去重）
+  - base
 rules:
-  - ts-node-biome             # 对应同级 rules/ts-node-biome.md
+  - ts-node-biome               # 对应 <home>/rules/ts-node-biome.md
 skills: []
 agents: []
 mcp: []
 ```
 
-## 4. `hubs/<hub-id>/overlays/<project>/overlay.yaml`（Layer 3 单仓拼装）
+## 3. `projects/<name>.yaml`（Layer 3 单文件项目补丁）
 
 ```yaml
 version: 1
-name: my-project              # 可选，默认取目录名
-hub: default                  # 必须与 .local/machine.yaml 所属 Hub 一致（隔离域禁止跨库）
-profile: ts-cli               # 主技术栈 Profile
-extends:                      # 可选：按序叠加正交能力积木（非隔离库可跨库复用）
-  - default:engineering-workflow
-targets:                      # 可选：覆盖全局默认客户端列表
+name: my-project                # 可选，默认取文件名
+profile: ts-cli                 # 主技术栈模板
+extends:                        # 可选：按序叠加正交能力模板
+  - engineering-workflow
+targets:                        # 可选：覆盖全局默认客户端列表
   - agy
   - claude
-git_exclude: false            # isolated: true 库项目建议为 true（写入 .git/info/exclude）
+git_exclude: false              # 本机专用项目建议 true（写入 .git/info/exclude）
+rules:
+  - local-debug.md
+inline_rules: |
+  ## 本机补充
+  - 调试端口见本地 .env。
+```
+
+## 4. `.agenthub/config.yaml`（Layer 1 项目内基线）
+
+```yaml
+version: 1
+name: my-project
+targets: [claude, cursor]
+rules:
+  - 00-architecture.md
+skills: []
+agents: []
+mcp: []
+settings:
+  permissions:
+    allow:
+      - "Bash(npm test*)"
 ```
 
 ## 5. 条件触发规则 Frontmatter（`rules/*.md`）
@@ -78,7 +88,7 @@ description: "适用场景与触发条件描述"  # 必填且非空；纯手动�
 ---
 ```
 
-## 7. MCP 注册表（`system/mcp.yaml` 或 `hubs/<id>/mcp/<name>.yaml`）
+## 7. MCP 注册表（`<home>/mcp.yaml` 或 `.agenthub/mcp.yaml`）
 
 ```yaml
 servers:
@@ -92,4 +102,18 @@ servers:
     headers:
       Authorization: "Bearer ${API_TOKEN}"   # 严禁明文密钥
     enabled: true
+```
+
+## 8. 本机状态（`.local/machine.yaml`）
+
+```yaml
+version: 1
+global_targets: [claude, codex]
+skill_link_mode: junction
+projects:
+  my-project:
+    path: /path/to/my-project
+    profile: ts-cli
+    targets: [claude, codex]
+    git_exclude: false
 ```
