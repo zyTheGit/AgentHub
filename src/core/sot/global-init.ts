@@ -315,7 +315,11 @@ export async function assertSymlinkInsideHub(
   }
 }
 
-async function copyDirMerge(srcDir: string, destDir: string, hubRoot: string = srcDir): Promise<void> {
+async function copyDirMerge(
+  srcDir: string,
+  destDir: string,
+  hubRoot: string = srcDir,
+): Promise<void> {
   await ensureDir(destDir);
   const entries = await readdir(srcDir, { withFileTypes: true });
   for (const entry of entries) {

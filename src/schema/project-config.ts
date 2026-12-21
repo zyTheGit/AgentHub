@@ -11,7 +11,10 @@ import {
 export const RepoConfigSchema = BundleSpecSchema.extend({
   version: z.literal(1).default(1),
   name: z.string().min(1).optional(),
-  targets: z.array(TargetIdSchema).min(1).default([...DEFAULT_TARGETS]),
+  targets: z
+    .array(TargetIdSchema)
+    .min(1)
+    .default([...DEFAULT_TARGETS]),
   skill_link_mode: SkillLinkModeSchema.optional(),
   target_overrides: z.record(TargetIdSchema, TargetOptionsSchema).optional(),
 });

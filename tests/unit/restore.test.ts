@@ -128,13 +128,13 @@ describe('ahub restore: rebuild flat Global Home machine state', () => {
           'sys-tool': {
             command: 'npx',
             args: ['-y', 'sys-tool'],
-            env: { API_KEY: '${SYS_KEY}' },
+            env: { API_KEY: `\${SYS_KEY}` },
             enabled: true,
           },
           'project-tool': {
             command: 'npx',
             args: ['-y', 'project-tool'],
-            env: { API_KEY: '${PROJ_KEY}' },
+            env: { API_KEY: `\${PROJ_KEY}` },
             enabled: true,
           },
         },
@@ -160,13 +160,13 @@ describe('ahub restore: rebuild flat Global Home machine state', () => {
     const machine = await loadMachineConfig(paths.machineConfigPath);
     expect(machine.global_targets).toEqual([...DEFAULT_TARGETS]);
     expect(machine.skill_link_mode).toBe('junction');
-    expect(machine.projects['alpha']).toEqual({
+    expect(machine.projects.alpha).toEqual({
       path: '',
       profile: 'backend',
       targets: ['claude'],
       git_exclude: true,
     });
-    expect(machine.projects['beta']).toEqual({
+    expect(machine.projects.beta).toEqual({
       path: '',
       profile: 'default',
       targets: [...DEFAULT_TARGETS],
@@ -241,17 +241,17 @@ describe('ahub restore: rebuild flat Global Home machine state', () => {
     const machine = await loadMachineConfig(paths.machineConfigPath);
     expect(machine.global_targets).toEqual(['agy', 'claude']);
     expect(machine.skill_link_mode).toBe('copy');
-    expect(machine.projects['alpha']).toMatchObject({
+    expect(machine.projects.alpha).toMatchObject({
       path: alphaDir,
       targets: ['claude'],
       git_exclude: false,
     });
-    expect(machine.projects['beta']).toMatchObject({
+    expect(machine.projects.beta).toMatchObject({
       path: betaDir,
       targets: ['qoder'],
       git_exclude: true,
     });
-    expect(machine.projects['gamma']).toMatchObject({
+    expect(machine.projects.gamma).toMatchObject({
       path: '',
       targets: ['codex'],
       git_exclude: true,
@@ -283,7 +283,7 @@ describe('ahub restore: rebuild flat Global Home machine state', () => {
           'sys-tool': {
             command: 'npx',
             args: ['-y', 'sys-tool'],
-            env: { TOKEN: '${AHUB_TEST_RESTORE_TOKEN}' },
+            env: { TOKEN: `\${AHUB_TEST_RESTORE_TOKEN}` },
             enabled: true,
           },
         },

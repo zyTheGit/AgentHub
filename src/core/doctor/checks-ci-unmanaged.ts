@@ -1,5 +1,8 @@
 import path from 'node:path';
 import { readTextIfExists } from '../../infra/fsutil.js';
+import { MARKER_END, MARKER_START } from '../markers.js';
+import { normalizeHubPath } from '../sot/home.js';
+import type { DoctorIssue } from './checks.js';
 import {
   CONTEXT_BYTE_ERROR_LIMIT,
   CONTEXT_BYTE_WARN_LIMIT,
@@ -7,10 +10,7 @@ import {
   CONTEXT_TOKEN_WARN_LIMIT,
   estimateRuleTokens,
 } from './checks-budget.js';
-import { PRIVATE_IP_RE, isSecretFileName, walkFiles } from './checks-isolation.js';
-import type { DoctorIssue } from './checks.js';
-import { MARKER_END, MARKER_START } from '../markers.js';
-import { normalizeHubPath } from '../sot/home.js';
+import { isSecretFileName, PRIVATE_IP_RE, walkFiles } from './checks-isolation.js';
 
 const ROOT_DOC_NAMES = ['AGENTS.md', 'CLAUDE.md', 'README.md'] as const;
 // 仅匹配显式 `<pm> run <script>` 调用；`pnpm install/add/exec/dlx` 等内置子命令不是脚本引用。
@@ -142,9 +142,7 @@ export async function checkCiUnmanagedRepo(projectDir: string): Promise<DoctorIs
     },
   ];
 
-  for (const secretPath of await walkFiles(projectDir, (_full, name) =>
-    isSecretFileName(name),
-  )) {
+  for (const secretPath of await walkFiles(projectDir, (_full, name) => isSecretFileName(name))) {
     issues.push({
       level: 'error',
       code: 'CI_SECRET_FILE',

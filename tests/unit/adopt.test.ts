@@ -153,10 +153,13 @@ describe('ahub adopt (import) onboarding & revert', () => {
     const scan = await scanAdoptCandidates(projectDir, 'agents');
     const sharedRule = scan.rules.find((r) => r.title.includes('Shared Standards'));
     expect(sharedRule).toBeDefined();
+    if (!sharedRule) {
+      throw new Error('expected Shared Standards rule');
+    }
 
     // Only adopt "Shared Standards" and "sharedMcp"; leave "Local Project Notes" & "privateTool" untouched
     const report = await executeAdopt(projectDir, scan, {
-      selectedRuleIds: [sharedRule!.id],
+      selectedRuleIds: [sharedRule.id],
       selectedMcpNames: ['sharedMcp'],
       selectedPermissionIds: [],
       targets: ['claude', 'agy'],
@@ -177,7 +180,9 @@ describe('ahub adopt (import) onboarding & revert', () => {
     expect(block.before).not.toContain('## Shared Standards');
 
     // Private MCP & Claude settings env/permissions remain intact
-    const updatedMcp = JSON.parse(await fs.readFile(path.join(projectDir, '.mcp.json'), 'utf8')) as {
+    const updatedMcp = JSON.parse(
+      await fs.readFile(path.join(projectDir, '.mcp.json'), 'utf8'),
+    ) as {
       mcpServers: Record<string, unknown>;
     };
     expect(updatedMcp.mcpServers.sharedMcp).toBeDefined();

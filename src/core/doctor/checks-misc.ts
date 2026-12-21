@@ -4,7 +4,7 @@ import path from 'node:path';
 import { readTextIfExists, stripBom } from '../../infra/fsutil.js';
 import type { ProjectBinding } from '../../schema/index.js';
 import { extractManagedBlock, sha256 } from '../markers.js';
-import { type HubPaths } from '../sot/home.js';
+import type { HubPaths } from '../sot/home.js';
 import { resolveProject } from '../sot/resolver.js';
 import { isPlainObject } from '../sync/clean-helpers.js';
 import {
@@ -200,7 +200,7 @@ export async function checkSettingsAndIgnoreDrift(
       continue;
     }
 
-    let resolved;
+    let resolved: Awaited<ReturnType<typeof resolveProject>>;
     try {
       resolved = await resolveProject(homeDir, name);
     } catch {

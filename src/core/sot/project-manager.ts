@@ -264,10 +264,7 @@ export function findProjectBinding(
 }
 
 /** 从 `.local/machine.yaml` 解绑指定项目并清理状态指纹（保留 `projects/<name>.yaml` 源配置）。 */
-export async function removeProject(
-  homeDir: string,
-  name: string,
-): Promise<RemovedProjectInfo> {
+export async function removeProject(homeDir: string, name: string): Promise<RemovedProjectInfo> {
   const paths = getHubPaths(homeDir);
   const machine = await loadMachineConfig(paths.machineConfigPath);
   const found = findProjectBinding(machine, name);

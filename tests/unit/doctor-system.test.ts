@@ -188,14 +188,12 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
         skill_link_mode: 'copy',
         projects: {
           'warn-proj': {
-
             path: warnProj,
             profile: 'default',
             targets: ['agy'],
             git_exclude: false,
           },
           'err-proj': {
-
             path: errProj,
             profile: 'default',
             targets: ['agy'],
@@ -346,5 +344,4 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
     expect(codes.has('AGY_PLUGIN_DISABLED')).toBe(true);
     expect(codes.has('GLOBAL_ISOLATED_LEAK')).toBe(false);
   });
-
 });

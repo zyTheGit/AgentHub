@@ -3,10 +3,10 @@ import path from 'node:path';
 import { pathIdentityKey, readTextIfExists, writeTextAtomic } from '../../infra/fsutil.js';
 import type { BundleSettings, SettingsPermissions, TargetId } from '../../schema/index.js';
 import { AgentHubError, EXIT_CODES } from '../errors.js';
+import type { ResolvedProjectConfig } from '../sot/resolver.js';
 import { isPlainObject } from './clean-helpers.js';
 import type { ManagedManifest, ManifestDiff, StaleJsonSetDiff } from './manifest.js';
 import { isFileTrackedByGit } from './mcp-formats.js';
-import type { ResolvedProjectConfig } from '../sot/resolver.js';
 import type { ManagedJsonKeyMeta, ManagedJsonSetMeta, ProjectedFile } from './types.js';
 
 export const IGNORE_BLOCK_START = '# BEGIN AGENTHUB';
@@ -100,7 +100,10 @@ export function resolveIgnoreTargetFiles(
   return out;
 }
 
-function parseJsonObjectStrict(raw: string | undefined, fileLabel: string): Record<string, unknown> {
+function parseJsonObjectStrict(
+  raw: string | undefined,
+  fileLabel: string,
+): Record<string, unknown> {
   if (raw === undefined || raw.trim() === '') {
     return {};
   }
@@ -131,7 +134,10 @@ function parseJsonObjectStrict(raw: string | undefined, fileLabel: string): Reco
  * - 100% 保留用户手写权限条目；仅剔除 `staleSets` 中记录的旧托管条目并追加新托管条目。
  */
 export function mergeJsonSettingsFile(input: MergeJsonSettingsInput): string {
-  const root = parseJsonObjectStrict(input.existingContent, input.filePathForError ?? 'settings.json');
+  const root = parseJsonObjectStrict(
+    input.existingContent,
+    input.filePathForError ?? 'settings.json',
+  );
   const hasPermChanges =
     Boolean(input.permissions) || Boolean(input.staleSets && input.staleSets.size > 0);
 
@@ -237,8 +243,7 @@ export async function removeManagedJsonSetItems(
   const root: Record<string, unknown> = { ...parsed };
   const chain: Array<{ parent: Record<string, unknown>; key: string }> = [];
   let cursor: Record<string, unknown> = root;
-  for (let i = 0; i < segments.length - 1; i += 1) {
-    const seg = segments[i]!;
+  for (const seg of segments.slice(0, -1)) {
     const child = cursor[seg];
     if (!isPlainObject(child)) {
       return { action: 'none', removedItems: [] };
@@ -249,7 +254,10 @@ export async function removeManagedJsonSetItems(
     cursor = clonedChild;
   }
 
-  const leafKey = segments[segments.length - 1]!;
+  const leafKey = segments.at(-1);
+  if (leafKey === undefined) {
+    return { action: 'none', removedItems: [] };
+  }
   const targetArr = cursor[leafKey];
   if (!Array.isArray(targetArr)) {
     return { action: 'none', removedItems: [] };
@@ -271,8 +279,7 @@ export async function removeManagedJsonSetItems(
 
   if (nextArr.length === 0) {
     delete cursor[leafKey];
-    for (let i = chain.length - 1; i >= 0; i -= 1) {
-      const node = chain[i]!;
+    for (const node of [...chain].reverse()) {
       const childObj = node.parent[node.key];
       if (isPlainObject(childObj) && Object.keys(childObj).length === 0) {
         delete node.parent[node.key];

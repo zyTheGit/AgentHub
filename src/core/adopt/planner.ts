@@ -76,10 +76,7 @@ export async function executeAdopt(
     for (const item of chosenMcp) {
       servers[item.name] = item.config;
     }
-    await writeTextAtomic(
-      localPaths.mcpPath,
-      stringifyYaml({ version: 1, servers }),
-    );
+    await writeTextAtomic(localPaths.mcpPath, stringifyYaml({ version: 1, servers }));
     mcpRefs.push('mcp.yaml');
   }
 

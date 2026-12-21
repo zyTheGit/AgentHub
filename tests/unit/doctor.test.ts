@@ -107,11 +107,7 @@ describe('doctor checks', () => {
     await fs.writeFile(path.join(docsDir, 'a.md'), docABuf);
     await fs.writeFile(path.join(docsDir, 'b.md'), docBBuf);
 
-    const manifestPath = path.join(
-      paths.skillsDir,
-      'acme-ui-docs',
-      '.sync-manifest.json',
-    );
+    const manifestPath = path.join(paths.skillsDir, 'acme-ui-docs', '.sync-manifest.json');
     await fs.writeFile(
       manifestPath,
       JSON.stringify(

@@ -149,9 +149,10 @@ export function splitMarkdownSections(raw: string): {
 
   for (const line of lines) {
     const h2 = /^##\s+(.+?)\s*$/.exec(line);
-    if (h2 && h2[1]) {
+    const heading = h2?.[1];
+    if (heading) {
       flush();
-      currentHeading = h2[1];
+      currentHeading = heading;
       currentLines = [line];
     } else if (currentHeading !== undefined) {
       currentLines.push(line);
@@ -244,7 +245,8 @@ export async function scanAdoptCandidates(
   const ignoreSet = new Set<string>();
   let handwrittenAgents: HandwrittenAgentsInfo | undefined;
 
-  const useRuler = from === 'ruler' || (from === 'auto' && existsSync(path.join(absProject, '.ruler')));
+  const useRuler =
+    from === 'ruler' || (from === 'auto' && existsSync(path.join(absProject, '.ruler')));
   const useRulesync =
     from === 'rulesync' || (from === 'auto' && existsSync(path.join(absProject, '.rulesync')));
   const useAgents = from === 'agents' || from === 'auto';
@@ -255,8 +257,9 @@ export async function scanAdoptCandidates(
     const rulerToml = await readTextIfExists(path.join(rulerDir, 'ruler.toml'));
     if (rulerToml) {
       const m = /default_agents\s*=\s*\[([\s\S]*?)\]/.exec(rulerToml);
-      if (m && m[1]) {
-        for (const item of m[1].split(',')) {
+      const rawAgents = m?.[1];
+      if (rawAgents) {
+        for (const item of rawAgents.split(',')) {
           const cleaned = item.trim().replace(/^['"]|['"]$/g, '');
           if (cleaned) {
             targetSet.add(cleaned);

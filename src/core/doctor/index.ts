@@ -10,17 +10,20 @@ import {
   type DoctorIssueLevel,
   type DoctorReport,
 } from './checks.js';
+
 export { type RunDoctorCiOptions, runDoctorCi } from './checks-ci.js';
 export { checkCiUnmanagedRepo } from './checks-ci-unmanaged.js';
+
 import { checkDuplicateRuleContent } from './checks-dedup.js';
 import { checkSettingsAndIgnoreDrift } from './checks-misc.js';
+
 export {
   checkRepoLocalUnmatchedAssets,
   checkUnmatchedAssets,
   type UnmatchedScope,
   unmatchedAssetIssues,
 } from './checks-unmatched.js';
-import { checkUnmatchedAssets } from './checks-unmatched.js';
+
 import {
   CONTEXT_BYTE_ERROR_LIMIT,
   CONTEXT_BYTE_WARN_LIMIT,
@@ -32,6 +35,7 @@ import {
   checkSystemProjection,
   estimateRuleTokens,
 } from './checks-system.js';
+import { checkUnmatchedAssets } from './checks-unmatched.js';
 import {
   DEFAULT_DUPLICATE_THRESHOLD,
   type DuplicateSectionHit,

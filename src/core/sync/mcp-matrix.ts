@@ -259,7 +259,7 @@ export async function projectMcpConfigs(
         staleKeysByFile: opts.staleKeysByFile,
       })
     : await planProjectMcpProjections(servers, projectPath, targets, registry, {
-          hub: opts.hub ?? 'global',
+        hub: opts.hub ?? 'global',
         projectName: opts.projectName ?? path.basename(projectPath),
         gitExclude: opts.gitExclude ?? false,
         staleKeysByFile: opts.staleKeysByFile,

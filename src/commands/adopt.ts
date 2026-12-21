@@ -1,11 +1,7 @@
 import path from 'node:path';
 import * as prompts from '@clack/prompts';
 import type { Command } from 'commander';
-import {
-  type AdoptSourceKind,
-  executeAdopt,
-  scanAdoptCandidates,
-} from '../core/adopt/index.js';
+import { type AdoptSourceKind, executeAdopt, scanAdoptCandidates } from '../core/adopt/index.js';
 import { AgentHubError, EXIT_CODES } from '../core/errors.js';
 
 interface AdoptCliOptions {
@@ -24,7 +20,11 @@ export function registerAdoptCommand(program: Command): void {
       const projectDir = path.resolve(dir ?? process.cwd());
       const from = options.from ?? 'auto';
       if (!['auto', 'agents', 'ruler', 'rulesync'].includes(from)) {
-        throw new AgentHubError('INVALID_OPTION', `不支持的 --from 来源: ${from}`, EXIT_CODES.USAGE);
+        throw new AgentHubError(
+          'INVALID_OPTION',
+          `不支持的 --from 来源: ${from}`,
+          EXIT_CODES.USAGE,
+        );
       }
 
       const scan = await scanAdoptCandidates(projectDir, from);
@@ -47,7 +47,8 @@ export function registerAdoptCommand(program: Command): void {
 
         if (scan.rules.length > 0) {
           const picked = await prompts.multiselect({
-            message: '选择要纳入 .agenthub/ 统一托管的规则（未选中的手写段落将留在 AGENTS.md 块外）:',
+            message:
+              '选择要纳入 .agenthub/ 统一托管的规则（未选中的手写段落将留在 AGENTS.md 块外）:',
             options: scan.rules.map((r) => ({
               value: r.id,
               label: r.title,

@@ -5,7 +5,13 @@ import type { SnapshotRecorder } from './snapshot.js';
 
 export type ProjectedWriteStrategy = 'managed-block' | 'overwrite';
 
-export type ProjectedFileKind = 'rule' | 'agent' | 'mcp' | 'plugin-manifest' | 'settings' | 'ignore';
+export type ProjectedFileKind =
+  | 'rule'
+  | 'agent'
+  | 'mcp'
+  | 'plugin-manifest'
+  | 'settings'
+  | 'ignore';
 
 /** 单文件物理字节上限告警阈值（对应 AGY 24KB 硬截断前缓冲） */
 export const RULE_BYTES_WARN_THRESHOLD = 22_000;

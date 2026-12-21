@@ -1,3 +1,4 @@
+import type { Dirent } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { readTextIfExists } from '../../infra/fsutil.js';
@@ -118,12 +119,9 @@ function normalizeAssetRef(rawRef: string, kind: AssetKind): string {
   }
   const slashRef = trimmed.replace(/\\/g, '/');
   if (path.posix.isAbsolute(slashRef) || WINDOWS_DRIVE_RE.test(slashRef)) {
-    throw new AgentHubError(
-      'ISOLATION_VIOLATION',
-      `资产引用不得为绝对路径: ${rawRef}`,
-      1,
-      { hint: '请使用资产池目录内的相对路径（如 core/* 或 ts/strict.md）' },
-    );
+    throw new AgentHubError('ISOLATION_VIOLATION', `资产引用不得为绝对路径: ${rawRef}`, 1, {
+      hint: '请使用资产池目录内的相对路径（如 core/* 或 ts/strict.md）',
+    });
   }
   const scoped = SCOPED_PREFIX_RE.exec(trimmed);
   if (scoped) {
@@ -141,12 +139,9 @@ function normalizeAssetRef(rawRef: string, kind: AssetKind): string {
   }
   const normalized = slashRef.replace(/^\.\//, '').replace(/\/+/g, '/');
   if (normalized.split('/').some((seg) => seg === '..')) {
-    throw new AgentHubError(
-      'ISOLATION_VIOLATION',
-      `资产引用路径溢出资产池目录: ${rawRef}`,
-      1,
-      { hint: '禁止使用 ".." 访问资产池目录之外的文件' },
-    );
+    throw new AgentHubError('ISOLATION_VIOLATION', `资产引用路径溢出资产池目录: ${rawRef}`, 1, {
+      hint: '禁止使用 ".." 访问资产池目录之外的文件',
+    });
   }
   return normalized;
 }
@@ -154,20 +149,14 @@ function normalizeAssetRef(rawRef: string, kind: AssetKind): string {
 function parseBuiltinSkillName(rawRef: string): string {
   const name = rawRef.slice(BUILTIN_PREFIX.length).trim();
   if (name === '' || name.includes('/') || name.includes('\\') || name.includes('..')) {
-    throw new AgentHubError(
-      'CONFIG_VALIDATION_ERROR',
-      `无效的内置技能引用 "${rawRef}"`,
-      2,
-      { hint: '内置技能引用格式为 builtin:<name>，对应包内 skills/<name>/SKILL.md' },
-    );
+    throw new AgentHubError('CONFIG_VALIDATION_ERROR', `无效的内置技能引用 "${rawRef}"`, 2, {
+      hint: '内置技能引用格式为 builtin:<name>，对应包内 skills/<name>/SKILL.md',
+    });
   }
   if (hasGlob(name)) {
-    throw new AgentHubError(
-      'CONFIG_VALIDATION_ERROR',
-      `内置技能引用不支持通配符 "${rawRef}"`,
-      2,
-      { hint: '请显式列出 builtin:<name>，或使用本地 skills 池通配符' },
-    );
+    throw new AgentHubError('CONFIG_VALIDATION_ERROR', `内置技能引用不支持通配符 "${rawRef}"`, 2, {
+      hint: '请显式列出 builtin:<name>，或使用本地 skills 池通配符',
+    });
   }
   return name;
 }
@@ -184,7 +173,7 @@ async function pathIsDirectory(target: string): Promise<boolean> {
 async function listPoolFiles(dirPath: string, ext: string): Promise<string[]> {
   const out: string[] = [];
   async function walk(current: string, rel: string): Promise<void> {
-    let entries;
+    let entries: Dirent[];
     try {
       entries = await readdir(current, { withFileTypes: true });
     } catch {
@@ -216,7 +205,7 @@ async function listPoolFiles(dirPath: string, ext: string): Promise<string[]> {
 async function listPoolSkillDirs(skillsDir: string): Promise<string[]> {
   const out: string[] = [];
   async function walk(current: string, rel: string): Promise<void> {
-    let entries;
+    let entries: Dirent[];
     try {
       entries = await readdir(current, { withFileTypes: true });
     } catch {
@@ -449,13 +438,7 @@ export async function resolveAssetPool(
   const sourceLabel = options.sourceLabel ?? 'config.yaml';
   const unmatched: UnmatchedAssetRef[] = [];
 
-  const ruleSegments = await resolveRules(
-    roots,
-    declaration.rules,
-    layer,
-    sourceLabel,
-    unmatched,
-  );
+  const ruleSegments = await resolveRules(roots, declaration.rules, layer, sourceLabel, unmatched);
   const skills = await resolveSkills(roots, declaration.skills, unmatched);
   const agents = await resolveAgents(roots, declaration.agents, unmatched);
   const mcpServers = await resolveMcpServers(roots, declaration.mcp, unmatched);

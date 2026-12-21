@@ -30,11 +30,6 @@ export {
   saveBootstrapHome,
 } from './home.js';
 export {
-  type InitRepoLocalOptions,
-  initRepoLocal,
-  type RepoLocalInitResult,
-} from './repo-local-init.js';
-export {
   assertPathInsideHubDir,
   type LoadedGlobalConfig,
   listMarkdownFiles,
@@ -64,6 +59,11 @@ export {
   removeProject,
 } from './project-manager.js';
 export {
+  type InitRepoLocalOptions,
+  initRepoLocal,
+  type RepoLocalInitResult,
+} from './repo-local-init.js';
+export {
   type InheritedSystemAudit,
   type ResolvedAgentRef,
   type ResolvedProjectConfig,
@@ -76,6 +76,6 @@ export {
   collectMissingMcpEnvVars,
   type HubRestoreResult,
   type MissingMcpEnvVar,
-  restoreHub,
   type RestoreHubOptions,
+  restoreHub,
 } from './restore.js';

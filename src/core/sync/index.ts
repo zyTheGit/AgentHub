@@ -5,7 +5,6 @@ export {
   collectProjectCleanContext,
   type ProjectCleanContext,
 } from './cleaner.js';
-export { cleanLocalProjections, syncLocalProject } from './local-sync.js';
 export {
   type ComputeUnifiedDiffOptions,
   collectPlannedDiffs,
@@ -30,6 +29,7 @@ export {
   type UpsertGitExcludeResult,
   upsertGitExclude,
 } from './exclude.js';
+export { cleanLocalProjections, syncLocalProject } from './local-sync.js';
 export {
   type BuildManifestInput,
   buildManifestFromProjection,

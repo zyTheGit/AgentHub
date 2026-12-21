@@ -51,10 +51,16 @@ describe('global config.yaml extends chain composition (Layer 0)', () => {
 
   afterEach(async () => {
     vi.restoreAllMocks();
-    if (prevConfigRoot === undefined) delete process.env.AGENT_HUB_CONFIG_ROOT;
-    else process.env.AGENT_HUB_CONFIG_ROOT = prevConfigRoot;
-    if (prevHubHome === undefined) delete process.env.AGENT_HUB_HOME;
-    else process.env.AGENT_HUB_HOME = prevHubHome;
+    if (prevConfigRoot === undefined) {
+      delete process.env.AGENT_HUB_CONFIG_ROOT;
+    } else {
+      process.env.AGENT_HUB_CONFIG_ROOT = prevConfigRoot;
+    }
+    if (prevHubHome === undefined) {
+      delete process.env.AGENT_HUB_HOME;
+    } else {
+      process.env.AGENT_HUB_HOME = prevHubHome;
+    }
     await rm(tmpRoot, { recursive: true, force: true });
   });
 
@@ -89,10 +95,16 @@ describe('global config.yaml extends chain composition (Layer 0)', () => {
       '---\nname: code-review\ndescription: review\n---\n# Review\n',
       'utf8',
     );
-    await writeFile(path.join(paths.agentsDir, 'reviewer.md'), '# Reviewer\nCheck consistency.\n', 'utf8');
+    await writeFile(
+      path.join(paths.agentsDir, 'reviewer.md'),
+      '# Reviewer\nCheck consistency.\n',
+      'utf8',
+    );
     await writeFile(
       paths.mcpPath,
-      stringifyYaml({ servers: { context7: { command: 'npx', args: ['-y', '@upstash/context7-mcp'] } } }),
+      stringifyYaml({
+        servers: { context7: { command: 'npx', args: ['-y', '@upstash/context7-mcp'] } },
+      }),
       'utf8',
     );
     await writeFile(
@@ -112,7 +124,11 @@ describe('global config.yaml extends chain composition (Layer 0)', () => {
     const paths = getHubPaths(home);
 
     await mkdir(path.join(paths.rulesDir, 'extra'), { recursive: true });
-    await writeFile(path.join(paths.rulesDir, 'extra', 'inherited.md'), '# Inherited Rule\n', 'utf8');
+    await writeFile(
+      path.join(paths.rulesDir, 'extra', 'inherited.md'),
+      '# Inherited Rule\n',
+      'utf8',
+    );
     await mkdir(path.join(paths.skillsDir, 'inherited-skill'), { recursive: true });
     await writeFile(
       path.join(paths.skillsDir, 'inherited-skill', 'SKILL.md'),
@@ -127,7 +143,11 @@ describe('global config.yaml extends chain composition (Layer 0)', () => {
         'utf8',
       );
     }
-    await writeFile(path.join(paths.agentsDir, 'inherited-agent.md'), '# Inherited Agent\n', 'utf8');
+    await writeFile(
+      path.join(paths.agentsDir, 'inherited-agent.md'),
+      '# Inherited Agent\n',
+      'utf8',
+    );
     await writeFile(
       paths.mcpPath,
       stringifyYaml({
@@ -135,7 +155,7 @@ describe('global config.yaml extends chain composition (Layer 0)', () => {
           context7: {
             command: 'npx',
             args: ['-y', '@upstash/context7-mcp'],
-            env: { API_KEY: '${CONTEXT7_API_KEY}' },
+            env: { API_KEY: `\${CONTEXT7_API_KEY}` },
             enabled: true,
           },
           'inherited-mcp': { command: 'node', args: ['inherited.js'], enabled: true },
@@ -217,7 +237,7 @@ describe('global config.yaml extends chain composition (Layer 0)', () => {
     expect(conflict?.sourceDir.replace(/\\/g, '/')).toContain('/v2/conflict');
     expect(system.agents.map((a) => a.name)).toEqual(['inherited-agent', 'reviewer']);
     expect(Object.keys(system.mcpServers).sort()).toEqual(['context7', 'inherited-mcp']);
-    expect(system.mcpServers.context7?.env?.API_KEY).toBe('${CONTEXT7_API_KEY}');
+    expect(system.mcpServers.context7?.env?.API_KEY).toBe(`\${CONTEXT7_API_KEY}`);
     expect(system.settings?.permissions?.allow).toEqual([
       'Bash(base*)',
       'Bash(derived*)',
@@ -249,14 +269,18 @@ describe('global config.yaml extends chain composition (Layer 0)', () => {
       mcpServers?: Record<string, { env?: Record<string, string> }>;
     };
     expect(settings.mcpServers?.['inherited-mcp']).toBeDefined();
-    expect(settings.mcpServers?.context7?.env?.API_KEY).toBe('${CONTEXT7_API_KEY}');
+    expect(settings.mcpServers?.context7?.env?.API_KEY).toBe(`\${CONTEXT7_API_KEY}`);
   });
 
   it('rejects invalid, cyclic, or missing extends refs with AgentHubError', async () => {
     await seedFlatLayer0();
     const paths = getHubPaths(home);
 
-    await writeFile(paths.configPath, stringifyYaml({ version: 1, extends: ['other:base'] }), 'utf8');
+    await writeFile(
+      paths.configPath,
+      stringifyYaml({ version: 1, extends: ['other:base'] }),
+      'utf8',
+    );
     await expect(resolveSystem(home)).rejects.toMatchObject({
       code: 'CONFIG_VALIDATION_ERROR',
       exitCode: 2,

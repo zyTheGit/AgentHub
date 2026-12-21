@@ -180,8 +180,8 @@ export function buildManifestFromProjection(input: BuildManifestInput): ManagedM
     for (const meta of jsonKeyMetas) {
       const composite = `${key}::${meta.rootKey}`;
       const existing = jsonKeyMap.get(composite);
-      const mergedKeys = Array.from(new Set([...(existing?.keys ?? []), ...meta.keys])).sort((a, b) =>
-        a.localeCompare(b),
+      const mergedKeys = Array.from(new Set([...(existing?.keys ?? []), ...meta.keys])).sort(
+        (a, b) => a.localeCompare(b),
       );
       jsonKeyMap.set(composite, {
         filePath: file.filePath,
@@ -196,9 +196,9 @@ export function buildManifestFromProjection(input: BuildManifestInput): ManagedM
     for (const setMeta of file.managedJsonSets ?? []) {
       const composite = `${key}::${setMeta.jsonPath}`;
       const existing = jsonSetMap.get(composite);
-      const mergedItems = Array.from(
-        new Set([...(existing?.items ?? []), ...setMeta.items]),
-      ).sort((a, b) => a.localeCompare(b));
+      const mergedItems = Array.from(new Set([...(existing?.items ?? []), ...setMeta.items])).sort(
+        (a, b) => a.localeCompare(b),
+      );
       jsonSetMap.set(composite, {
         filePath: file.filePath,
         ...(file.relativePath ? { relativePath: file.relativePath } : {}),

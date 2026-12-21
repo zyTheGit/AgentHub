@@ -1,11 +1,7 @@
 import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { readTextIfExists } from '../../infra/fsutil.js';
-import {
-  type McpServerConfig,
-  type RepoConfig,
-  RepoConfigSchema,
-} from '../../schema/index.js';
+import { type McpServerConfig, type RepoConfig, RepoConfigSchema } from '../../schema/index.js';
 import { AgentHubError, EXIT_CODES } from '../errors.js';
 import { BUILTIN_HUB_ID, getBuiltinRootDir, normalizeHubPath } from './home.js';
 import {
@@ -129,9 +125,7 @@ async function resolveLocalMcpServers(
  * 解析项目内自包含 `.agenthub/` 配置（零 `<AGENT_HUB_HOME>` 依赖）。
  * 返回与 `ResolvedProjectConfig` 兼容的结构，可直接驱动同步引擎与 CI 门禁。
  */
-export async function resolveRepoLocalProject(
-  projectDir: string,
-): Promise<ResolvedProjectConfig> {
+export async function resolveRepoLocalProject(projectDir: string): Promise<ResolvedProjectConfig> {
   const paths = getRepoLocalPaths(projectDir);
   const configText = await readTextIfExists(paths.configPath);
   if (configText === undefined) {

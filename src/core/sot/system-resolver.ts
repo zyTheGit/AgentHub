@@ -18,12 +18,7 @@ import { mergeBundleSettings, mergeIgnoreLists } from './config-merge.js';
 import { resolveFlatProfileChain } from './flat-config.js';
 import { getHubPaths, type HubPaths } from './home.js';
 import { loadGlobalConfig, loadMachineConfig } from './loader.js';
-import {
-  type ResolvedAgentRef,
-  type ResolvedSkillRef,
-  type RuleSegment,
-  toRuleSegment,
-} from './rule-segment.js';
+import type { ResolvedAgentRef, ResolvedSkillRef, RuleSegment } from './rule-segment.js';
 
 export {
   type ResolvedAgentRef,
@@ -171,10 +166,7 @@ export async function resolveSystemInternal(
         ? layers.flatMap((layer) => layer.mcp ?? [])
         : undefined,
     };
-    settings = mergeBundleSettings([
-      ...chain.map((node) => node.config.settings),
-      config.settings,
-    ]);
+    settings = mergeBundleSettings([...chain.map((node) => node.config.settings), config.settings]);
     ignore = mergeIgnoreLists([...chain.map((node) => node.config.ignore), config.ignore]);
   } else {
     declaration = { rules: ['**/*.md'] };

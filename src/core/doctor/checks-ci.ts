@@ -85,8 +85,7 @@ async function checkCiPackageScripts(
   const scriptRegex = /(?:npm run|yarn run|pnpm run|pnpm)\s+([a-zA-Z0-9_\-:]+)/g;
   const ruleText = resolved.ruleSegments.map((s) => s.content).join('\n');
   const checked = new Set<string>();
-  let match: RegExpExecArray | null = null;
-  while ((match = scriptRegex.exec(ruleText)) !== null) {
+  for (let match = scriptRegex.exec(ruleText); match !== null; match = scriptRegex.exec(ruleText)) {
     const scriptName = match[1];
     if (!scriptName || checked.has(scriptName)) {
       continue;
@@ -357,10 +356,9 @@ export async function runDoctorCi(
 
   const expectedRelSet = new Set<string>();
   for (const file of projectedFiles) {
-    const rel = (file.relativePath ?? path.relative(localPaths.projectDir, file.filePath)).replaceAll(
-      '\\',
-      '/',
-    );
+    const rel = (
+      file.relativePath ?? path.relative(localPaths.projectDir, file.filePath)
+    ).replaceAll('\\', '/');
     expectedRelSet.add(rel);
     await checkCiProjectedFile(
       localPaths.projectDir,
@@ -399,7 +397,7 @@ export async function runDoctorCi(
       code: 'CI_SECRET_FILE',
       project: resolved.projectName,
       message: `.agenthub/ 目录包含禁止入库的敏感凭据文件: ${normalizeHubPath(secretPath)}`,
-      hint: '请移除该文件并改用 ${ENV_VAR} 环境变量引用',
+      hint: `请移除该文件并改用 \${ENV_VAR} 环境变量引用`,
     });
   }
 

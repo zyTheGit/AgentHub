@@ -187,7 +187,11 @@ export async function revertSnapshot(
 ): Promise<RevertResult> {
   const snapshots = await listSnapshots(homeDir);
   if (snapshots.length === 0) {
-    throw new AgentHubError('SNAPSHOT_NOT_FOUND', '未找到任何可回滚的本地事务快照', EXIT_CODES.ERROR);
+    throw new AgentHubError(
+      'SNAPSHOT_NOT_FOUND',
+      '未找到任何可回滚的本地事务快照',
+      EXIT_CODES.ERROR,
+    );
   }
 
   const targetSummary = opts.txId ? snapshots.find((s) => s.txId === opts.txId) : snapshots[0];

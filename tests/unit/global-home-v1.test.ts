@@ -456,6 +456,8 @@ describe('Flat Global Home init: skeleton & remote repo sync', () => {
       code: 'ISOLATION_VIOLATION',
     });
 
-    await expect(assertSymlinkInsideHub(linkPath, '../safe-link.md', hubRoot)).resolves.toBeUndefined();
+    await expect(
+      assertSymlinkInsideHub(linkPath, '../safe-link.md', hubRoot),
+    ).resolves.toBeUndefined();
   });
 });

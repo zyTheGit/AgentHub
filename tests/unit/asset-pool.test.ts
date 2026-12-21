@@ -69,11 +69,7 @@ describe('unified asset pool resolution', () => {
       '# Reviewer Agent\nReview carefully.',
       'utf8',
     );
-    await writeFile(
-      path.join(home, 'agents', 'team', 'qa.md'),
-      '# QA Agent\nRun checks.',
-      'utf8',
-    );
+    await writeFile(path.join(home, 'agents', 'team', 'qa.md'), '# QA Agent\nRun checks.', 'utf8');
 
     await writeFile(
       roots.mcpPath,
@@ -213,11 +209,7 @@ describe('unified asset pool resolution', () => {
     expect(explicitEmpty.mcpServers).toEqual({});
 
     const wildcard = await resolveAssetPool(roots, { mcp: ['postgres-*', 'context7'] });
-    expect(Object.keys(wildcard.mcpServers)).toEqual([
-      'postgres-dev',
-      'postgres-prod',
-      'context7',
-    ]);
+    expect(Object.keys(wildcard.mcpServers)).toEqual(['postgres-dev', 'postgres-prod', 'context7']);
     expect(wildcard.mcpServers['postgres-dev']?.args).toEqual(['-y', 'pg-dev']);
     expect(wildcard.unmatched).toEqual([]);
   });

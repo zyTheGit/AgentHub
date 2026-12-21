@@ -216,8 +216,7 @@ export function registerSyncCommand(program: Command): void {
           (await hasRepoLocalConfig(process.cwd())));
 
       if (shouldUseLocal) {
-        const targetDir =
-          project && (await hasRepoLocalConfig(project)) ? project : process.cwd();
+        const targetDir = project && (await hasRepoLocalConfig(project)) ? project : process.cwd();
         const report = await syncLocalProject(targetDir, syncOpts);
         printSyncReport(report);
         return;

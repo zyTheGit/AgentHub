@@ -30,12 +30,7 @@ const SECRET_EXACT_NAMES = new Set([
 ]);
 const SECRET_EXTS = new Set(['.pem', '.key', '.p12', '.pfx']);
 const SKIP_SCAN_DIRS = new Set(['.git', 'node_modules', 'dist', '.vite']);
-const GLOBAL_AUDIT_SKIP_DIRS = new Set([
-  ...SKIP_SCAN_DIRS,
-  '.local',
-  'snapshots',
-  'manifests',
-]);
+const GLOBAL_AUDIT_SKIP_DIRS = new Set([...SKIP_SCAN_DIRS, '.local', 'snapshots', 'manifests']);
 
 function extractMcpKeys(obj: Record<string, unknown> | undefined): string[] {
   if (!obj) {
@@ -210,7 +205,7 @@ export async function checkDomainIsolationAudit(
       level: 'error',
       code: 'SKILL_SECRET_FILE',
       message: `Skill 目录包含禁止入库的敏感凭据文件: ${normalizeHubPath(secretPath)}`,
-      hint: '请立即删除该凭据文件并改用 ${ENV_VAR} 环境变量注入',
+      hint: `请立即删除该凭据文件并改用 \${ENV_VAR} 环境变量注入`,
     });
   }
 
@@ -231,7 +226,7 @@ export async function checkDomainIsolationAudit(
         level: 'warn',
         code: 'HUB_TERM_AUDIT',
         message: `全局中心库文件 ${normalizeHubPath(path.relative(paths.homeDir, filePath))} 命中未脱敏内网地址: ${ipMatch[0]}`,
-        hint: '共享配置严禁混入内网 IP，请脱敏或改用 ${ENV_VAR} 占位符',
+        hint: `共享配置严禁混入内网 IP，请脱敏或改用 \${ENV_VAR} 占位符`,
       });
     }
   }

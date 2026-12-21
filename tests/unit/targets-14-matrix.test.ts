@@ -177,7 +177,10 @@ describe('14-target builtin matrix & scoped frontmatter transpilation', () => {
     // Cursor .mdc frontmatter
     const cursorRule = plan.files.find((f) => f.relativePath === '.cursor/rules/01-ts-rules.mdc');
     expect(cursorRule).toBeDefined();
-    expect(parseFrontmatterBlock(cursorRule!.content)).toEqual({
+    if (!cursorRule) {
+      throw new Error('expected cursor rule');
+    }
+    expect(parseFrontmatterBlock(cursorRule.content)).toEqual({
       description: 'TypeScript coding standards',
       globs: 'src/**/*.ts, tests/**/*.ts',
       alwaysApply: false,
@@ -188,14 +191,22 @@ describe('14-target builtin matrix & scoped frontmatter transpilation', () => {
       (f) => f.relativePath === '.github/instructions/01-ts-rules.instructions.md',
     );
     expect(copilotRule).toBeDefined();
-    expect(parseFrontmatterBlock(copilotRule!.content)).toEqual({
+    if (!copilotRule) {
+      throw new Error('expected copilot rule');
+    }
+    expect(parseFrontmatterBlock(copilotRule.content)).toEqual({
       applyTo: 'src/**/*.ts,tests/**/*.ts',
     });
 
     // Windsurf frontmatter
-    const windsurfRule = plan.files.find((f) => f.relativePath === '.windsurf/rules/01-ts-rules.md');
+    const windsurfRule = plan.files.find(
+      (f) => f.relativePath === '.windsurf/rules/01-ts-rules.md',
+    );
     expect(windsurfRule).toBeDefined();
-    expect(parseFrontmatterBlock(windsurfRule!.content)).toEqual({
+    if (!windsurfRule) {
+      throw new Error('expected windsurf rule');
+    }
+    expect(parseFrontmatterBlock(windsurfRule.content)).toEqual({
       trigger: 'glob',
       globs: 'src/**/*.ts, tests/**/*.ts',
     });
@@ -203,13 +214,19 @@ describe('14-target builtin matrix & scoped frontmatter transpilation', () => {
     // Claude & Cline paths array frontmatter
     const claudeRule = plan.files.find((f) => f.relativePath === '.claude/rules/01-ts-rules.md');
     expect(claudeRule).toBeDefined();
-    expect(parseFrontmatterBlock(claudeRule!.content)).toEqual({
+    if (!claudeRule) {
+      throw new Error('expected claude rule');
+    }
+    expect(parseFrontmatterBlock(claudeRule.content)).toEqual({
       paths: ['src/**/*.ts', 'tests/**/*.ts'],
     });
 
     const clineRule = plan.files.find((f) => f.relativePath === '.clinerules/01-ts-rules.md');
     expect(clineRule).toBeDefined();
-    expect(parseFrontmatterBlock(clineRule!.content)).toEqual({
+    if (!clineRule) {
+      throw new Error('expected cline rule');
+    }
+    expect(parseFrontmatterBlock(clineRule.content)).toEqual({
       paths: ['src/**/*.ts', 'tests/**/*.ts'],
     });
   });

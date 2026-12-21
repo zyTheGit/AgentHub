@@ -1,9 +1,10 @@
 import type { ProjectBinding, RepoConfig } from '../../schema/index.js';
-import { type AssetPoolRoots, resolveAssetPool, type UnmatchedAssetRef } from '../sot/asset-pool.js';
 import {
-  getRepoLocalPaths,
-  loadRepoLocalConfig,
-} from '../sot/local-resolver.js';
+  type AssetPoolRoots,
+  resolveAssetPool,
+  type UnmatchedAssetRef,
+} from '../sot/asset-pool.js';
+import { getRepoLocalPaths, loadRepoLocalConfig } from '../sot/local-resolver.js';
 import { resolveProject, resolveSystem } from '../sot/resolver.js';
 import type { DoctorIssue } from './checks.js';
 

@@ -90,7 +90,11 @@ describe('ahub detach: manifest-precise surgical removal, dry-run & revert', () 
     const paths = getHubPaths(home);
 
     await writeSkill(path.join(paths.skillsDir, 'detach-skill'), 'detach-skill');
-    await writeFile(path.join(paths.rulesDir, '10-base.md'), '# Base Rule\nManaged rule body.\n', 'utf8');
+    await writeFile(
+      path.join(paths.rulesDir, '10-base.md'),
+      '# Base Rule\nManaged rule body.\n',
+      'utf8',
+    );
     await writeFile(
       paths.mcpPath,
       stringifyYaml({
@@ -129,8 +133,7 @@ describe('ahub detach: manifest-precise surgical removal, dry-run & revert', () 
       JSON.stringify({ name: 'detach-app' }),
       'utf8',
     );
-    const handwrittenAgents =
-      '# Handwritten Project Guide\n\nKeep every handwritten line.\n';
+    const handwrittenAgents = '# Handwritten Project Guide\n\nKeep every handwritten line.\n';
     await writeFile(path.join(projectDir, 'AGENTS.md'), handwrittenAgents, 'utf8');
     await mkdir(path.join(projectDir, '.claude'), { recursive: true });
     await writeFile(
@@ -314,7 +317,11 @@ describe('ahub detach: manifest-precise surgical removal, dry-run & revert', () 
 
     const projectDir = path.join(tmpRoot, 'exclude-app');
     await mkdir(path.join(projectDir, '.git', 'info'), { recursive: true });
-    await writeFile(path.join(projectDir, 'package.json'), JSON.stringify({ name: 'exclude-app' }), 'utf8');
+    await writeFile(
+      path.join(projectDir, 'package.json'),
+      JSON.stringify({ name: 'exclude-app' }),
+      'utf8',
+    );
     const excludePath = path.join(projectDir, '.git', 'info', 'exclude');
     await writeFile(excludePath, '# user exclude\n*.tmp\n', 'utf8');
 
@@ -490,9 +497,7 @@ describe('ahub detach: manifest-precise surgical removal, dry-run & revert', () 
       exitCode: 2,
     } satisfies Partial<AgentHubError>);
 
-    await expect(
-      runCli(['node', 'ahub', 'detach', 'my-app', '--local']),
-    ).rejects.toMatchObject({
+    await expect(runCli(['node', 'ahub', 'detach', 'my-app', '--local'])).rejects.toMatchObject({
       code: 'INVALID_USAGE',
       exitCode: 2,
     } satisfies Partial<AgentHubError>);
