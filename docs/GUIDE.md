@@ -51,41 +51,68 @@ Layer 3: 本机单仓覆盖 (overlays/)    ──┘   （AGENTS.md 托管块、
 
 ---
 
-## 二、配置文件是什么意思？
+## 二、配置文件是什么意思？（大白话完整说明）
 
-在 AgentHub 中，**所有层级的资产声明字段都是同一套结构**，学一次即可通用所有配置文件：
+很多同学第一次看这么多 YAML 文件会有点懵。其实一句话就能分清它们谁是谁：
 
-### 通用资产字段速查（`rules` / `skills` / `agents` / `mcp` / `settings` / `ignore`）
+| 你想解决什么问题？ | 该看 / 该改哪个文件 | 大白话一句话解释 |
+| :--- | :--- | :--- |
+| **只管当前这一个项目**，想跟同事一起提交到 Git | `.agenthub/config.yaml` | 项目的“AI 说明书”，团队共用 |
+| **全电脑所有项目都想生效**的个人习惯（不管哪个仓库） | `system/config.yaml` | 装在用户主目录的“个人通用习惯” |
+| **按用途把规则/技能分仓库存**（比如个人库、公司库） | `hubs/<名字>/hub.yaml` | 配置库的“身份证”，还能设防泄露隔离 |
+| **一套规范复用给一类项目**（比如所有 TS 项目都用它） | `hubs/<名字>/profiles/<栈>/profile.yaml` | 技术栈“共享模板”，改一处全同步 |
+| **某个纳管项目要临时加点私货**（不想污染共享模板） | `hubs/<名字>/overlays/<项目>/overlay.yaml` | 单个项目的“本机微调补丁” |
+| **给 AI 接外部工具/数据源**（GitHub、数据库、文档等） | `mcp.yaml` 或 `mcp/<名字>.yaml` | 外部工具的“接线表” |
+| **记下这台电脑启用了哪些客户端、项目放哪儿** | `.local/machine.yaml` | 本机“通讯录”（自动维护，不入 Git） |
+| **用的魔改版客户端，主目录位置和官方不一样** | `custom-targets.yaml` | 3 行配置把内置客户端换个目录 |
+
+---
+
+### 1. 通用 6 大块：几乎所有配置文件里都能写的字段
+
+在 AgentHub 里，不管是 `system/config.yaml`、`.agenthub/config.yaml`、`profile.yaml` 还是 `overlay.yaml`，里面声明“要发什么东西”的字段**全都长一个样**，学会这 6 个就通吃所有文件：
 
 ```yaml
-rules:
-  - "00-architecture.md"         # 规则文件名（位于同级 rules/ 目录下）
-skills:
-  - "code-review"                # 技能目录名（位于 skills/ 目录下；跨库引用可写 personal:code-review；CLI 内置技能可写 builtin:agent-hub-workflow）
-agents:
-  - "reviewer.md"                # Subagent 文件名（位于 agents/ 目录下）
-mcp:
-  - "postgres-dev"               # MCP 配置文件名（位于同级 mcp.yaml 或 mcp/<name>.yaml）
-settings:
+rules:                           # 1. 给 AI 看的文字规矩（放同级 rules/ 目录下）
+  - "00-architecture.md"
+skills:                          # 2. 给 AI 装的技能包目录（放 skills/ 目录下）
+  - "code-review"                #    本地技能直接写目录名
+  - "personal:tdd"               #    借用别的配置库里的技能，加 "<库名>:"
+  - "builtin:agent-hub-workflow" #    用 ahub 自带的官方技能，加 "builtin:"
+agents:                          # 3. 专职小助手 / Subagent（放 agents/ 目录下）
+  - "reviewer.md"
+mcp:                             # 4. 要开启的外部工具名（具体参数去 mcp.yaml 或 mcp/<名字>.yaml 找）
+  - "context7"
+settings:                        # 5. 客户端自身的权限开关和 Hook
   permissions:
-    allow: ["Bash(npm test*)"]
-    ask: ["Bash(git push*)"]
-    deny: ["Read(.env*)"]
-  hooks: {}
-ignore:
+    allow: ["Bash(npm test*)"]   #    放行：AI 可以直接跑，不用每次问你
+    ask: ["Bash(git push*)"]     #    询问：AI 想跑前必须先弹窗让你点确认
+    deny: ["Read(.env*)"]        #    禁止：死活不准 AI 读或执行
+  hooks: {}                      #    原生 Hook 配置（原样合并进支持的客户端设置里）
+ignore:                          # 6. 不让 AI 读取的文件或目录（会同步进 .claudeignore 等）
   - "secrets/**"
+  - "dist/**"
 ```
 
-### 1. 项目内配置文件：`.agenthub/config.yaml`
+> **大白话提醒**：以上 6 个字段**全部都是可选的**。不需要哪个就别写，或者留空 `[]`，AgentHub 不会报错。
 
-放在目标项目根目录下，适合单项目团队共享和 CI 校验：
+---
+
+### 2. 项目内配置：`.agenthub/config.yaml`（单项目团队共享）
+
+放在项目根目录下，适合跟代码一起 `git push`。
 
 ```yaml
-version: 1
-targets:                         # 要投影给哪些 AI 客户端
+version: 1                       # 配置格式版本，固定写 1 即可
+name: "my-ts-app"                # 可选：给项目起个别名，默认用文件夹名字
+targets:                         # 要把配置同步给哪些 AI 客户端（不写则用默认 6 个）
   - claude
   - cursor
   - agy
+skill_link_mode: junction        # 可选：Skills 怎么放过去。"junction"（软链接，省空间且实时生效，推荐）或 "copy"（复制一份）
+target_overrides:                # 可选：单独给某个客户端改分发方式（比如某个客户端不认软链，就只对它改 copy）
+  cursor:
+    skill_link_mode: copy
 rules:
   - "00-project.md"
 skills: []
@@ -99,38 +126,64 @@ ignore:
   - "secrets/**"
 ```
 
-同目录下的 `.agenthub/mcp.yaml` 用于注册本项目所需的 MCP Server：
+---
 
-```yaml
-version: 1
-servers:
-  context7:
-    command: npx
-    args: ["-y", "@upstash/context7-mcp"]
-    enabled: true
-```
+### 3. 规则文件怎么写触发条件？（`rules/*.md` 的头部标签）
 
-### 2. 规则文件的 Frontmatter 写法（`.agenthub/rules/*.md` 等）
+规则就是普通的 Markdown 文件。文件最开头可以用 `---` 包一段标签（Frontmatter），用来告诉 AgentHub **“这条规矩什么时候生效”**：
 
-- **不写 Frontmatter（或 `activation: always`）**：作为常驻规则合并进 `AGENTS.md`。
-- **条件触发规则（按路径生效）**：
+1. **什么都不写（或写 `activation: always`）**：代表**常驻规矩**，每次都会合并写进项目根目录的 `AGENTS.md`，AI 随时都能看到。
+2. **写了 `globs`（路径匹配）**：代表**按文件触发**。只有当 AI 正在看或改符合路径的文件时，才加载这条规矩，省 Token！AgentHub 会自动把它转译成 Cursor 的 `.mdc`、Claude 的 `.claude/rules/*.md`、Copilot 的 `.instructions.md` 等各自要求的格式。
+3. **写了 `manual: true`（或 `activation: scoped`）**：代表**按需手动触发**，不常驻塞进 `AGENTS.md`。
 
 ```markdown
 ---
-description: TypeScript 编码规范
-globs:
+description: TypeScript 编码规范        # 一句话告诉 AI 这条规矩是干嘛的（强烈建议写上）
+globs:                                   # 哪些文件生效（支持单个字符串或列表）
   - "src/**/*.ts"
   - "tests/**/*.ts"
+# manual: false                          # 可选：设为 true 表示仅按需触发
+# activation: scoped                     # 可选："always"（常驻）或 "scoped"（条件/按需）；写了 globs 会自动变成 scoped
 ---
 
-- 禁止使用 any，外部输入统一使用 Zod 校验。
+- 禁止使用 `any`，外部输入统一使用 Zod 校验。
 ```
 
-### 3. 全局中心库配置文件（Global Home，运行 `ahub init --global` 生成）
+---
+
+### 4. MCP 工具接线表：`mcp.yaml` 与 `mcp/<名字>.yaml`
+
+`config.yaml` / `profile.yaml` 里只写工具名字（比如 `mcp: ["context7"]`），具体的启动命令或网址写在同级的 `mcp.yaml` 或 `mcp/<名字>.yaml` 里。
+
+MCP 服务分两种常见写法：**本地命令行启动（stdio）** 和 **远程网址连接（http / sse）**：
+
+```yaml
+servers:
+  # 写法 A：本地命令行工具（最常见，如 npx / uvx 启动的本地服务）
+  context7:
+    command: npx                         # 启动命令
+    args: ["-y", "@upstash/context7-mcp"] # 命令参数列表
+    cwd: "."                             # 可选：子进程工作目录
+    env:                                 # 可选：传给工具的环境变量
+      API_KEY: "${CONTEXT7_API_KEY}"     # ⚠️ 密钥必须写 ${环境变量名}，严禁写死明文密码！
+    enabled: true                        # 开关：设为 false 可暂时禁用但不删配置
+
+  # 写法 B：远程 HTTP / SSE 服务
+  company-docs:
+    transport: http                      # 传输类型：stdio | sse | http
+    url: "https://mcp.example.com/docs"  # 服务端地址
+    headers:                             # 可选：HTTP 请求头（同样支持 ${ENV_VAR} 占位符）
+      Authorization: "Bearer ${DOCS_MCP_TOKEN}"
+    enabled: true
+```
+
+---
+
+### 5. 全局中心库配置文件（运行 `ahub init --global` 生成）
 
 ```text
 <AGENT_HUB_HOME>/                # 默认 ~/.config/agent-hub（可通过 bootstrap.json 或 -H 指定）
-├── system/                      # 全局通用层：所有项目和临时目录均生效
+├── system/                      # 全局通用底座：所有项目和临时目录均生效
 │   ├── config.yaml              # 全局规则、全局技能引用与通用 MCP 声明
 │   ├── rules/*.md               # 例如 00-core-habits.md
 │   └── mcp.yaml
@@ -143,44 +196,87 @@ globs:
 │   │   └── mcp/
 │   └── work/
 │       └── hub.yaml             # 若设为 isolated: true，则禁止资产流入全局层或跨库引用
+├── custom-targets.yaml          # 可选：派生定制版客户端主目录
 └── .local/
     ├── machine.yaml             # 本机私有状态：启用的全局客户端 + 本机项目物理路径映射（不入 Git）
     └── state/                   # 托管指纹、Manifest 与快照
 ```
 
-各文件含义说明：
+下面逐个说明这些文件的字段含义：
 
-1. **`system/config.yaml`**：声明全机生效的通用规则（`rules`）、通用技能（`skills`）和无状态全局 MCP（`mcp`）。其中 `skills` 支持 `builtin:<name>` 虚拟命名空间（例如 `builtin:agent-hub-workflow`），直接引用随 `@zythegit/agent-hub` 发布的内置技能；升级 CLI 后执行 `ahub sync --system` 即可自动刷新，无需在配置库中手工维护副本。
-2. **`hubs/<id>/hub.yaml`**：声明一个命名配置库的身份与隔离等级：
-   ```yaml
-   version: 1
-   id: work
-   isolated: true                # true = 受控隔离域，严禁其资产流入 system/ 或被其他库引用
-   description: "工作区专用规范库"
-   forbidden_terms: []           # 可选：全局扫描禁止泄露的敏感关键词
-   ```
-3. **`hubs/<id>/profiles/<name>/profile.yaml`**：某类技术栈的共享规范基线（如 `ts-cli`、`backend-java`），支持 `extends: ["personal:base"]` 继承。多个同类项目绑定同一个 Profile 后，改一处即可批量更新全部项目。
-4. **`hubs/<id>/overlays/<project>/overlay.yaml`**：单个项目的本机薄覆盖层（仅补充该项目特有的端口、私有规则或专属 MCP），可单独覆盖 `targets` 与 `git_exclude`。支持可选的 `extends` 字段，在保留主 `profile` 的基础上叠加多个正交 Profile（如工程工作流技能包，允许跨库单向复用 `isolated: false` 配置库中的 Profile，严禁引用 `isolated: true` 配置库或 `system` 层）：
-   ```yaml
-   version: 1
-   profile: work-java            # 主技术栈 Profile
-   extends:                      # 可选：按顺序叠加的正交 Profile（共享菱形去重，不重复注入基线）
-     - "personal:engineering-workflow"
-     - "security-audit"
-   targets: [claude, agy]
-   git_exclude: true
-   ```
-   合并优先级顺序（后者覆盖前者同名 `skills` / `agents` / `mcp` / `hooks`，`rules` 按层追加、`permissions` 与 `ignore` 按序去重并集）：
-   `.agenthub/`（Repo-local） → 主 `profile` 及其祖先链 → `overlay.extends` 按声明顺序展开（跳过已访问节点） → `overlay.yaml` 与 `overlay.md` 自身声明。
-5. **`.local/machine.yaml`**：记录**当前这台电脑**的全局启用客户端（`global_targets`）、软链模式（`skill_link_mode: junction | copy`）以及已纳管项目的本地路径映射（`projects`）。换新电脑时只需克隆你的配置库仓库，运行 `ahub hub restore` 即可重建本机映射。
-6. **`custom-targets.yaml`**（可选）：当你使用的客户端是某个内置客户端的定制版（只是主目录位置不同）时，用 3 行配置派生变体：
-   ```yaml
-   version: 1
-   targets:
-     my-qoder:
-       extends: qoder
-       home_root: "~/.my-qoder"
-   ```
+#### (1) `system/config.yaml`（全机通用底座）
+管全电脑所有客户端的默认配置（比如 `~/.claude/`、`~/.gemini/`）。支持 `version`（固定 `1`）、`description`（中文备注）、`extends`（可选继承列表）以及通用 6 大块。
+- 常见用法：在 `skills` 里写 `builtin:agent-hub-workflow`，升级 `ahub` 后跑一次 `ahub sync --system` 就能自动更新自带工作流技能。
+
+#### (2) `hubs/<id>/hub.yaml`（配置库身份证与防泄露隔离）
+```yaml
+version: 1
+id: work                         # 库 ID，只能用小写字母、数字、- 和 _（且要和文件夹名一致）
+description: "工作区专用规范库"    # 备注说明
+isolated: true                   # 核心开关！true = 严格隔离，严禁里面的规则/技能流出到 system/ 或被其他库引用
+forbidden_terms:                 # 可选：敏感词清单。ahub doctor 会扫描所有非隔离库，防止公司内部词汇误泄露
+  - "INTERNAL_CORP_TOKEN"
+```
+
+#### (3) `hubs/<id>/profiles/<name>/profile.yaml`（技术栈共享模板）
+多个同类项目绑定同一个 Profile 后，改一处就能批量同步全部项目。
+```yaml
+version: 1
+id: ts-cli                       # 模板 ID（一般和文件夹名一致）
+description: "TypeScript CLI 规范"
+extends:                         # 可选：继承其他模板（支持跨非隔离库写 "personal:base"）
+  - "base"
+# 下面接着写通用 6 大块（rules / skills / agents / mcp / settings / ignore）
+```
+
+#### (4) `hubs/<id>/overlays/<project>/overlay.yaml`（单项目微调补丁）
+当某个项目用了共享 Profile，但自己还需要一点专属规则、专属 MCP，或者想换个目标客户端列表时，全写在这里，不用动共享模板。
+```yaml
+version: 1
+name: "payment-service"          # 可选：项目展示名
+hub: work                        # 可选：所属配置库 ID
+profile: work-java               # 必填：主技术栈 Profile
+extends:                         # 可选：在主 Profile 基础上再叠加其他共享包（如工程工作流技能包）
+  - "personal:engineering-workflow" # 支持跨非隔离库（isolated: false），禁止引用 isolated: true 或 system 层
+targets: [claude, agy]           # 可选：覆盖该项目的目标客户端列表
+git_exclude: true                # 可选：设为 true 时，把本机同步出的文件自动写进 .git/info/exclude，不弄脏 git status
+# 下面可继续写通用 6 大块（同目录下还可以放一个 overlay.md 专门写本机调试备注）
+```
+> **合并顺序大白话（谁覆盖谁？）**：
+> `.agenthub/`（项目自带） → 主 `profile`（及其继承链） → `overlay.extends`（按顺序叠加，重复的不重复加） → `overlay.yaml` / `overlay.md`（本机微调）。
+> 越靠后的优先级越高：同名的技能、Agent、MCP、Hook 以后者为准；规则按层追加；权限（`permissions`）和忽略（`ignore`）会自动去重合并。
+
+#### (5) `.local/machine.yaml`（本机私有小本本，严禁提交到 Git）
+由 `ahub init --global` 和 `ahub project add` 自动生成维护，记录**当前这台电脑**的物理路径和偏好。换新电脑时只需克隆配置库仓库，跑一次 `ahub hub restore` 就能重建本机映射。
+```yaml
+version: 1
+global_targets: [claude, codex, agy]       # 全局 system/ 要同步给哪些客户端
+skill_link_mode: junction                  # 本机默认技能分发方式：junction（软链）或 copy（拷贝）
+external_hubs:                             # 可选：如果某个配置库放在别的文件夹（比如公司盘），在这里指明路径
+  work: "D:/work-configs/agenthub-work"
+projects:                                  # 本机纳管的所有项目清单
+  my-app:
+    hub: personal                          # 归属哪个 Hub
+    path: "/path/to/my-app"                # 项目在这台电脑上的真实路径
+    profile: ts-cli                        # 绑定的 Profile
+    targets: [claude, cursor, agy]         # 该项目要同步的客户端
+    git_exclude: true                      # 是否写入 .git/info/exclude
+    skill_link_mode: junction              # 可选：单独覆盖本项目的技能分发方式
+    target_overrides:                      # 可选：单独覆盖某客户端（如 cursor: { skill_link_mode: copy }）
+      cursor:
+        skill_link_mode: copy
+```
+
+#### (6) `custom-targets.yaml`（可选：自定义客户端目录变体）
+如果你用的是某个内置客户端的定制版/内部版（功能一样，只是配置目录名字不同），用 3 行配置就能派生出来：
+```yaml
+version: 1
+targets:
+  my-qoder:
+    extends: qoder                         # 基于哪个内置客户端派生
+    home_root: "~/.my-qoder"               # 它的用户主目录配置放在哪
+    description: "公司定制版 Qoder"         # 可选说明
+```
 
 ---
 
