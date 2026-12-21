@@ -70,6 +70,7 @@ export async function resolveFlatProfileChain(
         'CYCLE_DETECTED',
         `检测到 Profile 循环继承: ${[...stack, id].join(' -> ')}`,
         2,
+        { hint: '请移除 extends 链中的循环引用，使继承关系保持单向无环' },
       );
     }
     if (visited.has(id)) {

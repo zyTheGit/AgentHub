@@ -332,7 +332,11 @@ async function resolveSkills(
     if (matched.length === 0 && !hasGlob(ref)) {
       const dirCandidate = path.join(roots.skillsDir, ref);
       await assertPathInsideHubDir(dirCandidate, roots.skillsDir, `Skill "${ref}"`);
-      if (await pathIsDirectory(dirCandidate)) {
+      // 与 listPoolSkillDirs 保持一致：只有包含 SKILL.md 的目录才是合法技能。
+      if (
+        (await pathIsDirectory(dirCandidate)) &&
+        (await readTextIfExists(path.join(dirCandidate, 'SKILL.md'))) !== undefined
+      ) {
         matched = [ref];
       }
     }

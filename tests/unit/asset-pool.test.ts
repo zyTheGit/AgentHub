@@ -173,7 +173,10 @@ describe('unified asset pool resolution', () => {
 
     await mkdir(path.join(roots.skillsDir, 'legacy-skill'), { recursive: true });
     const exactWithoutSkillMd = await resolveAssetPool(roots, { skills: ['legacy-skill'] });
-    expect(exactWithoutSkillMd.skills.map((s) => s.name)).toEqual(['legacy-skill']);
+    expect(exactWithoutSkillMd.skills).toEqual([]);
+    expect(exactWithoutSkillMd.unmatched).toEqual([
+      { kind: 'skill', ref: 'legacy-skill', reason: 'no-match' },
+    ]);
     const wildcardSkipsBareDir = await resolveAssetPool(roots, { skills: ['*'] });
     expect(wildcardSkipsBareDir.skills.map((s) => s.name)).toEqual(['code-review']);
   });
@@ -254,6 +257,21 @@ describe('unified asset pool resolution', () => {
     await expect(resolveAssetPool(roots, { agents: ['team/../../escape'] })).rejects.toMatchObject({
       code: 'ISOLATION_VIOLATION',
     });
+  });
+
+  it('treats an exact skill ref to a directory lacking SKILL.md as unmatched', async () => {
+    const noManifestDir = path.join(home, 'skills', 'dir-without-skill-md');
+    await mkdir(noManifestDir, { recursive: true });
+    await writeFile(path.join(noManifestDir, 'README.md'), '# Not a skill\n', 'utf8');
+
+    const result = await resolveAssetPool(roots, {
+      skills: ['dir-without-skill-md', 'code-review'],
+    });
+
+    expect(result.skills.map((s) => s.name)).toEqual(['code-review']);
+    expect(result.unmatched).toEqual([
+      { kind: 'skill', ref: 'dir-without-skill-md', reason: 'no-match' },
+    ]);
   });
 
   it('rejects symlinked rule files escaping the pool directory fail-closed', async () => {
