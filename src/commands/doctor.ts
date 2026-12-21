@@ -13,7 +13,7 @@ export function registerDoctorCommand(program: Command): void {
   program
     .command('doctor [project]')
     .alias('d')
-    .description('健康体检：系统级/项目级漂移、重复注入、预算门禁与域隔离巡检 (别名: d)')
+    .description('健康体检：系统级/项目级漂移、重复注入、预算门禁与安全审计 (别名: d)')
     .option('-a, --all', '体检系统级配置与所有项目（默认行为）')
     .option('--ci', 'CI 门禁模式：零 Global Home 依赖，校验当前仓库 .agenthub/ 与工作区文件一致性', false)
     .option('-j, --json', '以标准 JSON 格式输出体检报告')

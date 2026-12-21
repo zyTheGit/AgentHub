@@ -3,9 +3,9 @@ import { registerAdoptCommand } from './commands/adopt.js';
 import { registerDetachCommand } from './commands/detach.js';
 import { registerDiffCommand } from './commands/diff.js';
 import { registerDoctorCommand } from './commands/doctor.js';
-import { registerHubCommands } from './commands/hub.js';
 import { registerInitCommand } from './commands/init.js';
 import { registerProjectCommands } from './commands/project.js';
+import { registerRestoreCommand } from './commands/restore.js';
 import { registerRevertCommand } from './commands/revert.js';
 import { registerSyncCommand } from './commands/sync.js';
 import { registerTargetsCommand } from './commands/targets.js';
@@ -32,11 +32,12 @@ export function buildCli(): Command {
   ahub sync <项目名>               仅同步指定的一个项目 (别名: ahub s)
   ahub diff [项目名]               内存预览同步变更的 Unified Diff（零写盘）
   ahub revert [--list]             列出或字节级回滚最近事务快照
-  ahub doctor                      全项目健康体检、3-gram 去重与隔离门禁 (别名: ahub d)
+  ahub restore                     从中心库配置重建 .local/machine.yaml 本机映射
+  ahub doctor                      全项目健康体检、3-gram 去重与安全审计 (别名: ahub d)
   ahub project list                列出已纳管的所有项目 (别名: ls)
   ahub project add <项目路径>      纳管新项目并绑定 Profile（自动触发首次同步）
   ahub detach <项目名>             解绑项目并安全清理托管块、MCP 投影与技能软链
-  ahub detach --hub <id>           按 Hub ID（或 all）卸载并清理投影
+  ahub detach --local              剥离当前仓库 .agenthub/ 托管投影
   ahub targets [--json]            查看默认启用及全部支持的客户端列表
 
 内置技能:
@@ -63,9 +64,9 @@ export function buildCli(): Command {
   // 注册各功能子模块
   registerInitCommand(program);
   registerAdoptCommand(program);
-  registerHubCommands(program);
   registerProjectCommands(program);
   registerDetachCommand(program);
+  registerRestoreCommand(program);
   registerDiffCommand(program);
   registerRevertCommand(program);
   registerSyncCommand(program);

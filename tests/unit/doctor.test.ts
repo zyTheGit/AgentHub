@@ -27,12 +27,7 @@ describe('doctor checks', () => {
   beforeEach(async () => {
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'ahub-doctor-test-'));
     paths = getHubPaths(tmpRoot);
-    await fs.mkdir(path.join(paths.hubsDir, 'work', 'skills', 'acme-ui-docs'), { recursive: true });
-    await fs.writeFile(
-      path.join(paths.hubsDir, 'work', 'hub.yaml'),
-      stringifyYaml({ version: 1, id: 'work', isolated: true }),
-      'utf8',
-    );
+    await fs.mkdir(path.join(paths.skillsDir, 'acme-ui-docs'), { recursive: true });
   });
 
   afterEach(async () => {
@@ -113,9 +108,7 @@ describe('doctor checks', () => {
     await fs.writeFile(path.join(docsDir, 'b.md'), docBBuf);
 
     const manifestPath = path.join(
-      paths.hubsDir,
-      'work',
-      'skills',
+      paths.skillsDir,
       'acme-ui-docs',
       '.sync-manifest.json',
     );

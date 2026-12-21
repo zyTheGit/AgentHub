@@ -4,11 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  BUILTIN_HUB_ID,
   getBuiltinRootDir,
   getHubPaths,
-  parseScopedRef,
-  resolveProfileChain,
+  resolveFlatProfileChain,
   resolveRepoLocalProject,
   resolveSystem,
 } from '../../src/core/sot/index.js';
@@ -60,11 +58,6 @@ describe('builtin:<name> skills resolution and sync', () => {
     expect(skillLines).toBeLessThanOrEqual(120);
     expect(structureLines).toBeLessThanOrEqual(200);
     expect(templatesLines).toBeLessThanOrEqual(200);
-
-    expect(parseScopedRef('builtin:agent-hub-workflow', 'system')).toEqual({
-      hub: BUILTIN_HUB_ID,
-      name: 'agent-hub-workflow',
-    });
   });
 
   it('syncs and cleans builtin skill from root config.yaml without touching builtin source', async () => {
@@ -142,11 +135,11 @@ describe('builtin:<name> skills resolution and sync', () => {
     ).toBe(true);
   });
 
-  it('rejects extending builtin namespace in profile inheritance chain', async () => {
+  it('rejects extending builtin namespace in flat profile inheritance chain', async () => {
     const homeDir = await makeTempDir('ahub-builtin-extends-');
     const paths = getHubPaths(homeDir);
     await expect(
-      resolveProfileChain(paths, 'default', 'builtin:agent-hub-workflow', new Map()),
-    ).rejects.toThrow(/builtin/);
+      resolveFlatProfileChain(paths, 'builtin:agent-hub-workflow'),
+    ).rejects.toMatchObject({ code: 'CONFIG_VALIDATION_ERROR', exitCode: 2 });
   });
 });

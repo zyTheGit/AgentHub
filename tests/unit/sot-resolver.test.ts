@@ -302,7 +302,6 @@ describe('flat profile/project SoT resolver (v1.0 Global Home)', () => {
 
       expect(resolved.projectName).toBe('my-web-app');
       expect(resolved.projectPath).toBe(projPath);
-      expect(resolved.hub).toBe('global');
       expect(resolved.profile).toBe('web');
       expect(resolved.profileExtends).toEqual(['docs-pack']);
       expect(resolved.targets).toEqual(['claude', 'trae']);

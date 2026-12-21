@@ -97,7 +97,7 @@ describe('sync core module', () => {
       const skills: ResolvedSkillRef[] = [
         {
           name: 'my-skill',
-          sourceHub: 'personal',
+          sourceHub: 'global',
           sourceDir: sourceSkillDir,
         },
       ];
@@ -123,7 +123,7 @@ describe('sync core module', () => {
       const skills: ResolvedSkillRef[] = [
         {
           name: 'my-skill',
-          sourceHub: 'personal',
+          sourceHub: 'global',
           sourceDir: sourceSkillDir,
         },
       ];
@@ -155,7 +155,7 @@ describe('sync core module', () => {
       const skills: ResolvedSkillRef[] = [
         {
           name: 'ghost-skill',
-          sourceHub: 'personal',
+          sourceHub: 'global',
           sourceDir: path.join(tmpDir, 'non-existent-skill'),
         },
       ];
@@ -169,7 +169,7 @@ describe('sync core module', () => {
       const skills: ResolvedSkillRef[] = [
         {
           name: 'my-skill',
-          sourceHub: 'personal',
+          sourceHub: 'global',
           sourceDir: sourceSkillDir,
         },
       ];
@@ -248,7 +248,7 @@ describe('sync core module', () => {
       const allTargets: TargetId[] = ['claude', 'codex', 'pi', 'agy', 'qoder', 'trae'];
       const projected = await projectMcpConfigs(servers, projectPath, allTargets, {
         userHomeDir,
-        hub: 'personal',
+        hub: 'global',
         projectName: 'target-project',
         gitExclude: true,
       });
@@ -344,7 +344,7 @@ describe('sync core module', () => {
     const baseResolved = (overrides?: Partial<ResolvedProjectConfig>): ResolvedProjectConfig => ({
       projectName: 'demo',
       projectPath: '/path',
-      hub: 'personal',
+
       profile: 'dev',
       targets: ['agy'],
       gitExclude: false,

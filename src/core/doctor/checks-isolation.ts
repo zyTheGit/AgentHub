@@ -5,16 +5,16 @@ import { parse as parseYaml } from 'yaml';
 import { pathIdentityKey, readTextIfExists } from '../../infra/fsutil.js';
 import type { MachineConfig, ProjectBinding } from '../../schema/index.js';
 import { type HubPaths, normalizeHubPath } from '../sot/home.js';
-import { discoverHubs, loadCustomTargets, loadMcpRegistry } from '../sot/loader.js';
+import { loadMcpRegistry } from '../sot/loader.js';
 import {
   type ResolvedProjectConfig,
   type ResolvedSkillRef,
   resolveProject,
   resolveSystem,
 } from '../sot/resolver.js';
-import { buildAgyProjectPluginId, createTargetRegistry } from '../sync/target-registry.js';
+import { buildAgyProjectPluginId } from '../sync/target-registry.js';
 import type { DoctorIssue } from './checks.js';
-import { getSkillEntryOrigin, isDir, isInsideDir, readJsonObj } from './checks-budget.js';
+import { isDir, readJsonObj } from './checks-budget.js';
 
 const PRIVATE_IP_RE =
   /\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})\b/;
@@ -33,9 +33,6 @@ const SKIP_SCAN_DIRS = new Set(['.git', 'node_modules', 'dist', '.vite']);
 const GLOBAL_AUDIT_SKIP_DIRS = new Set([
   ...SKIP_SCAN_DIRS,
   '.local',
-  'hubs',
-  'profiles',
-  'projects',
   'snapshots',
   'manifests',
 ]);
@@ -49,30 +46,6 @@ function extractMcpKeys(obj: Record<string, unknown> | undefined): string[] {
     return [];
   }
   return Object.keys(servers as Record<string, unknown>);
-}
-
-async function collectMcpNamesInDir(mcpDir: string): Promise<Set<string>> {
-  const names = new Set<string>();
-  if (!(await isDir(mcpDir))) {
-    return names;
-  }
-  const entries = (await readdir(mcpDir, { withFileTypes: true })).sort((a, b) =>
-    a.name.localeCompare(b.name),
-  );
-  for (const entry of entries) {
-    if (!entry.isFile() || (!entry.name.endsWith('.yaml') && !entry.name.endsWith('.yml'))) {
-      continue;
-    }
-    try {
-      const reg = await loadMcpRegistry(path.join(mcpDir, entry.name));
-      for (const key of Object.keys(reg.servers)) {
-        names.add(key);
-      }
-    } catch {
-      // ignore invalid yaml
-    }
-  }
-  return names;
 }
 
 export async function walkFiles(
@@ -207,7 +180,7 @@ async function auditSkillFrontmatters(
   }
 }
 
-/** 10. 元数据驱动域隔离与安全合规审计 */
+/** 10. 安全合规审计：敏感凭据文件、未脱敏内网 IP、Skill frontmatter 与项目残留/禁用插件。 */
 export async function checkDomainIsolationAudit(
   homeDir: string,
   paths: HubPaths,
@@ -217,164 +190,53 @@ export async function checkDomainIsolationAudit(
 ): Promise<DoctorIssue[]> {
   const issues: DoctorIssue[] = [];
   const effectiveUserHome = path.resolve(userHomeDir ?? os.homedir());
-  const customTargets = await loadCustomTargets(homeDir);
-  const registry = createTargetRegistry({ customTargets: customTargets.targets, userHomeDir });
-  const hubMap = await discoverHubs(paths);
-  const isolatedHubs = Array.from(hubMap.values()).filter((h) => h.manifest.isolated);
-  const sharedHubs = Array.from(hubMap.values()).filter((h) => !h.manifest.isolated);
 
-  const systemMcp = await loadMcpRegistry(paths.mcpPath).catch(() => ({
-    servers: {},
-  }));
-  const systemMcpNames = new Set(Object.keys(systemMcp.servers));
-  const sharedMcpNames = new Set<string>();
-  for (const hub of sharedHubs) {
-    for (const k of await collectMcpNamesInDir(path.join(hub.dir, 'mcp'))) {
-      sharedMcpNames.add(k);
+  const rootMcp = await loadMcpRegistry(paths.mcpPath).catch(() => ({ servers: {} }));
+  const allKnownMcpNames = new Set(Object.keys(rootMcp.servers));
+  try {
+    const system = await resolveSystem(homeDir);
+    for (const name of Object.keys(system.mcpServers)) {
+      allKnownMcpNames.add(name);
     }
+  } catch {
+    // 系统级配置损坏时由 checkSystemProjection 报告
   }
-  const isolatedMcpNames = new Set<string>();
-  for (const hub of isolatedHubs) {
-    for (const k of await collectMcpNamesInDir(path.join(hub.dir, 'mcp'))) {
-      isolatedMcpNames.add(k);
-    }
+
+  // 1) SKILL_SECRET_FILE
+  for (const secretPath of await walkFiles(paths.skillsDir, (_f, fname) =>
+    isSecretFileName(fname),
+  )) {
+    issues.push({
+      level: 'error',
+      code: 'SKILL_SECRET_FILE',
+      message: `Skill 目录包含禁止入库的敏感凭据文件: ${normalizeHubPath(secretPath)}`,
+      hint: '请立即删除该凭据文件并改用 ${ENV_VAR} 环境变量注入',
+    });
   }
-  const isolatedExclusiveMcp = new Set(
-    Array.from(isolatedMcpNames).filter((k) => !systemMcpNames.has(k) && !sharedMcpNames.has(k)),
+
+  // 2) HUB_TERM_AUDIT：全局中心库文本中出现未脱敏内网 IP
+  const files = await walkFiles(
+    paths.homeDir,
+    (_f, fname) => fname.endsWith('.md') || fname.endsWith('.yaml') || fname.endsWith('.yml'),
+    GLOBAL_AUDIT_SKIP_DIRS,
   );
-  const allKnownHubMcp = new Set([...systemMcpNames, ...sharedMcpNames, ...isolatedMcpNames]);
-
-  // 1) GLOBAL_ISOLATED_LEAK
-  const globalSkillDirs = new Set<string>([
-    path.join(effectiveUserHome, '.gemini', 'config', 'skills'),
-    path.join(effectiveUserHome, '.qoder', 'skills'),
-    path.join(effectiveUserHome, '.claude', 'skills'),
-    path.join(effectiveUserHome, '.agents', 'skills'),
-  ]);
-  const globalMcpFiles = new Set<string>();
-  const globalRuleFiles = new Set<string>();
-  for (const desc of registry.listAll()) {
-    if (desc.system.skillsDir) {
-      globalSkillDirs.add(desc.system.skillsDir);
-    }
-    if (desc.system.mcp && desc.system.mcp.format !== 'toml_mcp_servers') {
-      globalMcpFiles.add(desc.system.mcp.filePath);
-    }
-    if (desc.system.rules) {
-      globalRuleFiles.add(desc.system.rules.filePath);
-    }
-  }
-
-  for (const skillDir of globalSkillDirs) {
-    if (!(await isDir(skillDir))) {
-      continue;
-    }
-    for (const entryName of (await readdir(skillDir)).sort()) {
-      const full = path.join(skillDir, entryName);
-      const origin = await getSkillEntryOrigin(full);
-      const leakedHub = origin ? isolatedHubs.find((h) => isInsideDir(origin, h.dir)) : undefined;
-      if (origin && leakedHub) {
-        issues.push({
-          level: 'error',
-          code: 'GLOBAL_ISOLATED_LEAK',
-          message: `系统级 Skill 目录发现隔离子库 "${leakedHub.id}" 链接泄漏: ${normalizeHubPath(full)} -> ${normalizeHubPath(origin)}`,
-          hint: `立即移除该全局链接或运行 "ahub detach --hub ${leakedHub.id}" 清理残留`,
-        });
-      }
-    }
-  }
-
-  for (const mcpFile of globalMcpFiles) {
-    for (const key of extractMcpKeys(await readJsonObj(mcpFile))) {
-      if (isolatedExclusiveMcp.has(key)) {
-        issues.push({
-          level: 'error',
-          code: 'GLOBAL_ISOLATED_LEAK',
-          message: `系统级 MCP 配置 ${normalizeHubPath(mcpFile)} 泄漏了受控隔离子库专属 MCP 键 "${key}"`,
-          hint: '请运行 "ahub sync --system" 或手动移除该键',
-        });
-      }
-    }
-  }
-
-  for (const ruleFile of globalRuleFiles) {
-    const content = await readTextIfExists(ruleFile);
+  for (const filePath of files) {
+    const content = await readTextIfExists(filePath);
     if (!content) {
       continue;
     }
-    const leakedHub = isolatedHubs.find(
-      (h) => content.includes(`(${h.id}:`) || content.includes(h.dir),
-    );
-    if (leakedHub) {
+    const ipMatch = PRIVATE_IP_RE.exec(content);
+    if (ipMatch) {
       issues.push({
-        level: 'error',
-        code: 'GLOBAL_ISOLATED_LEAK',
-        message: `系统级规则文件 ${normalizeHubPath(ruleFile)} 疑似混入隔离子库 "${leakedHub.id}" 内容`,
-        hint: '检查 rules/ 并重新运行 "ahub sync --system --force"',
+        level: 'warn',
+        code: 'HUB_TERM_AUDIT',
+        message: `全局中心库文件 ${normalizeHubPath(path.relative(paths.homeDir, filePath))} 命中未脱敏内网地址: ${ipMatch[0]}`,
+        hint: '共享配置严禁混入内网 IP，请脱敏或改用 ${ENV_VAR} 占位符',
       });
     }
   }
 
-  // 2) SKILL_SECRET_FILE
-  const skillRoots = [
-    paths.skillsDir,
-    ...Array.from(hubMap.values()).map((h) => path.join(h.dir, 'skills')),
-  ];
-  for (const root of skillRoots) {
-    for (const secretPath of await walkFiles(root, (_f, fname) => isSecretFileName(fname))) {
-      issues.push({
-        level: 'error',
-        code: 'SKILL_SECRET_FILE',
-        message: `Skill 目录包含禁止入库的敏感凭据文件: ${normalizeHubPath(secretPath)}`,
-        hint: `请立即删除该凭据文件并改用 \${ENV_VAR} 环境变量注入`,
-      });
-    }
-  }
-
-  // 3) HUB_TERM_AUDIT（基于内网 IP、隔离子库专属 MCP 名及 hub.yaml 声明的 forbidden_terms）
-  const configuredTerms = new Set<string>(isolatedExclusiveMcp);
-  for (const hub of hubMap.values()) {
-    for (const term of hub.manifest.forbidden_terms ?? []) {
-      configuredTerms.add(term);
-    }
-  }
-  const nonIsolatedRoots = [
-    { label: 'global', dir: paths.homeDir, skipDirs: GLOBAL_AUDIT_SKIP_DIRS },
-    ...sharedHubs.map((h) => ({ label: `hubs/${h.id}`, dir: h.dir, skipDirs: SKIP_SCAN_DIRS })),
-  ];
-  for (const targetRoot of nonIsolatedRoots) {
-    const files = await walkFiles(
-      targetRoot.dir,
-      (_f, fname) => fname.endsWith('.md') || fname.endsWith('.yaml') || fname.endsWith('.yml'),
-      targetRoot.skipDirs,
-    );
-    for (const filePath of files) {
-      const content = await readTextIfExists(filePath);
-      if (!content) {
-        continue;
-      }
-      const hits: string[] = [];
-      const ipMatch = PRIVATE_IP_RE.exec(content);
-      if (ipMatch) {
-        hits.push(`内网 IP (${ipMatch[0]})`);
-      }
-      for (const term of configuredTerms) {
-        if (term && content.includes(term)) {
-          hits.push(term);
-        }
-      }
-      if (hits.length > 0) {
-        issues.push({
-          level: 'warn',
-          code: 'HUB_TERM_AUDIT',
-          message: `${targetRoot.label} 文件 ${normalizeHubPath(path.relative(targetRoot.dir, filePath))} 命中禁用词或内网地址: ${hits.join(', ')}`,
-          hint: '非隔离配置域严禁混入内网 IP 或受控禁用词，请脱敏或移至 isolated: true 子库',
-        });
-      }
-    }
-  }
-
-  // 4) SKILL_FRONTMATTER_INVALID + PROJECT_STALE_MCP_KEY + AGY_PLUGIN_DISABLED
+  // 3) SKILL_FRONTMATTER_INVALID + PROJECT_STALE_MCP_KEY + AGY_PLUGIN_DISABLED
   const checkedSkills = new Set<string>();
   try {
     await auditSkillFrontmatters((await resolveSystem(homeDir)).skills, checkedSkills, issues);
@@ -421,7 +283,7 @@ export async function checkDomainIsolationAudit(
       '.trae/mcp.json',
     ]) {
       for (const key of extractMcpKeys(await readJsonObj(path.join(binding.path, relPath)))) {
-        if (allKnownHubMcp.has(key) && !expectedMcpKeys.has(key)) {
+        if (allKnownMcpNames.has(key) && !expectedMcpKeys.has(key)) {
           issues.push({
             level: 'warn',
             code: 'PROJECT_STALE_MCP_KEY',
@@ -434,7 +296,7 @@ export async function checkDomainIsolationAudit(
     }
 
     if (resolved.targets.includes('agy')) {
-      const pluginId = buildAgyProjectPluginId(resolved.hub, projName);
+      const pluginId = buildAgyProjectPluginId('global', projName);
       const pluginMcpPath = path.join(
         binding.path,
         '.agents',
@@ -447,7 +309,7 @@ export async function checkDomainIsolationAudit(
         continue;
       }
       for (const key of extractMcpKeys(pluginMcp)) {
-        if (allKnownHubMcp.has(key) && !expectedMcpKeys.has(key)) {
+        if (allKnownMcpNames.has(key) && !expectedMcpKeys.has(key)) {
           issues.push({
             level: 'warn',
             code: 'PROJECT_STALE_MCP_KEY',

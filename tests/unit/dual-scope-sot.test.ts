@@ -1,13 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stringify as stringifyYaml } from 'yaml';
 import {
-  detachNamedHub,
   getHubPaths,
   initGlobalHome,
-  initLegacyHub,
   loadMachineConfig,
   resolveProject,
   resolveSystem,
@@ -21,16 +19,7 @@ import {
   resolveProjectMcpRelPath,
 } from '../../src/core/sync/target-registry.js';
 
-async function fileExists(p: string): Promise<boolean> {
-  try {
-    await readFile(p);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', () => {
+describe('TargetRegistry, flat dual-scope SoT & restore', () => {
   let tmpRoot: string;
   let hubHome: string;
   let fakeUserHome: string;
@@ -221,15 +210,8 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
   });
 
   it('rejects legacy <hub>:<asset> cross-hub prefix in root config.yaml', async () => {
-    await initLegacyHub({ home: hubHome });
+    await initGlobalHome({ home: hubHome });
     const paths = getHubPaths(hubHome);
-    const workDir = path.join(paths.hubsDir, 'work');
-    await mkdir(workDir, { recursive: true });
-    await writeFile(
-      path.join(workDir, 'hub.yaml'),
-      stringifyYaml({ version: 1, id: 'work', isolated: true }),
-      'utf8',
-    );
     await writeFile(
       paths.configPath,
       stringifyYaml({
@@ -245,24 +227,26 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
     });
   });
 
-  it('restores arbitrary named hubs and reports missing MCP env vars', async () => {
-    await initLegacyHub({ home: hubHome });
+  it('restores flat project bindings from projects/*.yaml and reports missing MCP env vars', async () => {
+    await initGlobalHome({ home: hubHome });
     const paths = getHubPaths(hubHome);
-    const ossDir = path.join(paths.hubsDir, 'oss');
-    await mkdir(path.join(ossDir, 'overlays', 'oss-cli'), { recursive: true });
     await writeFile(
-      path.join(ossDir, 'hub.yaml'),
-      stringifyYaml({ version: 1, id: 'oss', isolated: false }),
+      path.join(paths.profilesDir, 'oss-cli.yaml'),
+      stringifyYaml({ version: 1, id: 'oss-cli', rules: [] }),
       'utf8',
     );
     await writeFile(
-      path.join(ossDir, 'overlays', 'oss-cli', 'overlay.yaml'),
-      stringifyYaml({ version: 1, profile: 'default' }),
+      path.join(paths.projectsDir, 'oss-cli.yaml'),
+      stringifyYaml({ version: 1, name: 'oss-cli', profile: 'oss-cli', targets: ['claude'] }),
       'utf8',
     );
-    await rm(paths.localDir, { recursive: true, force: true });
 
     const placeholder = `\${MY_MISSING_API_KEY}`;
+    await writeFile(
+      paths.configPath,
+      stringifyYaml({ version: 1, rules: ['core/*'], mcp: ['sys-tool'] }),
+      'utf8',
+    );
     await writeFile(
       paths.mcpPath,
       stringifyYaml({
@@ -278,9 +262,9 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
       'utf8',
     );
 
+    await rm(paths.localDir, { recursive: true, force: true });
     const restored = await restoreHub({ home: hubHome, env: {} });
-    expect(restored.hasSystemDir).toBe(true);
-    expect(restored.discoveredHubs.map((h) => h.id)).toEqual(['default', 'oss']);
+    expect(restored.rebuiltBindings).toEqual(['oss-cli']);
     expect(restored.missingEnvVars).toEqual([
       { name: 'MY_MISSING_API_KEY', serverName: 'sys-tool', scope: 'system' },
     ]);
@@ -288,89 +272,10 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
     const machine = await loadMachineConfig(paths.machineConfigPath);
     expect(machine.projects['oss-cli']).toMatchObject({
       path: '',
-      profile: 'default',
+      profile: 'oss-cli',
+      targets: ['claude'],
+      git_exclude: false,
     });
     expect(machine.projects['oss-cli']).not.toHaveProperty('hub');
-  });
-
-  it('detachNamedHub previews on dry-run and cleans target hub state while keeping other hubs intact', async () => {
-    await initLegacyHub({ home: hubHome });
-    const paths = getHubPaths(hubHome);
-    const workDir = path.join(paths.hubsDir, 'work');
-    await mkdir(workDir, { recursive: true });
-    await writeFile(
-      path.join(workDir, 'hub.yaml'),
-      stringifyYaml({ version: 1, id: 'work', isolated: true }),
-      'utf8',
-    );
-
-    const workProj = path.join(tmpRoot, 'acme-order-api');
-    const persProj = path.join(tmpRoot, 'my-tool');
-    await mkdir(workProj, { recursive: true });
-    await mkdir(persProj, { recursive: true });
-
-    await writeFile(
-      paths.machineConfigPath,
-      stringifyYaml({
-        version: 1,
-        global_targets: ['agy', 'qoder'],
-        skill_link_mode: 'junction',
-        projects: {
-          'acme-order-api': {
-            hub: 'work',
-            path: workProj,
-            profile: 'work-web-app',
-            targets: ['agy', 'qoder'],
-            git_exclude: true,
-          },
-          'my-tool': {
-            hub: 'default',
-            path: persProj,
-            profile: 'default',
-            targets: ['agy', 'qoder'],
-            git_exclude: false,
-          },
-        },
-      }),
-      'utf8',
-    );
-
-    await mkdir(path.join(paths.stateDir, 'fingerprints'), { recursive: true });
-    await mkdir(path.join(paths.stateDir, 'manifests'), { recursive: true });
-    await writeFile(
-      path.join(paths.stateDir, 'fingerprints', 'acme-order-api.json'),
-      '{"AGENTS.md":"abc"}\n',
-      'utf8',
-    );
-    await writeFile(
-      path.join(paths.stateDir, 'manifests', 'acme-order-api.json'),
-      '{"files":[]}\n',
-      'utf8',
-    );
-
-    const preview = await detachNamedHub(hubHome, 'work', { dryRun: true });
-    expect(preview.isolated).toBe(true);
-    expect(preview.detachedProjects.map((p) => p.name)).toEqual(['acme-order-api']);
-    expect(preview.remainingProjects).toEqual(['my-tool']);
-    expect(preview.removedFingerprints).toHaveLength(1);
-    expect(preview.removedManifests).toHaveLength(1);
-    expect(preview.agyPluginReminders[0]?.pluginId).toBe(
-      buildAgyProjectPluginId('work', 'acme-order-api'),
-    );
-    expect(await fileExists(path.join(paths.stateDir, 'fingerprints', 'acme-order-api.json'))).toBe(
-      true,
-    );
-
-    const applied = await detachNamedHub(hubHome, 'work', { dryRun: false });
-    expect(applied.machineConfigUpdated).toBe(true);
-    expect(await fileExists(path.join(paths.stateDir, 'fingerprints', 'acme-order-api.json'))).toBe(
-      false,
-    );
-    expect(await fileExists(path.join(paths.stateDir, 'manifests', 'acme-order-api.json'))).toBe(
-      false,
-    );
-
-    const machineAfter = await loadMachineConfig(paths.machineConfigPath);
-    expect(Object.keys(machineAfter.projects)).toEqual(['my-tool']);
   });
 });

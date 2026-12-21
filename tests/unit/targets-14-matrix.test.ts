@@ -120,7 +120,6 @@ describe('14-target builtin matrix & scoped frontmatter transpilation', () => {
     const parsedScoped = parseRuleFrontmatter(rawScoped);
 
     const resolved: ResolvedProjectConfig = {
-      hub: 'default',
       projectName: 'proj',
       projectPath,
       profile: 'default',

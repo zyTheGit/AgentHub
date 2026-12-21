@@ -1,10 +1,9 @@
 export {
   type CleanProjectOptions,
   type CleanReport,
-  cleanGlobalProjections,
   cleanProjectProjections,
-  type GlobalCleanOptions,
-  type GlobalCleanReport,
+  collectProjectCleanContext,
+  type ProjectCleanContext,
 } from './cleaner.js';
 export { cleanLocalProjections, syncLocalProject } from './local-sync.js';
 export {
@@ -31,15 +30,6 @@ export {
   type UpsertGitExcludeResult,
   upsertGitExclude,
 } from './exclude.js';
-export {
-  collectProjectCleanContext,
-  type HubRemovedProjectReport,
-  type HubRemoveTarget,
-  type ProjectCleanContext,
-  type RemoveHubOptions,
-  type RemoveHubResult,
-  removeHub,
-} from './hub-remove.js';
 export {
   type BuildManifestInput,
   buildManifestFromProjection,
@@ -83,6 +73,7 @@ export {
   type SkillLinkResult,
 } from './skill-linker.js';
 export {
+  captureLocalDetachBefore,
   captureProjectDetachBefore,
   getSnapshotsDir,
   listSnapshots,

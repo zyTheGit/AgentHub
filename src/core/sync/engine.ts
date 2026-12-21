@@ -30,7 +30,6 @@ import {
   rollbackCleanupSnapshots,
 } from './stale-cleaner.js';
 import {
-  assertIsolatedWritesInsideProject,
   captureSyncBeforeState,
   collectExcludeEntries,
   collectProjectSkillPlans,
@@ -132,8 +131,7 @@ async function executeSyncProject(
         resolved.targets,
         registry,
         {
-          hub: resolved.hub,
-          isolated: false,
+          hub: 'global',
           projectName: resolved.projectName,
           gitExclude: resolved.gitExclude,
           staleKeysByFile,
@@ -144,12 +142,6 @@ async function executeSyncProject(
   const allProjected: ProjectedFile[] = [];
   const seenFiles = new Set<string>();
   for (const file of [...rulePlan.files, ...mcpPlan.files]) {
-    assertIsolatedWritesInsideProject(
-      file.filePath,
-      resolved.projectPath,
-      false,
-      file.relativePath ?? file.filePath,
-    );
     const key = pathIdentityKey(file.filePath);
     if (!seenFiles.has(key)) {
       seenFiles.add(key);
@@ -163,8 +155,7 @@ async function executeSyncProject(
       seenFiles,
       staleSetsByFile,
       staleKeysByFile,
-      assertInsideProject: (fp, lbl) =>
-        assertIsolatedWritesInsideProject(fp, resolved.projectPath, false, lbl),
+      assertInsideProject: () => {},
     });
   }
 
@@ -190,7 +181,7 @@ async function executeSyncProject(
 
   const skillPlans = globalOnly
     ? []
-    : collectProjectSkillPlans(resolved.projectPath, resolved.targets, registry, false, resolved);
+    : collectProjectSkillPlans(resolved.projectPath, resolved.targets, registry, resolved);
   const plannedSkillLinks = skillPlans.flatMap((plan) =>
     resolved.skills.map((skill) => path.join(plan.dir, skill.name)),
   );

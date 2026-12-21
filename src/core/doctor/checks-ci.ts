@@ -311,7 +311,6 @@ export async function runDoctorCi(
     registry,
     {
       hub: 'repo-local',
-      isolated: false,
       projectName: resolved.projectName,
       gitExclude: false,
     },

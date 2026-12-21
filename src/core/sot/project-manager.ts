@@ -1,4 +1,4 @@
-import { rm, stat, unlink } from 'node:fs/promises';
+import { stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import {
@@ -9,6 +9,7 @@ import {
 } from '../../infra/fsutil.js';
 import {
   DEFAULT_TARGETS,
+  type MachineConfig,
   type ProjectBinding,
   ProjectOverrideSchema,
   type TargetId,
@@ -43,18 +44,12 @@ export interface ProjectListItem {
   readonly pathExists: boolean;
 }
 
-export interface RemoveProjectOptions {
-  readonly purgeOverlay?: boolean;
-}
-
 export interface RemovedProjectInfo {
   readonly name: string;
   readonly binding: ProjectBinding;
   readonly fingerprintRemoved?: boolean;
-  /** `projects/<name>.yaml` 是否存在。 */
+  /** `projects/<name>.yaml` 是否存在（源配置始终保留）。 */
   readonly projectFileExisted?: boolean;
-  /** 是否随 `--purge-overlay` 清理了 `projects/<name>.yaml`。 */
-  readonly projectFilePurged?: boolean;
 }
 
 async function assertDirectoryExists(dirPath: string): Promise<void> {
@@ -251,31 +246,35 @@ export async function listProjects(homeDir: string): Promise<ProjectListItem[]> 
   return items.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** 从 `.local/machine.yaml` 解绑指定项目，清理状态指纹，可选清理 `projects/<name>.yaml` 补丁文件。 */
+/** 按项目逻辑名或目录路径在 machine.yaml 中定位绑定。 */
+export function findProjectBinding(
+  machine: MachineConfig,
+  nameOrPath: string,
+): { readonly name: string; readonly binding: ProjectBinding } | undefined {
+  const byName = machine.projects[nameOrPath];
+  if (byName) {
+    return { name: nameOrPath, binding: byName };
+  }
+  const targetKey = pathIdentityKey(normalizeHubPath(nameOrPath));
+  const matched = Object.entries(machine.projects).filter(
+    ([, binding]) => binding.path && pathIdentityKey(binding.path) === targetKey,
+  );
+  const first = matched.length === 1 ? matched[0] : undefined;
+  return first ? { name: first[0], binding: first[1] } : undefined;
+}
+
+/** 从 `.local/machine.yaml` 解绑指定项目并清理状态指纹（保留 `projects/<name>.yaml` 源配置）。 */
 export async function removeProject(
   homeDir: string,
   name: string,
-  opts: RemoveProjectOptions = {},
 ): Promise<RemovedProjectInfo> {
   const paths = getHubPaths(homeDir);
   const machine = await loadMachineConfig(paths.machineConfigPath);
-  let resolvedName = name;
-  let existing = machine.projects[resolvedName];
-
-  if (!existing) {
-    const targetKey = pathIdentityKey(normalizeHubPath(name));
-    const matched = Object.entries(machine.projects).filter(
-      ([, binding]) => binding.path && pathIdentityKey(binding.path) === targetKey,
-    );
-    if (matched.length === 1 && matched[0]) {
-      resolvedName = matched[0][0];
-      existing = matched[0][1];
-    }
-  }
-
-  if (!existing) {
+  const found = findProjectBinding(machine, name);
+  if (!found) {
     throw new AgentHubError('PROJECT_NOT_FOUND', `项目 "${name}" 未在 machine.yaml 中注册`, 2);
   }
+  const { name: resolvedName, binding: existing } = found;
 
   const remaining = { ...machine.projects };
   delete remaining[resolvedName];
@@ -301,7 +300,6 @@ export async function removeProject(
 
   const projectFile = path.join(paths.projectsDir, `${resolvedName}.yaml`);
   let projectFileExisted = false;
-  let projectFilePurged = false;
   try {
     const s = await stat(projectFile);
     projectFileExisted = s.isFile();
@@ -309,16 +307,10 @@ export async function removeProject(
     // 文件不存在
   }
 
-  if (projectFileExisted && opts.purgeOverlay) {
-    await rm(projectFile, { force: true });
-    projectFilePurged = true;
-  }
-
   return {
     name: resolvedName,
     binding: existing,
     fingerprintRemoved,
     projectFileExisted,
-    projectFilePurged,
   };
 }

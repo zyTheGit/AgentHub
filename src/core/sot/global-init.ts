@@ -102,6 +102,7 @@ const FLAT_README_MD = [
   '- `ahub sync --system` — Sync the global baseline only',
   '- `ahub project add <path>` — Register a project',
   '- `ahub doctor` — Run health, budget, dedup, and security checks',
+  '- `ahub restore` — Rebuild machine-local `.local/machine.yaml` from the flat Global Home config',
   '- `ahub detach <project>` — Detach project projections',
   '',
 ].join('\n');

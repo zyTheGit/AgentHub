@@ -18,8 +18,6 @@ import {
 } from './system-resolver.js';
 
 export {
-  collectProfileRules,
-  hubDirOf,
   type InheritedSystemAudit,
   type ResolvedAgentRef,
   type ResolvedProjectConfig,
@@ -97,8 +95,6 @@ function mergeIgnoreLists(
   }
   return out.length > 0 ? out : undefined;
 }
-
-const MCP_SOURCE_FLAT = 'global' as const;
 
 /**
  * 确定性合成项目级扁平配置（Layer 1 repo-local → Layer 2 profiles/<id>.yaml → Layer 3 projects/<name>.yaml），
@@ -311,7 +307,6 @@ export async function resolveProject(
   return {
     projectName,
     projectPath: binding.path,
-    hub: MCP_SOURCE_FLAT,
     profile: effectiveProfile,
     ...(profileExtends.length > 0 ? { profileExtends: [...profileExtends] } : {}),
     targets: [...targets],

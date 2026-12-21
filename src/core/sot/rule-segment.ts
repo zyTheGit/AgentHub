@@ -1,4 +1,3 @@
-import type { HubId } from '../../schema/index.js';
 import {
   parseRuleFrontmatter,
   type RuleActivation,
@@ -25,17 +24,17 @@ export interface RuleSegment {
   readonly trigger: RuleTriggerMetadata;
 }
 
-/** 解析后的 Skill 引用（指向源目录）。全局底座使用 `'global'` / `'builtin'` 语义标签。 */
+/** 解析后的 Skill 引用（指向源目录）。使用 `'global'` / `'builtin'` / `'repo-local'` 语义标签。 */
 export interface ResolvedSkillRef {
   readonly name: string;
-  readonly sourceHub: HubId | 'global' | 'builtin';
+  readonly sourceHub: 'global' | 'builtin' | 'repo-local';
   readonly sourceDir: string;
 }
 
-/** 解析后的 Agent 角色定义引用。全局底座使用 `'global'` 语义标签。 */
+/** 解析后的 Agent 角色定义引用。使用 `'global'` / `'repo-local'` 语义标签。 */
 export interface ResolvedAgentRef {
   readonly name: string;
-  readonly sourceHub: HubId | 'global';
+  readonly sourceHub: 'global' | 'repo-local';
   readonly sourcePath: string;
   readonly content: string;
 }

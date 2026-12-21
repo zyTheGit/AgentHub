@@ -1,8 +1,6 @@
 import path from 'node:path';
-import { readTextIfExists } from '../../infra/fsutil.js';
 import type {
   BundleSettings,
-  HubId,
   MachineConfig,
   McpServerConfig,
   SkillLinkMode,
@@ -11,17 +9,8 @@ import type {
 } from '../../schema/index.js';
 import { AgentHubError } from '../errors.js';
 import { type AssetPoolRoots, resolveAssetPool, type UnmatchedAssetRef } from './asset-pool.js';
-import { getBuiltinRootDir, getHubPaths, getNamedHubDir, type HubPaths } from './home.js';
-import {
-  assertHubReferenceAllowed,
-  assertPathInsideHubDir,
-  type DiscoveredHub,
-  listMarkdownFiles,
-  loadGlobalConfig,
-  loadMachineConfig,
-  loadMcpRegistry,
-  parseScopedRef,
-} from './loader.js';
+import { getHubPaths, type HubPaths } from './home.js';
+import { loadGlobalConfig, loadMachineConfig } from './loader.js';
 import {
   type ResolvedAgentRef,
   type ResolvedSkillRef,
@@ -66,11 +55,6 @@ export interface InheritedSystemAudit {
 export interface ResolvedProjectConfig {
   readonly projectName: string;
   readonly projectPath: string;
-  /**
-   * 扁平中心库下统一为 `'global'`（用于 AGY Workspace Plugin ID 等稳定命名，不再代表多 Hub 域）；
-   * 单仓自包含模式仍标记为 `'repo-local'`。
-   */
-  readonly hub: HubId;
   readonly profile: string;
   readonly profileExtends?: readonly string[];
   readonly targets: TargetId[];
@@ -94,86 +78,6 @@ export interface ResolvedProjectConfig {
   readonly unmatchedAssets?: readonly UnmatchedAssetRef[];
   readonly settings?: BundleSettings;
   readonly ignore?: string[];
-}
-
-export interface SourcedMcpEntry {
-  readonly config: McpServerConfig;
-  readonly sourceHub: HubId | 'system';
-}
-
-export function hubDirOf(
-  paths: HubPaths,
-  hub: HubId | 'system' | 'global' | 'builtin',
-  hubMap?: ReadonlyMap<HubId, DiscoveredHub>,
-): string {
-  if (hub === 'system' || hub === 'global') {
-    return paths.homeDir;
-  }
-  if (hub === 'builtin') {
-    return getBuiltinRootDir();
-  }
-  return hubMap?.get(hub)?.dir ?? getNamedHubDir(paths, hub);
-}
-
-export async function collectProfileRules(
-  profileDir: string,
-  layer: RuleSegment['layer'],
-  sourceLabel: string,
-  declaredRules: string[] | undefined,
-  ownerHubDir: string,
-): Promise<RuleSegment[]> {
-  const rulesDir = path.join(profileDir, 'rules');
-  const fileNames = declaredRules?.length ? declaredRules : await listMarkdownFiles(rulesDir);
-  const segments: RuleSegment[] = [];
-
-  for (const rawName of fileNames) {
-    const fileName = rawName.endsWith('.md') ? rawName : `${rawName}.md`;
-    const fullPath = path.join(rulesDir, fileName);
-    await assertPathInsideHubDir(fullPath, ownerHubDir, `规则文件 "${fileName}"`);
-    const content = await readTextIfExists(fullPath);
-    if (content !== undefined && content.trim() !== '') {
-      segments.push(toRuleSegment(layer, sourceLabel, fileName, content, fullPath));
-    }
-  }
-  return segments;
-}
-
-export async function resolveMcpRefWithSource(
-  paths: HubPaths,
-  ownerScope: 'system' | HubId,
-  defaultHub: 'system' | HubId,
-  ref: string,
-  hubMap: ReadonlyMap<HubId, DiscoveredHub>,
-): Promise<Record<string, SourcedMcpEntry>> {
-  const parsed = parseScopedRef(ref, defaultHub);
-  assertHubReferenceAllowed(ownerScope, parsed.hub, hubMap, 'MCP', ref);
-
-  const hubDir = hubDirOf(paths, parsed.hub, hubMap);
-  const candidate = parsed.name.endsWith('.yaml')
-    ? path.join(hubDir, parsed.name)
-    : path.join(hubDir, 'mcp', `${parsed.name}.yaml`);
-  await assertPathInsideHubDir(candidate, hubDir, `MCP 配置 "${ref}"`);
-
-  const text = await readTextIfExists(candidate);
-  if (text !== undefined) {
-    const registry = await loadMcpRegistry(candidate);
-    const out: Record<string, SourcedMcpEntry> = {};
-    for (const [serverName, config] of Object.entries(registry.servers)) {
-      out[serverName] = { config, sourceHub: parsed.hub };
-    }
-    return out;
-  }
-
-  if (parsed.hub !== 'system' && !parsed.name.endsWith('.yaml')) {
-    const hubPoolPath = path.join(hubDir, 'mcp', `${parsed.hub}.yaml`);
-    const pool = await loadMcpRegistry(hubPoolPath);
-    const matched = pool.servers[parsed.name];
-    if (matched) {
-      return { [parsed.name]: { config: matched, sourceHub: parsed.hub } };
-    }
-  }
-
-  return {};
 }
 
 export function stableMcpSignature(cfg: McpServerConfig): string {

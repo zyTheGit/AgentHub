@@ -5,7 +5,6 @@ import { readTextIfExists, stripBom } from '../../infra/fsutil.js';
 import type { ProjectBinding } from '../../schema/index.js';
 import { extractManagedBlock, sha256 } from '../markers.js';
 import { type HubPaths } from '../sot/home.js';
-import { discoverHubs } from '../sot/loader.js';
 import { resolveProject } from '../sot/resolver.js';
 import { isPlainObject } from '../sync/clean-helpers.js';
 import {
@@ -32,13 +31,8 @@ async function discoverSyncedSkillManifests(
   paths: HubPaths,
 ): Promise<Array<{ skillName: string; manifestPath: string }>> {
   const results: Array<{ skillName: string; manifestPath: string }> = [];
-  const hubMap = await discoverHubs(paths);
-  const rootDirs = [paths.homeDir, ...Array.from(hubMap.values()).map((h) => h.dir)];
-  for (const hubDir of rootDirs) {
-    const skillsDir = path.join(hubDir, 'skills');
-    if (!(await isDir(skillsDir))) {
-      continue;
-    }
+  const skillsDir = paths.skillsDir;
+  if (await isDir(skillsDir)) {
     const entries = await readdir(skillsDir, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
       if (!entry.isDirectory()) {

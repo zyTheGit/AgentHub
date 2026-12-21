@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { readdir, unlink } from 'node:fs/promises';
+import { unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -8,7 +8,6 @@ import {
   readTextIfExists,
   writeTextAtomic,
 } from '../../infra/fsutil.js';
-import { type HubId, HubIdSchema } from '../../schema/index.js';
 import { getConfigRoot } from '../env.js';
 
 /** 扁平中心库（Global Home）根目录、统一资产池与本机状态路径集合。 */
@@ -24,10 +23,6 @@ export interface HubPaths {
   readonly localDir: string;
   readonly machineConfigPath: string;
   readonly stateDir: string;
-  /** @deprecated 旧版多 Hub 布局路径，仅过渡期兼容（#12 移除）。 */
-  readonly systemDir: string;
-  /** @deprecated 旧版命名配置库布局路径，仅过渡期兼容（#12 移除）。 */
-  readonly hubsDir: string;
 }
 
 interface BootstrapConfig {
@@ -176,29 +171,5 @@ export function getHubPaths(homeDir: string): HubPaths {
     localDir,
     machineConfigPath: normalizeHubPath(path.join(localDir, 'machine.yaml')),
     stateDir: normalizeHubPath(path.join(localDir, 'state')),
-    systemDir: normalizeHubPath(path.join(resolved, 'system')),
-    hubsDir: normalizeHubPath(path.join(resolved, 'hubs')),
   };
-}
-
-/** @deprecated 旧版命名配置库路径解析，仅过渡期兼容（#12 移除）。 */
-export function getNamedHubDir(paths: HubPaths, hubId: HubId): string {
-  return normalizeHubPath(path.join(paths.hubsDir, hubId));
-}
-
-/** @deprecated 旧版命名配置库发现，仅过渡期兼容（#12 移除）。 */
-export async function discoverHubIds(paths: HubPaths): Promise<HubId[]> {
-  const ids = new Set<HubId>();
-  try {
-    const entries = await readdir(paths.hubsDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.isDirectory() && HubIdSchema.safeParse(entry.name).success) {
-        ids.add(entry.name);
-      }
-    }
-  } catch {
-    // hubs/ 目录尚未创建时跳过
-  }
-
-  return Array.from(ids).sort((a, b) => a.localeCompare(b));
 }

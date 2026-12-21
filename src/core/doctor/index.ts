@@ -81,7 +81,7 @@ export interface RunDoctorOptions {
  * 6. 重复注入检测（AGENTS.md 内联 / rules/ 常驻双写 / 跨层同源 Skill）
  * 7. 跨层与手写文档 3-gram 相似度重复提示词检测
  * 8. 上下文体积（22KB/24KB）与系统+项目合并估算 Token（8K/15K）预算门禁
- * 9. 域隔离与安全合规审计（GLOBAL_ISOLATED_LEAK / PROJECT_STALE_MCP_KEY / SKILL_SECRET_FILE 等）
+ * 9. 安全合规审计（SKILL_SECRET_FILE / HUB_TERM_AUDIT / PROJECT_STALE_MCP_KEY 等）
  * 10. 外部文档同步清单（.sync-manifest.json）源文档变更检测
  */
 export async function runDoctor(

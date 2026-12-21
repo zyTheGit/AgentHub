@@ -21,10 +21,8 @@ export {
 } from './global-init.js';
 export {
   BUILTIN_HUB_ID,
-  discoverHubIds,
   getBuiltinRootDir,
   getHubPaths,
-  getNamedHubDir,
   type HubPaths,
   normalizeHubPath,
   removeBootstrapHomeIfMatches,
@@ -32,48 +30,21 @@ export {
   saveBootstrapHome,
 } from './home.js';
 export {
-  type AgyPluginCleanupReminder,
-  collectMissingMcpEnvVars,
-  type DetachedHubProject,
-  type DetachHubOptions,
-  type DetachHubResult,
-  detachNamedHub,
-  type HubInitResult,
-  type HubRestoreResult,
-  type InitHubOptions,
   type InitRepoLocalOptions,
-  initHub,
-  initLegacyHub,
   initRepoLocal,
-  type MissingMcpEnvVar,
   type RepoLocalInitResult,
-  type RestoreHubOptions,
-  restoreHub,
 } from './hub-init.js';
 export {
-  assertHubReferenceAllowed,
   assertPathInsideHubDir,
-  type DiscoveredHub,
-  discoverHubs,
   type LoadedGlobalConfig,
-  type LoadedProfileNode,
-  type LoadedSystemConfig,
   listMarkdownFiles,
   loadCustomTargets,
   loadFlatProfile,
   loadGlobalConfig,
-  loadHubManifest,
-  loadHubManifestOrDefault,
   loadMachineConfig,
   loadMcpRegistry,
-  loadOverlayConfig,
-  loadOverlayMarkdown,
-  loadProfileConfig,
   loadProjectOverride,
-  loadSystemConfig,
   loadYamlWithSchema,
-  parseScopedRef,
-  resolveProfileChain,
 } from './loader.js';
 export {
   getRepoLocalPaths,
@@ -86,14 +57,13 @@ export {
   type AddProjectOptions,
   type AddProjectResult,
   addProject,
+  findProjectBinding,
   listProjects,
   type ProjectListItem,
   type RemovedProjectInfo,
   removeProject,
 } from './project-manager.js';
 export {
-  collectProfileRules,
-  hubDirOf,
   type InheritedSystemAudit,
   type ResolvedAgentRef,
   type ResolvedProjectConfig,
@@ -102,3 +72,10 @@ export {
   resolveProject,
   resolveSystem,
 } from './resolver.js';
+export {
+  collectMissingMcpEnvVars,
+  type HubRestoreResult,
+  type MissingMcpEnvVar,
+  restoreHub,
+  type RestoreHubOptions,
+} from './restore.js';

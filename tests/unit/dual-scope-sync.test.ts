@@ -538,7 +538,7 @@ describe('flat dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI
     expect(postDoctor.summary.errors).toBe(0);
     expect(postDoctor.summary.passed).toBe(true);
 
-    // 5. `ahub hub restore` rebuilds .local/machine.yaml from projects/*.yaml, syncs system scope & lists missing env vars
+    // 5. top-level `ahub restore` rebuilds .local/machine.yaml from projects/*.yaml, auto-syncs system scope & lists missing env vars
     await rm(paths.localDir, { recursive: true, force: true });
     const envPlaceholder = `\${CLI_RESTORE_TOKEN}`;
     await writeFile(
@@ -548,10 +548,10 @@ describe('flat dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI
       }),
       'utf8',
     );
-    const restoreOut = await runCli(['node', 'ahub', '--home', hubHome, 'hub', 'restore']);
-    expect(restoreOut.logs.some((l) => l.includes('已发现配置库'))).toBe(true);
-    expect(restoreOut.logs.some((l) => l.includes('[System] 系统级配置已自动同步'))).toBe(true);
+    const restoreOut = await runCli(['node', 'ahub', '--home', hubHome, 'restore']);
+    expect(restoreOut.logs.some((l) => l.includes('Global Home 还原成功'))).toBe(true);
     expect(restoreOut.logs.some((l) => l.includes('已注册项目数: 2'))).toBe(true);
+    expect(restoreOut.logs.some((l) => l.includes('[System] 系统级配置已自动同步'))).toBe(true);
     expect(restoreOut.warns.some((l) => l.includes('CLI_RESTORE_TOKEN'))).toBe(true);
   });
 
