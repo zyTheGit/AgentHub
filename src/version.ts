@@ -18,7 +18,7 @@ function resolveVersion(): string {
   } catch {
     // 忽略读取异常，回退默认版本
   }
-  return '1.2.0';
+  return '1.2.1';
 }
 
 export const VERSION = resolveVersion();
