@@ -26,7 +26,7 @@ AgentHub v1.0 确立唯一核心护城河——**基于精确 Manifest 追踪的
 0.2.x 实验阶段处于无外部用户的个人探索期，积累了三项结构性包袱，v1.0 直接推倒重整：
 1. **砍掉偏离主定位的重型子系统**：移除离线会话日志采集/提纯子系统（`learn`，约 2,000 行）、与 `doctor` 重叠的预检器（`advise` + `stack-detector`，约 1,700 行）、独立配置模板命令（`template`）及旧版残留猜测清理器（`--prune-legacy`）。
 2. **补齐单仓自包含与 CI 闭环**：打破过去强依赖本机外置注册表的限制，新增项目内 `.agenthub/` 自包含模式与 `ahub doctor --ci` 门禁。
-3. **统一配置协议与中立工程术语**：消除 `system/` vs `personal/global/` 双路径回退与 `skills` vs `extra_skills` 字段分裂；全仓清除非中立场景词汇，统一为通用的命名配置库与隔离作用域模型。
+3. **统一配置协议与扁平化中心库**：消除 `system/` vs `hubs/<id>/` 多层嵌套与 `skills` vs `extra_skills` 字段分裂；全仓清除非中立场景词汇，采用统一资产池与单文件编排的扁平中心库模型。
 
 ---
 
@@ -41,10 +41,10 @@ AgentHub v1.0 确立唯一核心护城河——**基于精确 Manifest 追踪的
    - 对不直接读取 `AGENTS.md` 的客户端（如 `claude`），仅在 `CLAUDE.md` 中以托管块维护 `@AGENTS.md` 薄壳引用，保留其块外手写内容；
    - 客户端模块化 `rules/` 目录仅用于存放带 `globs` / `manual` 等触发条件的局部规则（Scoped Rules）。
 3. **双模同构正交（Repo-local + Global Home）**：
-   - 单项目 `.agenthub/config.yaml`、本机全局 `system/config.yaml`、技术栈 `profile.yaml` 与单仓 `overlay.yaml` **完全共享同一套资产声明结构（`BundleSpec`）**；
-   - 系统级（System Scope）与项目级（Project Scope）严格正交（`System ∩ Project = ∅`），自动差集去重。
+   - 单项目 `.agenthub/config.yaml`、中心库全局 `config.yaml`、技术栈 `profiles/<name>.yaml` 与单仓 `projects/<name>.yaml` **完全共享同一套资产声明结构（`BundleSpec`）**；
+   - 全局层（`config.yaml`，投影到用户主目录）与项目层（项目目录投影）严格正交（`Global ∩ Project = ∅`），自动差集去重。
 4. **全仓术语中立化（Domain-Neutral Vocabulary）**：
-   - 源码、CLI 提示、测试夹具与文档统一采用纯粹中立的工程概念：**系统通用层（`system`）**、**命名配置库（`hubs/<id>`，如 `personal`、`work`、`oss`）**、**受控隔离域（`isolated: true`）**。
+   - 源码、CLI 提示、测试夹具与文档统一采用纯粹中立的工程概念：**全局底座（`config.yaml`）**、**统一资产池（`rules/`、`skills/`、`agents/`、`mcp.yaml`）**、**技术栈模板（`profiles/`）**、**单项目覆盖（`projects/`）**。
 
 ### 2.2 0.2.x → v1.0 裁剪与收敛对照表
 
@@ -54,8 +54,8 @@ AgentHub v1.0 确立唯一核心护城河——**基于精确 Manifest 追踪的
 | `ahub advise` + `stack-detector` | **彻底移除** | 移除启发式技术栈猜测；保留「3-gram 跨层提示词重复检测」并入 `ahub doctor`。 |
 | `ahub template` 全子命令 | **彻底移除** | 同构 `BundleSpec` 大幅简化配置结构，由 `ahub init` 直接生成最小配置文件。 |
 | `ahub sync --prune-legacy` | **彻底移除** | 移除历史路径猜测清理，一切回收动作严格基于精确 Manifest 执行。 |
-| `remove` / `hub remove` / `hub detach` | **三合一收敛** | 统一为单一命令 `ahub detach [<project>] [--hub <id>] [--local] [--dry-run]`。 |
-| 固定双库枚举 + `personal/global` 回退 | **重构泛化** | 全局底座唯一收口于 `<home>/system/`；子库统一收纳于 `<home>/hubs/<id>/`，通过 `isolated: boolean` 控制隔离级别。 |
+| `remove` / `hub remove` / `hub detach` | **统一收敛** | 统一为单一命令 `ahub detach [<project>] [--local] [--dry-run]`。 |
+| 多层嵌套 `hubs/<id>` + `system/` 分离 | **扁平重构** | 取消 `hubs/` 与 `isolated` 多库体系，所有规则/技能/Agent/MCP 统一收口至 `<AGENT_HUB_HOME>` 根目录资产池，Profile 与单项目配置降维为单文件。 |
 
 ---
 
@@ -68,13 +68,15 @@ AgentHub v1.0 确立唯一核心护城河——**基于精确 Manifest 追踪的
 ```yaml
 # BundleSpec 核心字段（全层级同构）
 rules:
-  - "00-core-habits.md"          # 相对当前配置包 rules/ 目录的规则文件
+  - "core/*"                     # 相对资产池 rules/ 目录的路径或通配符（支持按子目录分类）
+  - "ts/strict.md"
 skills:
-  - "code-review"                # 技能目录名（跨库引用可写 <hub-id>:<skill-name>）
+  - "code-review"                # 统一技能池 skills/ 下的技能目录名（支持通配符 * 或 builtin:<name>）
+  - "builtin:agent-hub-workflow"
 agents:
-  - "arch-reviewer.md"           # Subagent 定义文件
+  - "arch-reviewer.md"           # Subagent 定义文件（支持相对路径与通配符）
 mcp:
-  - "postgres-dev"               # 引用 mcp.yaml 中注册的 Server 名称
+  - "postgres-dev"               # 引用 mcp.yaml 中注册的 Server 名称（支持通配符 *）
 settings:
   permissions:
     allow:
@@ -132,40 +134,21 @@ ignore:
 
 ### 3.3 模式二：本机跨项目中心库模式（Global Home）
 
-面向跨多项目复用技术栈基线、管理全局通用习惯及多工作区物理隔离。默认路径为 `~/.config/agent-hub`（支持 `~/.config/agent-hub/bootstrap.json`、`AGENT_HUB_HOME` 环境变量或 `-H <dir>` 重定向）：
+面向跨多项目复用技术栈基线与管理全局通用习惯，采用**单库扁平结构**：统一资产池置于根目录，Profile 与单项目微调均为单文件编排。默认路径为 `~/.config/agent-hub`（支持 `~/.config/agent-hub/bootstrap.json`、`AGENT_HUB_HOME` 环境变量或 `-H <dir>` 重定向）：
 
 ```text
 <AGENT_HUB_HOME>/
-├── system/                      # 【唯一全局通用底座 Layer 0】跨全机任意目录生效
-│   ├── config.yaml              # version: 1, BundleSpec（严禁引用 isolated 子库资产）
-│   ├── rules/
-│   │   └── 00-core-habits.md
-│   ├── skills/                  # 全局通用技能（或引用非隔离库技能如 personal:daily-report）
-│   └── mcp.yaml                 # 全局无状态通用 MCP
-│
-├── hubs/                        # 【命名配置库集合】按作用域分库管理，目录名即默认 Hub ID
-│   ├── personal/
-│   │   ├── hub.yaml             # version: 1, id: personal, isolated: false
-│   │   ├── profiles/
-│   │   │   └── ts-cli/
-│   │   │       ├── profile.yaml # version: 1, extends?: [...], BundleSpec
-│   │   │       └── rules/
-│   │   ├── skills/
-│   │   ├── agents/
-│   │   ├── mcp/
-│   │   └── overlays/
-│   │       └── my-app/
-│   │           ├── overlay.yaml # version: 1, profile: ts-cli, targets?, git_exclude?, BundleSpec
-│   │           └── rules/
-│   │
-│   └── work/                    # 【受控隔离子库示例】
-│       ├── hub.yaml             # version: 1, id: work, isolated: true, forbidden_terms: [...]
-│       ├── profiles/
-│       ├── skills/
-│       ├── agents/
-│       ├── mcp/
-│       └── overlays/
-│
+├── config.yaml                  # 【全局通用底座】version: 1, BundleSpec（仅投影至用户主目录）
+├── rules/                       # 【统一规则池】支持按子目录分类（如 rules/core/、rules/ts/）
+│   └── core/
+│       └── 00-core-habits.md
+├── skills/                      # 【统一技能池】<skill-name>/SKILL.md
+├── agents/                      # 【统一 Subagent 池】*.md
+├── mcp.yaml                     # 【统一 MCP 注册表】集中定义全部 MCP Server（仅允许 ${ENV_VAR}）
+├── profiles/                    # 【技术栈模板】单文件编排，无需嵌套目录
+│   └── ts-cli.yaml              # version: 1, extends?: [...], BundleSpec
+├── projects/                    # 【单项目覆盖】单文件编排（替代旧版 overlays/<proj>/ 目录）
+│   └── my-app.yaml              # version: 1, profile?, targets?, git_exclude?, inline_rules?, BundleSpec
 ├── custom-targets.yaml          # 【可选】仅用于派生内置客户端变体（extends + home_root）
 └── .local/                      # 【本机私有运行态，严禁入 Git】
     ├── machine.yaml             # version: 1，全局启用客户端与本机项目路径注册表
@@ -184,10 +167,8 @@ global_targets:
   - claude
   - codex
 skill_link_mode: junction        # junction（Windows 免管理员软链 / Unix symlink）| copy
-external_hubs: {}                # 可选：挂载不在 <home>/hubs/ 下的外部独立 Git 库路径
 projects:
   my-service:
-    hub: work
     path: "D:/projects/my-service"
     profile: backend-java
     targets: [agy, qoder, claude]
@@ -200,10 +181,10 @@ projects:
 ### 3.4 多层合成优先级与正交差集规则
 
 当同一项目同时存在本机 Global Home 与项目内 `.agenthub/` 时，合成顺序确定性定义为：
-1. **`Layer 0: System Scope (<home>/system/)`** → 仅投影至用户主目录各客户端全局配置，**绝不重复内联进项目文件**；
+1. **`Layer 0: Global Scope (<home>/config.yaml)`** → 仅投影至用户主目录各客户端全局配置，**绝不重复内联进项目文件**；
 2. **`Layer 1: Repo-local (.agenthub/config.yaml)`** → 项目随仓共享的团队公共基线；
-3. **`Layer 2: Hub Profile (<hub>/profiles/<id>, 支持 extends 链)`** → 本机绑定的跨项目技术栈规范（自动剔除已在 Layer 0 挂载的同名资产）；
-4. **`Layer 3: Project Overlay (<hub>/overlays/<project>)`** → 本机针对该项目的私有增量覆盖（若 `git_exclude: true`，本机私有增量 MCP/Skills 路由至 `.local` 配置槽位并写入 `.git/info/exclude`）。
+3. **`Layer 2: Profile (<home>/profiles/<id>.yaml, 支持 extends 链)`** → 本机绑定的跨项目技术栈规范（自动剔除已在 Layer 0 挂载的同名资产）；
+4. **`Layer 3: Project Override (<home>/projects/<project>.yaml)`** → 本机针对该项目的私有增量覆盖（支持 `inline_rules` 内联少量备注；若 `git_exclude: true`，本机私有增量 MCP/Skills 路由至 `.local` 配置槽位并写入 `.git/info/exclude`）。
 
 ### 3.5 标准 Skill 资产规范
 
@@ -242,15 +223,15 @@ export interface ManagedJsonSetRecord {
 
 | 命令与别名 | 参数规格 | 行为定义 |
 | :--- | :--- | :--- |
-| **`ahub init`** | `[dir] [--global] [--targets <list>] [-f, --force]` | • 默认在目标项目创建 `.agenthub/config.yaml` 与示例规则；<br>• `--global`：在 `<AGENT_HUB_HOME>` 初始化 `system/`、`hubs/default/` 与 `.local/machine.yaml` 骨架。 |
-| **`ahub adopt`**<br>（别名：`import`） | `[dir] [--from <auto\|agents\|ruler\|rulesync>] [--hub <id>] [-y, --yes]` | • **竞品迁移**：识别 `.ruler/` 或 `.rulesync/`，一键转换规则、MCP 与权限至 `.agenthub/`；<br>• **存量手写半收编**：解析现有 `AGENTS.md` / `CLAUDE.md` / `.cursor/rules/*.mdc` / `.mcp.json` / `.claude/settings.json`，交互式勾选需纳入托管的段落与键，将原文件就地转为「块外手写保留 + `<!-- BEGIN AGENTHUB -->` 托管块」（`-y` 全量自动收编）。执行前自动创建快照。 |
-| **`ahub sync`**<br>（别名：`s`） | `[project] [--system] [--projects-only] [--local] [--diff] [--dry-run] [-f, --force]` | • 在存在 `.agenthub/` 的目录且未传项目名时，优先同步当前项目；在 Global Home 模式下默认先同步 `system` 再批量同步全部注册项目；<br>• `--diff`：内存计算并打印彩色 Unified Diff 后退出（零写盘）；<br>• 实际落盘前自动写入事务快照。 |
+| **`ahub init`** | `[dir] [--global] [--targets <list>] [-f, --force]` | • 默认在目标项目创建 `.agenthub/config.yaml` 与示例规则；<br>• `--global`：在 `<AGENT_HUB_HOME>` 初始化扁平中心库骨架（`config.yaml`、`rules/`、`skills/`、`agents/`、`mcp.yaml`、`profiles/`、`projects/` 与 `.local/machine.yaml`）。 |
+| **`ahub adopt`**<br>（别名：`import`） | `[dir] [--from <auto\|agents\|ruler\|rulesync>] [-y, --yes]` | • **竞品迁移**：识别 `.ruler/` 或 `.rulesync/`，一键转换规则、MCP 与权限至 `.agenthub/`；<br>• **存量手写半收编**：解析现有 `AGENTS.md` / `CLAUDE.md` / `.cursor/rules/*.mdc` / `.mcp.json` / `.claude/settings.json`，交互式勾选需纳入托管的段落与键，将原文件就地转为「块外手写保留 + `<!-- BEGIN AGENTHUB -->` 托管块」（`-y` 全量自动收编）。执行前自动创建快照。 |
+| **`ahub sync`**<br>（别名：`s`） | `[project] [--system] [--projects-only] [--local] [--diff] [--dry-run] [-f, --force]` | • 在存在 `.agenthub/` 的目录且未传项目名时，优先同步当前项目；在 Global Home 模式下默认先同步全局 `config.yaml` 再批量同步全部注册项目；<br>• `--diff`：内存计算并打印彩色 Unified Diff 后退出（零写盘）；<br>• 实际落盘前自动写入事务快照。 |
 | **`ahub diff`** | `[project] [--system]` | 等同 `ahub sync --diff` 的语义化快捷入口，直观展示托管块内行变更与 JSON 托管键/权限增删预览。 |
 | **`ahub revert`** | `[tx-id] [--list] [-f, --force]` | • `--list`：列出最近 10 笔本地同步/收编/解绑事务快照（时间、操作类型、涉及文件数）；<br>• 默认字节级原子恢复最近一笔事务（新建的文件/软链精确移除，修改的文件恢复改前原文，同步还原上一版 Manifest）。 |
-| **`ahub detach`** | `[project] [--hub <id>] [--local] [--dry-run]` | • 传 `<project>` 或 `--local`：按 Manifest 剥离指定项目的全部托管块（块外手写若非空则保留文件，纯空壳文件自动清理）、托管 JSON 键/集合与技能软链，并从 `machine.yaml` 解绑；<br>• 传 `--hub <id>`：批量剥离该命名库下全部关联项目的投影，若该库为 `isolated: true` 则额外执行跨库与系统层零残留安全复检。 |
-| **`ahub doctor`**<br>（别名：`d`） | `[project] [--ci] [--json]` | 执行全量健康与安全门禁（含任何 `error` 级问题时返回非零退出码）：<br>1. 托管块与托管 JSON 键/集合 SHA-256 漂移及手工篡改冲突检测；<br>2. 跨层与跨文件 **3-gram 相似度重复提示词检测**；<br>3. 常驻上下文体积（22KB 预警 / 24KB 错误）与估算 Token（8K / 15K）预算门禁；<br>4. 规则中引用的 `npm run <script>` 真实性校验与失效软链检查；<br>5. **受控隔离域审计（Isolation Gate）**：阻断 `isolated: true` 子库资产流入 `system/`、阻断跨隔离库引用、阻断 `forbidden_terms` 命中与明文密钥文件；<br>6. `--ci` 模式：零本机 `<AGENT_HUB_HOME>` 依赖，直接校验当前仓库 `.agenthub/` 与工作区文件一致性。 |
+| **`ahub detach`** | `[project] [--local] [--dry-run]` | 按 Manifest 剥离指定项目（或 `--local` 当前目录）的全部托管块（块外手写若非空则保留文件，纯空壳文件自动清理）、托管 JSON 键/集合与技能软链，并从 `machine.yaml` 解绑。 |
+| **`ahub doctor`**<br>（别名：`d`） | `[project] [--ci] [--json]` | 执行全量健康与安全门禁（含任何 `error` 级问题时返回非零退出码）：<br>1. 托管块与托管 JSON 键/集合 SHA-256 漂移及手工篡改冲突检测；<br>2. 跨层与跨文件 **3-gram 相似度重复提示词检测**；<br>3. 常驻上下文体积（22KB 预警 / 24KB 错误）与估算 Token（8K / 15K）预算门禁；<br>4. 规则中引用的 `npm run <script>` 真实性校验、通配符匹配空结果与失效软链检查；<br>5. **安全审计**：阻断明文密钥文件、未脱敏内网 IP 与凭据硬编码；<br>6. `--ci` 模式：零本机 `<AGENT_HUB_HOME>` 依赖，直接校验当前仓库 `.agenthub/` 与工作区文件一致性。 |
 
-> 辅助管理子命令保留精简的 `ahub hub {list, restore}` 与 `ahub project {list, add}`（`project add` 添加绑定后自动触发首次同步）。
+> 辅助管理子命令保留精简的 `ahub restore`（从中心库配置重建 `.local/machine.yaml`）与 `ahub project {list, add}`（`project add` 添加绑定后自动触发首次同步）。
 
 ### FR-3：14 大主流客户端一等公民矩阵与条件规则转译
 
@@ -308,17 +289,14 @@ jobs:
 
 ---
 
-## 5. 本机存量中心库升迁 v1.0 指南
+## 5. 扁平中心库迁入指南
 
-针对 0.2.x 阶段的本机 `<AGENT_HUB_HOME>` 目录，按以下 5 步直接重构为 v1.0 标准结构：
+针对旧版嵌套式 `<AGENT_HUB_HOME>`（含 `system/` 与 `hubs/<id>/`）目录，按以下 4 步收敛为扁平中心库结构：
 
-1. **合并唯一全局层 `system/`**：将原 `personal/global/` 下的规则、技能引用与 `mcp.yaml` 合并收口至 `<AGENT_HUB_HOME>/system/config.yaml` 与 `system/mcp.yaml`，移除原 `personal/global/` 目录。
-2. **收纳子库至 `hubs/<id>/` 并中立化命名**：
-   - 将原平铺的子库移入 `<AGENT_HUB_HOME>/hubs/personal/`（`isolated: false`）与 `<AGENT_HUB_HOME>/hubs/work/`（`isolated: true`）；
-   - 将各 `profile.yaml` 与 `overlay.yaml` 统一为同构 `BundleSpec` 字段（原 `extra_skills` / `extra_mcp` 直接统一为 `skills` / `mcp`）。
-3. **重写 `.local/machine.yaml`**：替代旧版 `machine.local.yaml`。
-4. **清理废弃状态**：移除空的 `custom-targets.yaml`，以及 `.local/` 下原 `learn` 子系统遗留的 `pending/`、`state/harvested/`、`distilled-files.json`、`harvest-cursors.json`。
-5. **自举示范（Dogfooding）**：将 `AgentHub` 仓库自身迁入项目内 `.agenthub/config.yaml` 模式并启用 `.github/workflows/agenthub-check.yml`。
+1. **合并统一资产池**：将原 `system/` 与 `hubs/*/` 下的 `rules/`、`skills/`、`agents/` 按子目录分类迁入 `<AGENT_HUB_HOME>/rules/`、`skills/`、`agents/`，MCP 服务合并至根目录 `mcp.yaml`。
+2. **提升全局入口 `config.yaml`**：将原 `system/config.yaml` 移至 `<AGENT_HUB_HOME>/config.yaml`（可使用通配符如 `rules: ["core/*"]`）。
+3. **扁平化 Profile 与 Project 配置**：将 `profiles/<id>/profile.yaml` 转为单文件 `profiles/<id>.yaml`，将 `overlays/<proj>/overlay.yaml` 转为单文件 `projects/<proj>.yaml`。
+4. **更新 `.local/machine.yaml`**：移除 `external_hubs` 与项目条目中的 `hub` 字段。
 
 ---
 
@@ -327,7 +305,7 @@ jobs:
 1. **工程质量与体积红线**：TypeScript 严格模式（零 `any` 逃逸）、Zod v4 Schema 强校验、Biome 零警告、单源码文件严格 **≤ 500 行**（`npm run lint:size` 硬门禁）。
 2. **跨平台与编码一致性**：所有文件读写显式指定 `UTF-8`（无 BOM）+ `LF` 换行归一化；路径唯一性比对在 Windows 下大小写不敏感；Windows 默认采用免管理员权限的 Directory Junction 分发 Skills（对存在 Go `IsDir` 限制的客户端如 `agy` 自动启用受 Manifest 校验的 `copy` 模式）。
 3. **幂等性与性能**：连续执行两次 `ahub sync` 产生零磁盘写入、零快照新增（100% 幂等）；10+ 纳管仓库批量同步耗时 ≤ 3 秒。
-4. **安全与隔离红线（Fail-Closed）**：严禁将 `process.env` 中的真实密钥明文展开落盘；`isolated: true` 子库的任何规则、技能、Subagent 与 MCP 一旦出现在 `system/` 或跨库绑定中，`ahub sync` 与 `ahub doctor` 必须立即报错阻断。
+4. **安全与正交红线（Fail-Closed）**：严禁将 `process.env` 中的真实密钥明文展开落盘；全局层（`config.yaml`）资产仅投影至用户主目录，绝不重复写入项目 `AGENTS.md`。
 
 ---
 
@@ -336,5 +314,5 @@ jobs:
 - [ ] **非破坏合并全栈验收**：在包含手写项目介绍的 `AGENTS.md`、包含自定义 `env` 与手写 `permissions.allow` 的 `.claude/settings.json`、包含私有 Server 的 `.mcp.json` 以及含原有规则的 `.cursorignore` 中，依次执行 `ahub sync` → 修改托管配置再 `ahub sync` → `ahub detach --local`，验证所有非托管手写内容 **100% 完好无损**。
 - [ ] **单仓与 CI 闭环验收**：在无 `<AGENT_HUB_HOME>` 的纯净隔离目录中，执行 `ahub init` → `ahub sync` → `ahub doctor --ci`（退出码 `0`）；手动篡改 `AGENTS.md` 托管块内任意字符后再次执行 `ahub doctor --ci`，准确拦截并返回非零退出码。
 - [ ] **收编与快照回滚验收**：对含手写内容的 `AGENTS.md` 及 `.rulesync/` 目录执行 `ahub adopt -y` 完成就地托管化，再执行 `ahub revert`，验证所有受影响文件字节级还原至操作前状态。
-- [ ] **作用域隔离验收**：配置 `hubs/work/hub.yaml` 为 `isolated: true`，尝试在 `system/config.yaml` 引用 `work` 技能或跨库挂载时被 `sync` 与 `doctor` 硬阻断；执行 `ahub detach --hub work` 后全机零残留。
+- [ ] **全局正交与通配符解析验收**：在 `config.yaml` 与 `profiles/*.yaml` 中使用通配符（如 `rules: ["core/*"]`）引用子目录规则，验证全局规则仅写入用户主目录、项目级自动去重，且 `projects/<name>.yaml` 的 `inline_rules` 与 `git_exclude: true` 正常生效。
 - [ ] **术语洁净度与门禁验收**：全仓 `src/`、`tests/`、`README.md` 与 `docs/` 不含禁用组织/人事场景敏感词；仓库根补齐 MIT `LICENSE`；`npm run typecheck && npm run lint && npm test && npm run build` 全部通过。
