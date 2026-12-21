@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { stringify as stringifyYaml } from 'yaml';
 import { buildCli } from '../../src/cli.js';
 import { EXIT_CODES } from '../../src/core/errors.js';
-import { initHub } from '../../src/core/sot/index.js';
+import { getHubPaths } from '../../src/core/sot/home.js';
+import { initGlobalHome } from '../../src/core/sot/index.js';
 import {
   getManifestPath,
   listSnapshots,
@@ -51,7 +52,7 @@ describe('diff renderer & transactional snapshot/revert', () => {
     process.env.AGENT_HUB_HOME = homeDir;
     process.env.AGENT_HUB_CONFIG_ROOT = path.join(tmpRoot, 'config-root');
 
-    await initHub({ home: homeDir });
+    await initGlobalHome({ home: homeDir });
 
     // 配置 machine.yaml：纳管 my-project，启用 claude + cursor + codex
     const machinePath = path.join(homeDir, '.local', 'machine.yaml');
@@ -63,7 +64,6 @@ describe('diff renderer & transactional snapshot/revert', () => {
         skill_link_mode: 'copy',
         projects: {
           'my-project': {
-            hub: 'default',
             path: projectDir,
             profile: 'default',
             targets: ['claude', 'cursor', 'codex'],
@@ -74,32 +74,30 @@ describe('diff renderer & transactional snapshot/revert', () => {
       'utf8',
     );
 
-    // 配置 default hub 的规则、条件规则、Skill 与 MCP
-    const hubDir = path.join(homeDir, 'hubs', 'default');
-    const profileDir = path.join(hubDir, 'profiles', 'default');
-    await fs.mkdir(path.join(profileDir, 'rules'), { recursive: true });
-    await fs.mkdir(path.join(hubDir, 'skills', 'demo-skill'), { recursive: true });
-    await fs.mkdir(path.join(hubDir, 'mcp'), { recursive: true });
+    // 配置扁平全局底座与统一资产池：规则、条件规则、Skill 与 MCP
+    const paths = getHubPaths(homeDir);
+    await fs.mkdir(paths.rulesDir, { recursive: true });
+    await fs.mkdir(path.join(paths.skillsDir, 'demo-skill'), { recursive: true });
+    await fs.mkdir(paths.profilesDir, { recursive: true });
 
     await fs.writeFile(
-      path.join(profileDir, 'rules', 'base.md'),
+      path.join(paths.rulesDir, 'base.md'),
       '---\nactivation: always\n---\n# Base Rule\nAlways use strict types.\n',
       'utf8',
     );
     await fs.writeFile(
-      path.join(profileDir, 'rules', 'ts-only.md'),
+      path.join(paths.rulesDir, 'ts-only.md'),
       '---\nactivation: scoped\nglobs:\n  - "**/*.ts"\ndescription: TS rules\n---\nPrefer const.\n',
       'utf8',
     );
     await fs.writeFile(
-      path.join(hubDir, 'skills', 'demo-skill', 'SKILL.md'),
+      path.join(paths.skillsDir, 'demo-skill', 'SKILL.md'),
       '---\nname: demo-skill\ndescription: demo\n---\n# Demo Skill\n',
       'utf8',
     );
     await fs.writeFile(
-      path.join(hubDir, 'mcp', 'servers.yaml'),
+      paths.mcpPath,
       stringifyYaml({
-        version: 1,
         servers: {
           context7: {
             command: 'npx',
@@ -110,13 +108,13 @@ describe('diff renderer & transactional snapshot/revert', () => {
       'utf8',
     );
     await fs.writeFile(
-      path.join(profileDir, 'profile.yaml'),
+      path.join(paths.profilesDir, 'default.yaml'),
       stringifyYaml({
         version: 1,
         id: 'default',
-        rules: ['base', 'ts-only'],
+        rules: ['base.md', 'ts-only.md'],
         skills: ['demo-skill'],
-        mcp: ['servers'],
+        mcp: ['context7'],
       }),
       'utf8',
     );
@@ -150,7 +148,9 @@ describe('diff renderer & transactional snapshot/revert', () => {
     expect(report.diffs).toBeDefined();
     expect((report.diffs ?? []).length).toBeGreaterThanOrEqual(3);
 
-    const agentsDiff = report.diffs?.find((d) => path.resolve(d.filePath) === path.resolve(agentsPath));
+    const agentsDiff = report.diffs?.find(
+      (d) => path.resolve(d.filePath) === path.resolve(agentsPath),
+    );
     expect(agentsDiff).toBeDefined();
     expect(agentsDiff?.status).toBe('modified');
     expect(agentsDiff?.unifiedDiff).toContain('---');
@@ -158,13 +158,16 @@ describe('diff renderer & transactional snapshot/revert', () => {
     expect(agentsDiff?.unifiedDiff).toContain('@@');
     expect(agentsDiff?.unifiedDiff).toContain('+<!-- BEGIN AGENTHUB -->');
 
-    const mcpDiff = report.diffs?.find((d) => path.resolve(d.filePath) === path.resolve(mcpJsonPath));
+    const mcpDiff = report.diffs?.find(
+      (d) => path.resolve(d.filePath) === path.resolve(mcpJsonPath),
+    );
     expect(mcpDiff).toBeDefined();
     expect(mcpDiff?.status).toBe('modified');
     expect(mcpDiff?.unifiedDiff).toContain('+    "context7"');
 
     const codexDiff = report.diffs?.find(
-      (d) => path.resolve(d.filePath) === path.resolve(path.join(projectDir, '.codex', 'config.toml')),
+      (d) =>
+        path.resolve(d.filePath) === path.resolve(path.join(projectDir, '.codex', 'config.toml')),
     );
     expect(codexDiff).toBeDefined();
     expect(codexDiff?.status).toBe('added');
@@ -210,7 +213,9 @@ describe('diff renderer & transactional snapshot/revert', () => {
 
     expect(await exists(path.join(projectDir, '.mcp.json'))).toBe(true);
     expect(await exists(path.join(projectDir, '.cursor', 'rules', '01-ts-only.mdc'))).toBe(true);
-    expect(await exists(path.join(projectDir, '.claude', 'skills', 'demo-skill', 'SKILL.md'))).toBe(true);
+    expect(await exists(path.join(projectDir, '.claude', 'skills', 'demo-skill', 'SKILL.md'))).toBe(
+      true,
+    );
     expect(await loadManifest(getManifestPath(homeDir, 'project', 'my-project'))).toBeDefined();
 
     const reverted = await revertSnapshot(homeDir);
@@ -233,7 +238,9 @@ describe('diff renderer & transactional snapshot/revert', () => {
     await syncProject(homeDir, 'my-project', { userHomeDir });
     const mcpBeforeDetach = await fs.readFile(path.join(projectDir, '.mcp.json'));
     const machineBeforeDetach = await fs.readFile(path.join(homeDir, '.local', 'machine.yaml'));
-    const manifestBeforeDetach = await fs.readFile(getManifestPath(homeDir, 'project', 'my-project'));
+    const manifestBeforeDetach = await fs.readFile(
+      getManifestPath(homeDir, 'project', 'my-project'),
+    );
 
     const cli = buildCli();
     await cli.parseAsync(['node', 'ahub', '-H', homeDir, 'detach', 'my-project']);
@@ -282,7 +289,7 @@ describe('diff renderer & transactional snapshot/revert', () => {
   });
 
   it('retains a rolling window of the 10 most recent snapshots and prunes older ones', async () => {
-    const baseRulePath = path.join(homeDir, 'hubs', 'default', 'profiles', 'default', 'rules', 'base.md');
+    const baseRulePath = path.join(homeDir, 'rules', 'base.md');
 
     for (let i = 1; i <= 12; i += 1) {
       await fs.writeFile(
@@ -302,9 +309,14 @@ describe('diff renderer & transactional snapshot/revert', () => {
   });
 
   it('system sync also records snapshots and supports diff + revert', async () => {
-    const systemRulePath = path.join(homeDir, 'system', 'rules', 'sys.md');
+    const systemRulePath = path.join(homeDir, 'rules', 'core', 'sys.md');
     await fs.mkdir(path.dirname(systemRulePath), { recursive: true });
     await fs.writeFile(systemRulePath, '---\nactivation: always\n---\n# System Rule\n', 'utf8');
+    await fs.writeFile(
+      path.join(homeDir, 'config.yaml'),
+      stringifyYaml({ version: 1, rules: ['core/*'] }),
+      'utf8',
+    );
 
     const diffReport = await syncSystem(homeDir, { diff: true, userHomeDir });
     expect(diffReport.dryRun).toBe(true);

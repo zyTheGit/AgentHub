@@ -6,8 +6,9 @@ import { stringify as stringifyYaml } from 'yaml';
 import { buildCli } from '../../src/cli.js';
 import { runDoctorCi } from '../../src/core/doctor/index.js';
 import {
+  getHubPaths,
   getRepoLocalPaths,
-  initHub,
+  initGlobalHome,
   resolveProject,
   resolveRepoLocalProject,
 } from '../../src/core/sot/index.js';
@@ -138,7 +139,10 @@ describe('Repo-local .agenthub/ mode, 4-layer composition & ahub doctor --ci', (
     // 1. 手工篡改 AGENTS.md 托管块内部
     const agentsPath = path.join(projectDir, 'AGENTS.md');
     const originalAgents = await readFile(agentsPath, 'utf8');
-    const tampered = originalAgents.replace('<!-- END AGENTHUB -->', 'tampered-line\n<!-- END AGENTHUB -->');
+    const tampered = originalAgents.replace(
+      '<!-- END AGENTHUB -->',
+      'tampered-line\n<!-- END AGENTHUB -->',
+    );
     await writeFile(agentsPath, tampered, 'utf8');
 
     const prevCwd = process.cwd();
@@ -175,6 +179,101 @@ describe('Repo-local .agenthub/ mode, 4-layer composition & ahub doctor --ci', (
     expect(codes).toContain('CI_BROKEN_NPM_SCRIPT');
     expect(codes).toContain('CI_SECRET_FILE');
     expect(codes).toContain('CI_CONTEXT_BYTE_LIMIT_EXCEEDED');
+  });
+
+  it('runs a meaningful light audit when the repo has no .agenthub/ config', async () => {
+    // 无 .agenthub/ 的单仓：不报 CI_CONFIG_INVALID，而是执行通用门禁审计
+    await writeFile(
+      path.join(projectDir, 'package.json'),
+      JSON.stringify({ name: 'unmanaged-demo', scripts: { test: 'vitest', build: 'tsc' } }),
+      'utf8',
+    );
+    await writeFile(
+      path.join(projectDir, 'AGENTS.md'),
+      '# Unmanaged Repo\n\nBefore commit, run `npm run nonexistent-script`.\n',
+      'utf8',
+    );
+    await writeFile(path.join(projectDir, '.env'), 'TOKEN=plaintext-secret\n', 'utf8');
+
+    const report = await runDoctorCi(projectDir);
+    const codes = report.issues.map((i) => i.code);
+    expect(codes).not.toContain('CI_CONFIG_INVALID');
+    expect(codes).toContain('CI_REPO_LOCAL_CONFIG_ABSENT');
+    expect(codes).toContain('CI_BROKEN_NPM_SCRIPT');
+    expect(codes).toContain('CI_SECRET_FILE');
+    expect(report.summary.passed).toBe(false);
+
+    // 清理问题后应通过（仅保留 info）
+    await rm(path.join(projectDir, '.env'));
+    await writeFile(
+      path.join(projectDir, 'AGENTS.md'),
+      '# Unmanaged Repo\n\nBefore commit, run `npm run test`.\n',
+      'utf8',
+    );
+    const clean = await runDoctorCi(projectDir);
+    expect(clean.summary.passed).toBe(true);
+    expect(clean.issues.every((i) => i.level === 'info')).toBe(true);
+  });
+
+  it('does not treat pnpm built-in subcommands as undefined npm scripts but still flags real broken scripts', async () => {
+    await writeFile(
+      path.join(projectDir, 'package.json'),
+      JSON.stringify({ name: 'unmanaged-demo', scripts: { test: 'vitest', build: 'tsc' } }),
+      'utf8',
+    );
+    await writeFile(
+      path.join(projectDir, 'AGENTS.md'),
+      [
+        '# Unmanaged Repo',
+        '',
+        'Install with `pnpm install`, add tooling with `pnpm add -D foo`,',
+        'run ad-hoc commands with `pnpm exec tsc` or `pnpm dlx some-tool`.',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const builtinsOnly = await runDoctorCi(projectDir);
+    expect(builtinsOnly.issues.map((i) => i.code)).not.toContain('CI_BROKEN_NPM_SCRIPT');
+
+    await writeFile(
+      path.join(projectDir, 'AGENTS.md'),
+      '# Unmanaged Repo\n\nBefore commit, run `npm run missing-script`.\n',
+      'utf8',
+    );
+    const broken = await runDoctorCi(projectDir);
+    expect(broken.issues.map((i) => i.code)).toContain('CI_BROKEN_NPM_SCRIPT');
+  });
+
+  it('warns on zero-match asset declarations in repo-local doctor --ci', async () => {
+    await runCli(['node', 'ahub', 'init', projectDir, '--targets', 'codex']);
+    const localPaths = getRepoLocalPaths(projectDir);
+    await writeFile(
+      path.join(localPaths.rulesDir, '00-project.md'),
+      '# Project Rule\nKeep it minimal.\n',
+      'utf8',
+    );
+    await writeFile(
+      localPaths.configPath,
+      stringifyYaml({
+        version: 1,
+        targets: ['codex'],
+        rules: ['00-project.md', 'missing/*', 'typo-rule.md'],
+        skills: ['ghost-skill'],
+      }),
+      'utf8',
+    );
+    await syncLocalProject(projectDir);
+
+    const report = await runDoctorCi(projectDir);
+    const unmatched = report.issues.filter((i) => i.code === 'ASSET_REF_NO_MATCH');
+    expect(unmatched.length).toBeGreaterThan(0);
+    expect(unmatched.every((i) => i.level === 'warn')).toBe(true);
+    const messages = unmatched.map((i) => i.message).join('\n');
+    expect(messages).toContain('missing/*');
+    expect(messages).toContain('typo-rule.md');
+    expect(messages).toContain('ghost-skill');
+    expect(messages).not.toContain('00-project.md');
   });
 
   it('detaches local projections via ahub detach --local while keeping handwritten content intact', async () => {
@@ -214,27 +313,28 @@ describe('Repo-local .agenthub/ mode, 4-layer composition & ahub doctor --ci', (
     await mkdir(fakeUserHome, { recursive: true });
     vi.spyOn(os, 'homedir').mockReturnValue(fakeUserHome);
 
-    await initHub({ home: homeDir, targets: ['claude', 'codex'] });
+    await initGlobalHome({ home: homeDir, targets: ['claude', 'codex'] });
 
-    // Layer 0 (System): 添加一个 system skill 与 system MCP
-    await mkdir(path.join(homeDir, 'system', 'skills', 'sys-skill'), { recursive: true });
+    // Layer 0 (Global): 扁平静态资产池新增全局 skill 与全局 MCP
+    await mkdir(path.join(homeDir, 'skills', 'sys-skill'), { recursive: true });
     await writeFile(
-      path.join(homeDir, 'system', 'skills', 'sys-skill', 'SKILL.md'),
-      '---\nname: sys-skill\ndescription: system skill\n---\n',
+      path.join(homeDir, 'skills', 'sys-skill', 'SKILL.md'),
+      '---\nname: sys-skill\ndescription: global skill\n---\n',
       'utf8',
     );
+    const globalPaths = getHubPaths(homeDir);
     await writeFile(
-      path.join(homeDir, 'system', 'config.yaml'),
+      globalPaths.configPath,
       stringifyYaml({
         version: 1,
-        rules: ['00-core-habits.md'],
+        rules: ['core/*'],
         skills: ['sys-skill'],
-        mcp: ['mcp.yaml'],
+        mcp: ['sharedMcp'],
       }),
       'utf8',
     );
     await writeFile(
-      path.join(homeDir, 'system', 'mcp.yaml'),
+      globalPaths.mcpPath,
       stringifyYaml({
         servers: {
           sharedMcp: { command: 'npx', args: ['-y', 'shared-mcp'] },
@@ -271,17 +371,14 @@ describe('Repo-local .agenthub/ mode, 4-layer composition & ahub doctor --ci', (
       'utf8',
     );
 
-    // Layer 2 (Hub Profile) + Layer 3 (Overlay with git_exclude: true)
-    const hubDir = path.join(homeDir, 'hubs', 'default');
-    const profileDir = path.join(hubDir, 'profiles', 'ts-cli');
-    await mkdir(path.join(profileDir, 'rules'), { recursive: true });
+    // Layer 2 (单文件 Profile) + Layer 3 (单文件项目补丁 with git_exclude: true)
     await writeFile(
-      path.join(profileDir, 'rules', '10-ts.md'),
+      path.join(globalPaths.rulesDir, '10-ts.md'),
       '# TS Profile Rule\nUse strict TypeScript.\n',
       'utf8',
     );
     await writeFile(
-      path.join(profileDir, 'profile.yaml'),
+      path.join(globalPaths.profilesDir, 'ts-cli.yaml'),
       stringifyYaml({
         version: 1,
         id: 'ts-cli',
@@ -289,18 +386,16 @@ describe('Repo-local .agenthub/ mode, 4-layer composition & ahub doctor --ci', (
       }),
       'utf8',
     );
-
-    const overlayDir = path.join(hubDir, 'overlays', 'my-repo');
-    await mkdir(path.join(overlayDir, 'rules'), { recursive: true });
     await writeFile(
-      path.join(overlayDir, 'rules', '20-local-only.md'),
+      path.join(globalPaths.rulesDir, '20-local-only.md'),
       '# Overlay Rule\nMachine-local preference.\n',
       'utf8',
     );
     await writeFile(
-      path.join(overlayDir, 'overlay.yaml'),
+      path.join(globalPaths.projectsDir, 'my-repo.yaml'),
       stringifyYaml({
         version: 1,
+        name: 'my-repo',
         profile: 'ts-cli',
         git_exclude: true,
         rules: ['20-local-only.md'],
@@ -318,11 +413,10 @@ describe('Repo-local .agenthub/ mode, 4-layer composition & ahub doctor --ci', (
         skill_link_mode: 'junction',
         projects: {
           'my-repo': {
-            hub: 'default',
             path: projectDir,
             profile: 'ts-cli',
             targets: ['claude', 'codex'],
-            git_exclude: true,
+            git_exclude: false,
           },
         },
       }),
@@ -331,11 +425,7 @@ describe('Repo-local .agenthub/ mode, 4-layer composition & ahub doctor --ci', (
 
     const resolved = await resolveProject(homeDir, 'my-repo');
     // Layer 0 不内联进项目规则，Layer 1 -> Layer 2 -> Layer 3 顺序合成
-    expect(resolved.ruleSegments.map((s) => s.layer)).toEqual([
-      'repo-local',
-      'profile',
-      'overlay',
-    ]);
+    expect(resolved.ruleSegments.map((s) => s.layer)).toEqual(['repo-local', 'profile', 'overlay']);
     expect(resolved.gitExclude).toBe(true);
     expect(Object.keys(resolved.mcpServers)).toEqual(['repoMcp']);
 

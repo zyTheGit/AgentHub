@@ -1,9 +1,28 @@
 export {
+  type AssetKind,
+  type AssetPoolDeclaration,
+  type AssetPoolOptions,
+  type AssetPoolResolution,
+  type AssetPoolRoots,
+  globToRegExp,
+  resolveAssetPool,
+  type UnmatchedAssetRef,
+} from './asset-pool.js';
+export {
+  type FlatProfileNode,
+  type LoadedProjectOverride,
+  loadProjectOverrideIfExists,
+  resolveFlatProfileChain,
+} from './flat-config.js';
+export {
+  type GlobalInitOptions,
+  type GlobalInitResult,
+  initGlobalHome,
+} from './global-init.js';
+export {
   BUILTIN_HUB_ID,
-  discoverHubIds,
   getBuiltinRootDir,
   getHubPaths,
-  getNamedHubDir,
   type HubPaths,
   normalizeHubPath,
   removeBootstrapHomeIfMatches,
@@ -11,43 +30,21 @@ export {
   saveBootstrapHome,
 } from './home.js';
 export {
-  type AgyPluginCleanupReminder,
-  collectMissingMcpEnvVars,
-  type DetachedHubProject,
-  type DetachHubOptions,
-  type DetachHubResult,
-  detachNamedHub,
-  type HubInitResult,
-  type HubRestoreResult,
-  type InitHubOptions,
   type InitRepoLocalOptions,
-  initHub,
   initRepoLocal,
-  type MissingMcpEnvVar,
   type RepoLocalInitResult,
-  type RestoreHubOptions,
-  restoreHub,
-} from './hub-init.js';
+} from './repo-local-init.js';
 export {
-  assertHubReferenceAllowed,
   assertPathInsideHubDir,
-  type DiscoveredHub,
-  discoverHubs,
-  type LoadedProfileNode,
-  type LoadedSystemConfig,
+  type LoadedGlobalConfig,
   listMarkdownFiles,
   loadCustomTargets,
-  loadHubManifest,
-  loadHubManifestOrDefault,
+  loadFlatProfile,
+  loadGlobalConfig,
   loadMachineConfig,
   loadMcpRegistry,
-  loadOverlayConfig,
-  loadOverlayMarkdown,
-  loadProfileConfig,
-  loadSystemConfig,
+  loadProjectOverride,
   loadYamlWithSchema,
-  parseScopedRef,
-  resolveProfileChain,
 } from './loader.js';
 export {
   getRepoLocalPaths,
@@ -60,20 +57,25 @@ export {
   type AddProjectOptions,
   type AddProjectResult,
   addProject,
+  findProjectBinding,
   listProjects,
   type ProjectListItem,
   type RemovedProjectInfo,
   removeProject,
 } from './project-manager.js';
 export {
-  collectProfileRules,
-  hubDirOf,
   type InheritedSystemAudit,
   type ResolvedAgentRef,
   type ResolvedProjectConfig,
-  type ResolvedSkillRef,
   type ResolvedSystemConfig,
   type RuleSegment,
   resolveProject,
   resolveSystem,
 } from './resolver.js';
+export {
+  collectMissingMcpEnvVars,
+  type HubRestoreResult,
+  type MissingMcpEnvVar,
+  restoreHub,
+  type RestoreHubOptions,
+} from './restore.js';

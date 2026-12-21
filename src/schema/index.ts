@@ -3,12 +3,12 @@ export {
   BundleSettingsSchema,
   type BundleSpec,
   BundleSpecSchema,
+  type GlobalConfig,
+  GlobalConfigSchema,
   type HubId,
   HubIdSchema,
   type SettingsPermissions,
   SettingsPermissionsSchema,
-  type SystemConfig,
-  SystemConfigSchema,
 } from './bundle.js';
 export {
   type CustomTargetDefinition,
@@ -18,7 +18,6 @@ export {
   type CustomTargetsRegistry,
   CustomTargetsRegistrySchema,
 } from './custom-targets.js';
-export { type HubManifest, HubManifestSchema } from './hub.js';
 export {
   DEFAULT_TARGETS,
   type MachineConfig,
@@ -40,6 +39,9 @@ export {
   type McpTransport,
   McpTransportSchema,
 } from './mcp.js';
-export { type OverlayConfig, OverlaySchema } from './overlay.js';
 export { type ProfileConfig, ProfileSchema } from './profile.js';
 export { type RepoConfig, RepoConfigSchema } from './project-config.js';
+export {
+  type ProjectOverrideConfig,
+  ProjectOverrideSchema,
+} from './project-override.js';

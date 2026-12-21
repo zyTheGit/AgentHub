@@ -4,7 +4,7 @@ import { pathIdentityKey, readTextIfExists } from '../../infra/fsutil.js';
 import type { MachineConfig, ProjectBinding } from '../../schema/index.js';
 import { extractManagedBlock, sha256 } from '../markers.js';
 import type { HubPaths } from '../sot/home.js';
-import { discoverHubs, loadCustomTargets, loadMachineConfig } from '../sot/loader.js';
+import { loadCustomTargets, loadMachineConfig } from '../sot/loader.js';
 import { resolveProject, resolveSystem } from '../sot/resolver.js';
 import { createTargetRegistry, planProjectProjections } from '../sync/index.js';
 import { isDir, readJsonObj } from './checks-budget.js';
@@ -65,12 +65,12 @@ export async function checkHubAndProjects(
     return { issues };
   }
 
-  if (!(await isDir(paths.systemDir))) {
+  if ((await readTextIfExists(paths.configPath)) === undefined) {
     issues.push({
       level: 'warn',
-      code: 'SYSTEM_DIR_NOT_FOUND',
-      message: `System 全局底座目录不存在: ${paths.systemDir}`,
-      hint: '请运行 "ahub init --global" 或 "ahub hub restore" 恢复',
+      code: 'GLOBAL_CONFIG_NOT_FOUND',
+      message: `全局底座配置文件不存在: ${paths.configPath}`,
+      hint: '请运行 "ahub init --global" 初始化扁平 Global Home',
     });
   }
 
@@ -83,24 +83,9 @@ export async function checkHubAndProjects(
       level: 'error',
       code: 'MACHINE_CONFIG_INVALID',
       message: `machine.yaml 缺失或格式错误: ${msg}`,
-      hint: '请检查 .local/machine.yaml 或运行 "ahub hub restore"',
+      hint: '请检查 .local/machine.yaml 或运行 "ahub restore"',
     });
     return { issues };
-  }
-
-  const hubMap = await discoverHubs(paths, machine.external_hubs);
-  const missingHubs = new Set<string>();
-  for (const [name, binding] of Object.entries(machine.projects)) {
-    if (!hubMap.has(binding.hub) && !missingHubs.has(binding.hub)) {
-      missingHubs.add(binding.hub);
-      issues.push({
-        level: 'error',
-        code: 'HUB_NOT_FOUND',
-        project: name,
-        message: `项目 "${name}" 绑定的配置库 "${binding.hub}" 目录缺失`,
-        hint: `请恢复配置库 "${binding.hub}"，或运行 "ahub detach --hub ${binding.hub}" 解绑`,
-      });
-    }
   }
 
   if (projectFilter && !machine.projects[projectFilter]) {

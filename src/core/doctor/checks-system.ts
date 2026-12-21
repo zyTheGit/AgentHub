@@ -49,6 +49,17 @@ function lookupFingerprint(fps: Record<string, string>, filePath: string): strin
   return fps[filePath] ?? fps[normalizeHubPath(filePath)] ?? fps[path.resolve(filePath)];
 }
 
+function extractSourceMarkerLine(text: string): string | undefined {
+  const lines = text.split(/\r?\n/, 25);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^<!--\s*Source:\s*.+\s*-->$/.test(trimmed)) {
+      return trimmed;
+    }
+  }
+  return undefined;
+}
+
 function extractSourceRuleName(text: string): string | undefined {
   const lines = text.split(/\r?\n/, 25);
   for (const line of lines) {
@@ -190,7 +201,7 @@ async function verifySystemSkillDir(
         hint:
           skill.sourceHub === 'builtin'
             ? '检查 builtin:<name> 技能名称是否正确（随 CLI 发布的内置技能位于包内 skills/ 目录）'
-            : '检查 system/skills/ 目录或修正 system/config.yaml',
+            : '检查 skills/ 目录或修正 config.yaml',
       });
       continue;
     }
@@ -268,7 +279,7 @@ export async function checkSystemProjection(
       level: 'error',
       code: 'SYSTEM_RESOLVE_FAILED',
       message: `系统级配置解析失败: ${err instanceof Error ? err.message : String(err)}`,
-      hint: '检查 system/config.yaml 与 mcp.yaml 配置及域隔离合规性',
+      hint: '检查 config.yaml 与根目录 mcp.yaml 配置及资产池引用合法性',
     });
     return issues;
   }
@@ -277,8 +288,8 @@ export async function checkSystemProjection(
     issues.push({
       level: 'info',
       code: 'SYSTEM_CONFIG_MISSING',
-      message: '未找到 system/config.yaml（当前以兼容模式仅加载 system/rules/*.md）',
-      hint: '建议创建 system/config.yaml 显式声明系统级 rules 与 skills',
+      message: '未找到全局底座 config.yaml（当前以兼容模式加载 rules/**/*.md）',
+      hint: '建议创建 config.yaml 显式声明全局 rules 与 skills',
     });
   }
 
@@ -314,7 +325,7 @@ export async function checkSystemProjection(
             level: 'warn',
             code: 'AGY_LEGACY_GEMINI_MD_CONFLICT',
             message: `检测到非空遗留文件 ${normalizeHubPath(legacyPath)}，可能与 ${desc.id} 系统级插件规则产生叠加冲突`,
-            hint: '建议将有效规则迁入 system/rules/ 后清理该遗留文件',
+            hint: '建议将有效规则迁入 rules/ 后清理该遗留文件',
           });
         }
       }
@@ -377,8 +388,10 @@ export async function checkDuplicateInjection(
     }
 
     const descriptors = registry.resolveMany(resolved.targets);
-    const scopedRuleNames = new Set(
-      resolved.ruleSegments.filter((s) => s.activation === 'scoped').map((s) => s.name),
+    const scopedSegments = resolved.ruleSegments.filter((s) => s.activation === 'scoped');
+    const scopedRuleNames = new Set(scopedSegments.map((s) => s.name));
+    const scopedRuleMarkers = new Set(
+      scopedSegments.map((s) => `<!-- Source: ${s.layer}:${s.source}/${s.name} -->`),
     );
     const checkedRuleDirs = new Set<string>();
     const checkedSkillDirs = new Set<string>();
@@ -403,8 +416,13 @@ export async function checkDuplicateInjection(
             if (!text) {
               continue;
             }
+            const markerLine = extractSourceMarkerLine(text);
             const sourceRuleName = extractSourceRuleName(text);
-            if (sourceRuleName && !scopedRuleNames.has(sourceRuleName)) {
+            const matchesScopedRule =
+              markerLine !== undefined &&
+              (scopedRuleMarkers.has(markerLine) ||
+                (sourceRuleName !== undefined && scopedRuleNames.has(sourceRuleName)));
+            if (markerLine !== undefined && !matchesScopedRule) {
               issues.push({
                 level: 'warn',
                 code: 'DUPLICATE_ALWAYS_ON_RULES',

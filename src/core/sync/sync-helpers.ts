@@ -301,26 +301,6 @@ export async function captureSyncBeforeState(
   await recorder.captureManifestBefore(params.manifestPath);
 }
 
-export function assertIsolatedWritesInsideProject(
-  candidatePath: string,
-  projectPath: string,
-  isolated: boolean,
-  label: string,
-): void {
-  if (!isolated) {
-    return;
-  }
-  const rootKey = pathIdentityKey(projectPath).replace(/\/+$/, '');
-  const candKey = pathIdentityKey(candidatePath).replace(/\/+$/, '');
-  if (candKey !== rootKey && !candKey.startsWith(`${rootKey}/`)) {
-    throw new AgentHubError(
-      'ISOLATION_VIOLATION',
-      `域隔离阻断：受控隔离项目禁止向项目目录外写入 ${label} (${candidatePath} 不在 ${projectPath} 内)`,
-      EXIT_CODES.ERROR,
-    );
-  }
-}
-
 export interface ProjectSkillDirectoryPlan {
   readonly dir: string;
   readonly mode: SkillLinkMode;
@@ -342,7 +322,6 @@ export function collectProjectSkillPlans(
   projectPath: string,
   targets: readonly TargetId[],
   registry: TargetRegistry,
-  isolated: boolean,
   resolved: ResolvedProjectConfig,
 ): ProjectSkillDirectoryPlan[] {
   const plans: ProjectSkillDirectoryPlan[] = [];
@@ -352,12 +331,6 @@ export function collectProjectSkillPlans(
       continue;
     }
     const absDir = path.join(projectPath, desc.project.skillsDir);
-    assertIsolatedWritesInsideProject(
-      absDir,
-      projectPath,
-      isolated,
-      `Skills 目录 (${desc.project.skillsDir})`,
-    );
     const key = pathIdentityKey(absDir);
     const mode = resolveTargetSkillLinkMode(desc, resolved);
     const existing = planByDir.get(key);

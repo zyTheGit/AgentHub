@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stringify as stringifyYaml } from 'yaml';
 import { buildCli } from '../../src/cli.js';
 import { runDoctor } from '../../src/core/doctor/index.js';
-import { getHubPaths, initHub, loadMachineConfig } from '../../src/core/sot/index.js';
+import { getHubPaths, initGlobalHome, loadMachineConfig } from '../../src/core/sot/index.js';
 import {
   buildAgyProjectPluginId,
   SKILL_MANIFEST_FILE,
@@ -42,29 +42,7 @@ async function runCli(argv: string[]): Promise<{ logs: string[]; warns: string[]
   }
 }
 
-async function seedHubs(hubHome: string) {
-  const paths = getHubPaths(hubHome);
-  const personalDir = path.join(paths.hubsDir, 'personal');
-  const workDir = path.join(paths.hubsDir, 'work');
-  await mkdir(path.join(personalDir, 'profiles', 'personal-dev', 'rules'), { recursive: true });
-  await mkdir(path.join(workDir, 'profiles'), { recursive: true });
-  await mkdir(path.join(workDir, 'skills'), { recursive: true });
-  await mkdir(path.join(workDir, 'agents'), { recursive: true });
-  await mkdir(path.join(workDir, 'mcp'), { recursive: true });
-  await writeFile(
-    path.join(personalDir, 'hub.yaml'),
-    stringifyYaml({ version: 1, id: 'personal', isolated: false }),
-    'utf8',
-  );
-  await writeFile(
-    path.join(workDir, 'hub.yaml'),
-    stringifyYaml({ version: 1, id: 'work', isolated: true }),
-    'utf8',
-  );
-  return { paths, personalDir, workDir };
-}
-
-describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flows', () => {
+describe('flat dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flows', () => {
   let tmpRoot: string;
   let hubHome: string;
   let fakeUserHome: string;
@@ -81,7 +59,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
     process.env.AGENT_HUB_CONFIG_ROOT = path.join(fakeUserHome, '.config', 'agent-hub');
     delete process.env.AGENT_HUB_HOME;
     vi.spyOn(os, 'homedir').mockReturnValue(fakeUserHome);
-    await initHub({ home: hubHome });
+    await initGlobalHome({ home: hubHome });
   });
 
   afterEach(async () => {
@@ -100,80 +78,34 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
   });
 
   it('enforces Always-On single slot, scoped rules, AGY Workspace Plugin MCP (env strip + variables + no global leak), and Qoder local/shared MCP dedup', async () => {
-    const { paths, personalDir, workDir } = await seedHubs(hubHome);
+    const paths = getHubPaths(hubHome);
     const workProj = path.join(tmpRoot, 'acme-order-api');
     const persProj = path.join(tmpRoot, 'my-personal-app');
     await mkdir(path.join(workProj, '.git', 'info'), { recursive: true });
     await mkdir(path.join(persProj, '.git', 'info'), { recursive: true });
 
-    const sysSkillDir = path.join(personalDir, 'skills', 'code-review');
+    const sysSkillDir = path.join(paths.skillsDir, 'code-review');
     await mkdir(sysSkillDir, { recursive: true });
     await writeFile(
       path.join(sysSkillDir, 'SKILL.md'),
       '---\nname: code-review\ndescription: review code\n---\n# review\n',
       'utf8',
     );
+    await mkdir(path.join(paths.rulesDir, 'core'), { recursive: true });
     await writeFile(
-      path.join(paths.systemDir, 'config.yaml'),
+      path.join(paths.rulesDir, 'core', '00-core-habits.md'),
+      '# Core Habits\nAlways run verification gates.\n',
+      'utf8',
+    );
+    await writeFile(
+      paths.configPath,
       stringifyYaml({
         version: 1,
-        rules: ['00-core-habits.md'],
-        skills: ['personal:code-review'],
+        rules: ['core/*'],
+        skills: ['code-review'],
         agents: [],
+        mcp: ['global-util'],
       }),
-      'utf8',
-    );
-    await writeFile(
-      path.join(paths.systemDir, 'mcp.yaml'),
-      stringifyYaml({
-        servers: {
-          'global-util': { command: 'npx', args: ['-y', 'global-util'], enabled: true },
-        },
-      }),
-      'utf8',
-    );
-    await writeFile(
-      path.join(hubHome, 'custom-targets.yaml'),
-      stringifyYaml({
-        targets: {
-          'qoder-cn': { extends: 'qoder', home_root: '~/.qoder-cn', description: 'Qoder CN' },
-        },
-      }),
-      'utf8',
-    );
-
-    const workProfDir = path.join(workDir, 'profiles', 'work-api');
-    await mkdir(path.join(workProfDir, 'rules'), { recursive: true });
-    await writeFile(
-      path.join(workProfDir, 'profile.yaml'),
-      stringifyYaml({
-        version: 1,
-        id: 'work-api',
-        rules: ['10-always.md', '20-sql.md'],
-        skills: ['personal:code-review'],
-        agents: ['agy-ready', 'qoder-only'],
-        mcp: ['postgres-acme-order'],
-      }),
-      'utf8',
-    );
-    await writeFile(
-      path.join(workProfDir, 'rules', '10-always.md'),
-      '# Always Backend Rule\n',
-      'utf8',
-    );
-    await writeFile(
-      path.join(workProfDir, 'rules', '20-sql.md'),
-      '---\nactivation: scoped\nglobs:\n  - "**/*.sql"\n---\n# SQL Rule\n',
-      'utf8',
-    );
-    await writeFile(
-      path.join(workDir, 'agents', 'agy-ready.md'),
-      '---\nsubagent: true\nmainAgent: false\n---\n# AGY Subagent\n',
-      'utf8',
-    );
-    await writeFile(
-      path.join(workDir, 'agents', 'qoder-only.md'),
-      '# Plain Qoder Agent without subagent frontmatter\n',
       'utf8',
     );
 
@@ -181,9 +113,10 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
     const hostPlaceholder = `\${ACME_ORDER_DB_HOST}`;
     const tokenPlaceholder = `\${API_BEARER_TOKEN}`;
     await writeFile(
-      path.join(workDir, 'mcp', 'postgres-acme-order.yaml'),
+      paths.mcpPath,
       stringifyYaml({
         servers: {
+          'global-util': { command: 'npx', args: ['-y', 'global-util'], enabled: true },
           'postgres-acme-order': {
             transport: 'stdio',
             command: 'node',
@@ -208,29 +141,82 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
             url: 'https://legacy.example.com/sse',
             enabled: true,
           },
-        },
-      }),
-      'utf8',
-    );
-
-    await mkdir(path.join(personalDir, 'mcp'), { recursive: true });
-    await writeFile(
-      path.join(personalDir, 'mcp', 'pers-tool.yaml'),
-      stringifyYaml({
-        servers: {
           'pers-tool': { command: 'npx', args: ['-y', 'pers-tool'], enabled: true },
         },
       }),
       'utf8',
     );
     await writeFile(
-      path.join(personalDir, 'profiles', 'personal-dev', 'profile.yaml'),
-      stringifyYaml({ version: 1, id: 'personal-dev', rules: ['10-ts.md'], mcp: ['pers-tool'] }),
+      path.join(hubHome, 'custom-targets.yaml'),
+      stringifyYaml({
+        targets: {
+          'qoder-cn': { extends: 'qoder', home_root: '~/.qoder-cn', description: 'Qoder CN' },
+        },
+      }),
+      'utf8',
+    );
+
+    await writeFile(path.join(paths.rulesDir, '10-always.md'), '# Always Backend Rule\n', 'utf8');
+    await writeFile(
+      path.join(paths.rulesDir, '20-sql.md'),
+      '---\nactivation: scoped\nglobs:\n  - "**/*.sql"\n---\n# SQL Rule\n',
+      'utf8',
+    );
+    await writeFile(path.join(paths.rulesDir, '10-ts.md'), '# Personal TS Rule\n', 'utf8');
+    await writeFile(
+      path.join(paths.profilesDir, 'work-api.yaml'),
+      stringifyYaml({
+        version: 1,
+        id: 'work-api',
+        rules: ['10-always.md', '20-sql.md'],
+        skills: ['code-review'],
+        agents: ['agy-ready', 'qoder-only'],
+        mcp: ['postgres-acme-order', 'http-api', 'legacy-sse'],
+      }),
       'utf8',
     );
     await writeFile(
-      path.join(personalDir, 'profiles', 'personal-dev', 'rules', '10-ts.md'),
-      '# Personal TS Rule\n',
+      path.join(paths.profilesDir, 'personal-dev.yaml'),
+      stringifyYaml({
+        version: 1,
+        id: 'personal-dev',
+        rules: ['10-ts.md'],
+        mcp: ['pers-tool'],
+      }),
+      'utf8',
+    );
+    await mkdir(paths.agentsDir, { recursive: true });
+    await writeFile(
+      path.join(paths.agentsDir, 'agy-ready.md'),
+      '---\nsubagent: true\nmainAgent: false\n---\n# AGY Subagent\n',
+      'utf8',
+    );
+    await writeFile(
+      path.join(paths.agentsDir, 'qoder-only.md'),
+      '# Plain Qoder Agent without subagent frontmatter\n',
+      'utf8',
+    );
+
+    await writeFile(
+      path.join(paths.projectsDir, 'acme-order-api.yaml'),
+      stringifyYaml({
+        version: 1,
+        name: 'acme-order-api',
+        profile: 'work-api',
+        targets: ['agy', 'qoder', 'claude'],
+        git_exclude: true,
+      }),
+      'utf8',
+    );
+    await writeFile(
+      path.join(paths.projectsDir, 'my-personal-app.yaml'),
+      stringifyYaml({
+        version: 1,
+        name: 'my-personal-app',
+        profile: 'personal-dev',
+        targets: ['claude', 'qoder'],
+        git_exclude: false,
+      }),
       'utf8',
     );
 
@@ -242,14 +228,12 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
         skill_link_mode: 'copy',
         projects: {
           'acme-order-api': {
-            hub: 'work',
             path: workProj,
             profile: 'work-api',
             targets: ['agy', 'qoder', 'claude'],
             git_exclude: true,
           },
           'my-personal-app': {
-            hub: 'personal',
             path: persProj,
             profile: 'personal-dev',
             targets: ['claude', 'qoder'],
@@ -291,7 +275,9 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
     }
 
     // 2. Work project sync
-    const workReport = await syncProject(hubHome, 'acme-order-api', { userHomeDir: fakeUserHome });
+    const workReport = await syncProject(hubHome, 'acme-order-api', {
+      userHomeDir: fakeUserHome,
+    });
     expect(workReport.deduplicatedSkills).toEqual(['code-review']);
     expect(workReport.notices?.some((n) => n.code === 'AGY_AGENT_SKIPPED')).toBe(true);
     expect(workReport.notices?.some((n) => n.code === 'MCP_SSE_UNSUPPORTED')).toBe(true);
@@ -309,7 +295,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
     expect(await exists(path.join(workProj, '.agents', 'agents', 'qoder-only.md'))).toBe(false);
     expect(await exists(path.join(workProj, '.qoder', 'agents', 'qoder-only.md'))).toBe(true);
 
-    const pluginId = buildAgyProjectPluginId('work', 'acme-order-api');
+    const pluginId = buildAgyProjectPluginId('global', 'acme-order-api');
     const pluginMcpRaw = await readFile(
       path.join(workProj, '.agents', 'plugins', pluginId, 'mcp_config.json'),
       'utf8',
@@ -339,7 +325,9 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
     expect(await exists(path.join(workProj, '.qoder', 'mcp.json'))).toBe(false);
 
     // 3. Personal project with git_exclude: false -> claude & qoder dedup merge into single .mcp.json
-    const persReport = await syncProject(hubHome, 'my-personal-app', { userHomeDir: fakeUserHome });
+    const persReport = await syncProject(hubHome, 'my-personal-app', {
+      userHomeDir: fakeUserHome,
+    });
     const mcpWrites = persReport.writtenFiles.filter((f) => f.endsWith('.mcp.json'));
     expect(mcpWrites).toHaveLength(1);
     expect(await exists(path.join(persProj, '.mcp.json'))).toBe(true);
@@ -347,39 +335,31 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
   });
 
   it('performs Manifest-precise GC without touching unmanaged files like custom-e2e-testing or .claude/plans', async () => {
-    const { paths, personalDir, workDir } = await seedHubs(hubHome);
+    const paths = getHubPaths(hubHome);
     const projDir = path.join(tmpRoot, 'legacy-fe-app');
     await mkdir(path.join(projDir, '.git', 'info'), { recursive: true });
 
-    const managedSkillDir = path.join(workDir, 'skills', 'managed-skill');
+    const managedSkillDir = path.join(paths.skillsDir, 'managed-skill');
     await mkdir(managedSkillDir, { recursive: true });
     await writeFile(
       path.join(managedSkillDir, 'SKILL.md'),
       '---\nname: managed-skill\ndescription: managed\n---\n# managed\n',
       'utf8',
     );
-    const workProfDir = path.join(workDir, 'profiles', 'fe');
-    await mkdir(path.join(workProfDir, 'rules'), { recursive: true });
+    await writeFile(path.join(paths.rulesDir, '10-fe.md'), '# FE Always\n', 'utf8');
     await writeFile(
-      path.join(workProfDir, 'profile.yaml'),
+      path.join(paths.rulesDir, '20-scoped.md'),
+      '---\nactivation: scoped\nglobs:\n  - "**/*.tsx"\n---\n# React Scoped\n',
+      'utf8',
+    );
+    const feProfilePath = path.join(paths.profilesDir, 'fe.yaml');
+    await writeFile(
+      feProfilePath,
       stringifyYaml({
         version: 1,
         id: 'fe',
         rules: ['10-fe.md', '20-scoped.md'],
         skills: ['managed-skill'],
-      }),
-      'utf8',
-    );
-    await writeFile(path.join(workProfDir, 'rules', '10-fe.md'), '# FE Always\n', 'utf8');
-    await writeFile(
-      path.join(workProfDir, 'rules', '20-scoped.md'),
-      '---\nactivation: scoped\nglobs:\n  - "**/*.tsx"\n---\n# React Scoped\n',
-      'utf8',
-    );
-    await writeFile(
-      path.join(workDir, 'mcp', 'postgres-acme-order.yaml'),
-      stringifyYaml({
-        servers: { 'postgres-acme-order': { command: 'npx', args: ['-y', 'pg'], enabled: true } },
       }),
       'utf8',
     );
@@ -391,7 +371,6 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
         skill_link_mode: 'copy',
         projects: {
           'legacy-fe-app': {
-            hub: 'work',
             path: projDir,
             profile: 'fe',
             targets: ['agy', 'qoder', 'claude'],
@@ -405,7 +384,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
     await mkdir(path.join(projDir, '.agents', 'rules'), { recursive: true });
     await writeFile(
       path.join(projDir, '.agents', 'rules', '01-10-fe.md'),
-      '<!-- Source: profile:work:fe/10-fe.md -->\n\n# FE Always\n',
+      '<!-- Source: profile:profiles/fe.yaml/10-fe.md -->\n\n# FE Always\n',
       'utf8',
     );
     await writeFile(
@@ -427,7 +406,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
       JSON.stringify({
         version: 1,
         skillName: 'old-hub-skill',
-        sourceDir: path.join(personalDir, 'skills', 'old-hub-skill'),
+        sourceDir: path.join(paths.skillsDir, 'old-hub-skill'),
       }),
       'utf8',
     );
@@ -436,7 +415,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
     await syncProject(hubHome, 'legacy-fe-app', { userHomeDir: fakeUserHome });
     expect(await exists(path.join(projDir, '.agents', 'rules', '01-20-scoped.md'))).toBe(true);
     await writeFile(
-      path.join(workProfDir, 'profile.yaml'),
+      feProfilePath,
       stringifyYaml({ version: 1, id: 'fe', rules: ['10-fe.md'], skills: [] }),
       'utf8',
     );
@@ -449,29 +428,52 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
     expect(await exists(path.join(projDir, '.claude', 'plans', 'roadmap.md'))).toBe(true);
   });
 
-  it('supports CLI sync flags, named hub restore, and ahub detach --hub work with zero residual errors', async () => {
-    const { paths, personalDir, workDir } = await seedHubs(hubHome);
+  it('supports CLI sync flags, flat project overrides, flat restore, and single-project detach with zero residual errors', async () => {
+    const paths = getHubPaths(hubHome);
     const workProj = path.join(tmpRoot, 'work-cli-app');
     const persProj = path.join(tmpRoot, 'pers-cli-app');
     await mkdir(path.join(workProj, '.git', 'info'), { recursive: true });
     await mkdir(path.join(persProj, '.git', 'info'), { recursive: true });
-
-    const workProfDir = path.join(workDir, 'profiles', 'work-fe');
-    await mkdir(path.join(workProfDir, 'rules'), { recursive: true });
+    await mkdir(path.join(paths.rulesDir, 'core'), { recursive: true });
     await writeFile(
-      path.join(workProfDir, 'profile.yaml'),
+      path.join(paths.rulesDir, 'core', '00-core-habits.md'),
+      '# Core Habits\nVerify before commit.\n',
+      'utf8',
+    );
+    await writeFile(paths.configPath, stringifyYaml({ version: 1, rules: ['core/*'] }), 'utf8');
+
+    await writeFile(path.join(paths.rulesDir, '10-work.md'), '# Work Rule\n', 'utf8');
+    await writeFile(path.join(paths.rulesDir, '10-pers.md'), '# Pers Rule\n', 'utf8');
+    await writeFile(
+      path.join(paths.profilesDir, 'work-fe.yaml'),
       stringifyYaml({ version: 1, id: 'work-fe', rules: ['10-work.md'] }),
       'utf8',
     );
-    await writeFile(path.join(workProfDir, 'rules', '10-work.md'), '# Work Rule\n', 'utf8');
     await writeFile(
-      path.join(personalDir, 'profiles', 'personal-dev', 'rules', '10-pers.md'),
-      '# Pers Rule\n',
+      path.join(paths.profilesDir, 'personal-dev.yaml'),
+      stringifyYaml({ version: 1, id: 'personal-dev', rules: ['10-pers.md'] }),
       'utf8',
     );
     await writeFile(
-      path.join(personalDir, 'profiles', 'personal-dev', 'profile.yaml'),
-      stringifyYaml({ version: 1, id: 'personal-dev', rules: ['10-pers.md'] }),
+      path.join(paths.projectsDir, 'work-cli-app.yaml'),
+      stringifyYaml({
+        version: 1,
+        name: 'work-cli-app',
+        profile: 'work-fe',
+        targets: ['agy', 'qoder'],
+        git_exclude: true,
+      }),
+      'utf8',
+    );
+    await writeFile(
+      path.join(paths.projectsDir, 'pers-cli-app.yaml'),
+      stringifyYaml({
+        version: 1,
+        name: 'pers-cli-app',
+        profile: 'personal-dev',
+        targets: ['agy', 'qoder'],
+        git_exclude: false,
+      }),
       'utf8',
     );
     await writeFile(
@@ -482,14 +484,12 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
         skill_link_mode: 'copy',
         projects: {
           'work-cli-app': {
-            hub: 'work',
             path: workProj,
             profile: 'work-fe',
             targets: ['agy', 'qoder'],
             git_exclude: true,
           },
           'pers-cli-app': {
-            hub: 'personal',
             path: persProj,
             profile: 'personal-dev',
             targets: ['agy', 'qoder'],
@@ -512,75 +512,59 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
     expect(await exists(path.join(workProj, 'AGENTS.md'))).toBe(true);
     expect(await exists(path.join(workProj, '.git', 'info', 'exclude'))).toBe(true);
 
-    // 3. `ahub detach --hub work --dry-run` previews without mutating disk
+    // 3. `ahub detach work-cli-app --dry-run` previews without mutating disk
     const detachDry = await runCli([
       'node',
       'ahub',
       '--home',
       hubHome,
       'detach',
-      '--hub',
-      'work',
+      'work-cli-app',
       '--dry-run',
     ]);
     expect(detachDry.logs.some((l) => l.includes('[Dry-Run]'))).toBe(true);
-    expect(detachDry.logs.some((l) => l.includes('AGY 本机 Workspace Plugin'))).toBe(true);
     expect(await exists(path.join(workProj, 'AGENTS.md'))).toBe(true);
 
-    // 4. Real `ahub detach --hub work` removes work projections, exclude block & registration
-    const detachReal = await runCli(['node', 'ahub', '--home', hubHome, 'detach', '--hub', 'work']);
-    expect(detachReal.logs.some((l) => l.includes('系统级跨域复检通过'))).toBe(true);
+    // 4. Real `ahub detach work-cli-app` removes work projections, exclude block & registration
+    const detachReal = await runCli(['node', 'ahub', '--home', hubHome, 'detach', 'work-cli-app']);
+    expect(detachReal.logs.some((l) => l.includes('解绑项目: work-cli-app'))).toBe(true);
     expect(await exists(path.join(workProj, 'AGENTS.md'))).toBe(false);
     expect(await exists(path.join(persProj, 'AGENTS.md'))).toBe(true);
 
     const machineAfterDetach = await loadMachineConfig(paths.machineConfigPath);
     expect(Object.keys(machineAfterDetach.projects)).toEqual(['pers-cli-app']);
 
-    // Delete work hub dir to simulate pure personal/default environment after detaching work hub
-    await rm(workDir, { recursive: true, force: true });
     const postDoctor = await runDoctor(hubHome, { userHomeDir: fakeUserHome });
     expect(postDoctor.summary.errors).toBe(0);
     expect(postDoctor.summary.passed).toBe(true);
 
-    // 5. `ahub hub restore` auto-discovers remaining hubs, syncs system scope & lists missing env vars
+    // 5. top-level `ahub restore` rebuilds .local/machine.yaml from projects/*.yaml, auto-syncs system scope & lists missing env vars
     await rm(paths.localDir, { recursive: true, force: true });
     const envPlaceholder = `\${CLI_RESTORE_TOKEN}`;
     await writeFile(
-      path.join(paths.systemDir, 'mcp.yaml'),
+      paths.mcpPath,
       stringifyYaml({
         servers: { 'sys-mcp': { command: 'npx', args: ['-y', 't'], env: { T: envPlaceholder } } },
       }),
       'utf8',
     );
-    const restoreOut = await runCli(['node', 'ahub', '--home', hubHome, 'hub', 'restore']);
-    expect(restoreOut.logs.some((l) => l.includes('已发现配置库'))).toBe(true);
+    const restoreOut = await runCli(['node', 'ahub', '--home', hubHome, 'restore']);
+    expect(restoreOut.logs.some((l) => l.includes('Global Home 还原成功'))).toBe(true);
+    expect(restoreOut.logs.some((l) => l.includes('已注册项目数: 2'))).toBe(true);
     expect(restoreOut.logs.some((l) => l.includes('[System] 系统级配置已自动同步'))).toBe(true);
     expect(restoreOut.warns.some((l) => l.includes('CLI_RESTORE_TOKEN'))).toBe(true);
   });
 
   it('covers verifier regressions: disabled-target legacy prune, zero-write dryRun lock, project-tagged 24KB error, and AGY variable mapping CLI copy', async () => {
-    const { paths, workDir } = await seedHubs(hubHome);
+    const paths = getHubPaths(hubHome);
     const projDir = path.join(tmpRoot, 'regress-app');
     await mkdir(path.join(projDir, '.git', 'info'), { recursive: true });
 
-    const workProfDir = path.join(workDir, 'profiles', 'work-reg');
-    await mkdir(path.join(workProfDir, 'rules'), { recursive: true });
-    await writeFile(
-      path.join(workProfDir, 'profile.yaml'),
-      stringifyYaml({
-        version: 1,
-        id: 'work-reg',
-        rules: ['10-base.md'],
-        mcp: ['postgres-acme-order'],
-      }),
-      'utf8',
-    );
-    await writeFile(path.join(workProfDir, 'rules', '10-base.md'), '# Base Rule\n', 'utf8');
-
+    await writeFile(path.join(paths.rulesDir, '10-base.md'), '# Base Rule\n', 'utf8');
     const hostVar = `\${ACME_ORDER_DB_HOST}`;
     const authVar = `\${API_TOKEN}`;
     await writeFile(
-      path.join(workDir, 'mcp', 'postgres-acme-order.yaml'),
+      paths.mcpPath,
       stringifyYaml({
         servers: {
           'postgres-acme-order': {
@@ -600,6 +584,17 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
       }),
       'utf8',
     );
+    const regProfilePath = path.join(paths.profilesDir, 'work-reg.yaml');
+    await writeFile(
+      regProfilePath,
+      stringifyYaml({
+        version: 1,
+        id: 'work-reg',
+        rules: ['10-base.md'],
+        mcp: ['postgres-acme-order', 'http-svc'],
+      }),
+      'utf8',
+    );
 
     await writeFile(
       paths.machineConfigPath,
@@ -609,7 +604,6 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
         skill_link_mode: 'copy',
         projects: {
           'regress-app': {
-            hub: 'work',
             path: projDir,
             profile: 'work-reg',
             targets: ['agy', 'qoder'],
@@ -641,7 +635,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
     expect(joinedLogs).not.toContain(`\${header:Authorization}`);
 
     await writeFile(
-      path.join(workProfDir, 'rules', '10-base.md'),
+      path.join(paths.rulesDir, '10-base.md'),
       `# Huge Rule\n\n${'x'.repeat(25_000)}\n`,
       'utf8',
     );

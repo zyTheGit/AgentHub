@@ -4,11 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  BUILTIN_HUB_ID,
   getBuiltinRootDir,
   getHubPaths,
-  parseScopedRef,
-  resolveProfileChain,
+  resolveFlatProfileChain,
   resolveRepoLocalProject,
   resolveSystem,
 } from '../../src/core/sot/index.js';
@@ -60,18 +58,12 @@ describe('builtin:<name> skills resolution and sync', () => {
     expect(skillLines).toBeLessThanOrEqual(120);
     expect(structureLines).toBeLessThanOrEqual(200);
     expect(templatesLines).toBeLessThanOrEqual(200);
-
-    expect(parseScopedRef('builtin:agent-hub-workflow', 'system')).toEqual({
-      hub: BUILTIN_HUB_ID,
-      name: 'agent-hub-workflow',
-    });
   });
 
-  it('syncs and cleans builtin skill from system/config.yaml without touching builtin source', async () => {
+  it('syncs and cleans builtin skill from root config.yaml without touching builtin source', async () => {
     const homeDir = await makeTempDir('ahub-builtin-home-');
     const userHome = await makeTempDir('ahub-builtin-user-');
 
-    await mkdir(path.join(homeDir, 'system'), { recursive: true });
     await mkdir(path.join(homeDir, '.local'), { recursive: true });
     await writeFile(
       path.join(homeDir, '.local', 'machine.yaml'),
@@ -81,7 +73,7 @@ describe('builtin:<name> skills resolution and sync', () => {
       'utf8',
     );
     await writeFile(
-      path.join(homeDir, 'system', 'config.yaml'),
+      path.join(homeDir, 'config.yaml'),
       ['version: 1', 'skills:', '  - builtin:agent-hub-workflow'].join('\n'),
       'utf8',
     );
@@ -101,7 +93,7 @@ describe('builtin:<name> skills resolution and sync', () => {
 
     // 移除 builtin 引用后再次同步，验证旧副本可被精确回收且不破坏源码
     await writeFile(
-      path.join(homeDir, 'system', 'config.yaml'),
+      path.join(homeDir, 'config.yaml'),
       ['version: 1', 'skills: []'].join('\n'),
       'utf8',
     );
@@ -143,11 +135,11 @@ describe('builtin:<name> skills resolution and sync', () => {
     ).toBe(true);
   });
 
-  it('rejects extending builtin namespace in profile inheritance chain', async () => {
+  it('rejects extending builtin namespace in flat profile inheritance chain', async () => {
     const homeDir = await makeTempDir('ahub-builtin-extends-');
     const paths = getHubPaths(homeDir);
     await expect(
-      resolveProfileChain(paths, 'default', 'builtin:agent-hub-workflow', new Map()),
-    ).rejects.toThrow(/builtin/);
+      resolveFlatProfileChain(paths, 'builtin:agent-hub-workflow'),
+    ).rejects.toMatchObject({ code: 'CONFIG_VALIDATION_ERROR', exitCode: 2 });
   });
 });

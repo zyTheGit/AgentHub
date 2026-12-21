@@ -15,10 +15,10 @@ AgentHub 是一个跨 AI 编码客户端的**非破坏配置合成器**（Node.j
 ## 架构分层与边界
 
 - `src/commands/`：Commander CLI 参数解析与交互编排，保持薄层，不承载核心合并算法。
-- `src/core/sot/`：配置源加载与 4 层合成解析（`system/` → `.agenthub/` → `profiles/` → `overlays/`）；`system/` 仅投影到用户主目录，不混入项目 `AGENTS.md`。
+- `src/core/sot/`：配置源加载与 4 层合成解析（全局 `config.yaml` → `.agenthub/` → `profiles/*.yaml` → `projects/*.yaml`）；全局 `config.yaml` 仅投影到用户主目录，不混入项目 `AGENTS.md`。
 - `src/core/sync/`：投影器、托管块/JSON/Settings 合并、Manifest 追踪、事务快照与清理。
 - `src/core/adopt/`：手写配置及 `.ruler/` / `.rulesync/` 无损收编探测与规划。
-- `src/core/doctor/`：漂移、冲突、去重、上下文预算与隔离审计。
+- `src/core/doctor/`：漂移、冲突、去重、上下文预算与安全审计。
 - `src/schema/`：Zod v4 Schema 定义与类型导出（单一数据契约源）。
 - `src/infra/`：文件系统、目录锁、Shell 与终端 UI 原语。
 

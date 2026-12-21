@@ -3,7 +3,7 @@ import path from 'node:path';
 import { pathIdentityKey, readTextIfExists, writeTextAtomic } from '../../infra/fsutil.js';
 import { withDirLock } from '../../infra/lock.js';
 import { getBuiltinRootDir, getHubPaths } from '../sot/home.js';
-import { discoverHubs, loadCustomTargets, loadMachineConfig } from '../sot/loader.js';
+import { loadCustomTargets, loadMachineConfig } from '../sot/loader.js';
 import { resolveProject, resolveSystem } from '../sot/resolver.js';
 import { collectPlannedDiffs } from './diff-renderer.js';
 import { upsertGitExclude } from './exclude.js';
@@ -30,7 +30,6 @@ import {
   rollbackCleanupSnapshots,
 } from './stale-cleaner.js';
 import {
-  assertIsolatedWritesInsideProject,
   captureSyncBeforeState,
   collectExcludeEntries,
   collectProjectSkillPlans,
@@ -115,12 +114,15 @@ async function executeSyncProject(
   const activeSetTargets = !globalOnly
     ? collectActiveSettingsTargets(resolved, activeJsonTargets)
     : new Map<string, ReadonlySet<string>>();
-  const { staleKeysByFile, foldedKeyComposites } = partitionFoldedStaleJsonKeys(prevManifest, activeJsonTargets);
-  const { staleSetsByFile, foldedSetComposites } = partitionFoldedStaleJsonSets(prevManifest, activeSetTargets);
+  const { staleKeysByFile, foldedKeyComposites } = partitionFoldedStaleJsonKeys(
+    prevManifest,
+    activeJsonTargets,
+  );
+  const { staleSetsByFile, foldedSetComposites } = partitionFoldedStaleJsonSets(
+    prevManifest,
+    activeSetTargets,
+  );
 
-  const machine = await loadMachineConfig(paths.machineConfigPath).catch(() => undefined);
-  const hubMap = await discoverHubs(paths, machine?.external_hubs);
-  const isIsolatedHub = Boolean(hubMap.get(resolved.hub)?.manifest.isolated);
   const mcpPlan = globalOnly
     ? { files: [] as ProjectedFile[], notices: [] as SyncNotice[], agyPluginGuides: [] }
     : await planProjectMcpProjections(
@@ -129,8 +131,7 @@ async function executeSyncProject(
         resolved.targets,
         registry,
         {
-          hub: resolved.hub,
-          isolated: isIsolatedHub,
+          hub: 'global',
           projectName: resolved.projectName,
           gitExclude: resolved.gitExclude,
           staleKeysByFile,
@@ -141,12 +142,6 @@ async function executeSyncProject(
   const allProjected: ProjectedFile[] = [];
   const seenFiles = new Set<string>();
   for (const file of [...rulePlan.files, ...mcpPlan.files]) {
-    assertIsolatedWritesInsideProject(
-      file.filePath,
-      resolved.projectPath,
-      isIsolatedHub,
-      file.relativePath ?? file.filePath,
-    );
     const key = pathIdentityKey(file.filePath);
     if (!seenFiles.has(key)) {
       seenFiles.add(key);
@@ -160,7 +155,7 @@ async function executeSyncProject(
       seenFiles,
       staleSetsByFile,
       staleKeysByFile,
-      assertInsideProject: (fp, lbl) => assertIsolatedWritesInsideProject(fp, resolved.projectPath, isIsolatedHub, lbl),
+      assertInsideProject: () => {},
     });
   }
 
@@ -186,13 +181,7 @@ async function executeSyncProject(
 
   const skillPlans = globalOnly
     ? []
-    : collectProjectSkillPlans(
-        resolved.projectPath,
-        resolved.targets,
-        registry,
-        isIsolatedHub,
-        resolved,
-      );
+    : collectProjectSkillPlans(resolved.projectPath, resolved.targets, registry, resolved);
   const plannedSkillLinks = skillPlans.flatMap((plan) =>
     resolved.skills.map((skill) => path.join(plan.dir, skill.name)),
   );
@@ -206,8 +195,14 @@ async function executeSyncProject(
     skillLinks: plannedSkillLinks,
   });
   const rawDiff = diffManifest(prevManifest, nextManifest);
-  const { remainingDiff: afterKeyDiff, foldedJsonKeys } = splitManifestDiffForFoldedJson(rawDiff, foldedKeyComposites);
-  const { remainingDiff, foldedJsonSets } = splitManifestDiffForFoldedSets(afterKeyDiff, foldedSetComposites);
+  const { remainingDiff: afterKeyDiff, foldedJsonKeys } = splitManifestDiffForFoldedJson(
+    rawDiff,
+    foldedKeyComposites,
+  );
+  const { remainingDiff, foldedJsonSets } = splitManifestDiffForFoldedSets(
+    afterKeyDiff,
+    foldedSetComposites,
+  );
 
   const excludeEntries =
     !globalOnly && resolved.gitExclude
@@ -216,11 +211,7 @@ async function executeSyncProject(
 
   const writtenFiles = prepared.filter((w) => w.changed).map((w) => w.filePath);
   const skippedFiles = prepared.filter((w) => !w.changed).map((w) => w.filePath);
-  const hubRoots = [
-    paths.systemDir,
-    getBuiltinRootDir(),
-    ...Array.from(hubMap.values()).map((h) => h.dir),
-  ];
+  const hubRoots = [paths.skillsDir, getBuiltinRootDir()];
   const systemDriftDetected = checkSystemDrift
     ? await detectSystemDrift(homeDir, { userHomeDir: userHome })
     : undefined;

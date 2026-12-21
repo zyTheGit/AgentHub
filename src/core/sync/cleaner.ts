@@ -2,9 +2,16 @@ import { type Dirent, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathIdentityKey } from '../../infra/fsutil.js';
-import type { CustomTargetDefinition, TargetId } from '../../schema/index.js';
+import {
+  type CustomTargetDefinition,
+  DEFAULT_TARGETS,
+  type ProjectBinding,
+  type TargetId,
+} from '../../schema/index.js';
 import { getBuiltinRootDir, getHubPaths } from '../sot/home.js';
-import { discoverHubs, loadMachineConfig } from '../sot/loader.js';
+import { loadMachineConfig, loadMcpRegistry } from '../sot/loader.js';
+import { findProjectBinding } from '../sot/project-manager.js';
+import { resolveProject } from '../sot/resolver.js';
 import {
   cleanManagedFile,
   cleanTomlManagedFile,
@@ -22,11 +29,10 @@ import { removeManagedSkillTarget } from './skill-linker.js';
 import { hasSourceHeaderSignature } from './stale-cleaner.js';
 import { createTargetRegistry } from './target-registry.js';
 
-export {
-  cleanGlobalProjections,
-  type GlobalCleanOptions,
-  type GlobalCleanReport,
-} from './global-cleaner.js';
+export interface ProjectCleanContext {
+  readonly targets: TargetId[];
+  readonly mcpServerNames: string[];
+}
 
 export interface CleanReport {
   readonly cleanedFiles: string[];
@@ -43,6 +49,45 @@ export interface CleanProjectOptions {
   readonly projectName?: string;
   readonly userHomeDir?: string;
   readonly dryRun?: boolean;
+}
+
+/**
+ * 在解绑前采集项目清理所需的上下文（项目绑定 targets 与解析后的 MCP server 名称），
+ * 若 Profile 缺失导致 resolveProject 失败，则回退到绑定 targets 与根 `mcp.yaml` 注册表。
+ */
+export async function collectProjectCleanContext(
+  homeDir: string,
+  projectNameOrPath: string,
+  fallbackBinding?: ProjectBinding,
+): Promise<ProjectCleanContext> {
+  const paths = getHubPaths(homeDir);
+  const machine = await loadMachineConfig(paths.machineConfigPath).catch(() => undefined);
+  const found = machine ? findProjectBinding(machine, projectNameOrPath) : undefined;
+  const resolvedName = found?.name ?? projectNameOrPath;
+  const binding = fallbackBinding ?? found?.binding;
+
+  try {
+    const resolved = await resolveProject(homeDir, resolvedName);
+    const targets = Array.from(
+      new Set<TargetId>([...(binding?.targets ?? []), ...resolved.targets]),
+    );
+    return {
+      targets,
+      mcpServerNames: Object.keys(resolved.mcpServers),
+    };
+  } catch {
+    let mcpServerNames: string[] = [];
+    try {
+      const registry = await loadMcpRegistry(paths.mcpPath);
+      mcpServerNames = Object.keys(registry.servers);
+    } catch {
+      // 根 mcp.yaml 缺失或损坏时保持空集合
+    }
+    return {
+      targets: Array.from(new Set<TargetId>(binding?.targets ?? [...DEFAULT_TARGETS])),
+      mcpServerNames,
+    };
+  }
 }
 
 function addUnique(list: string[], value: string): void {
@@ -82,13 +127,7 @@ export async function cleanProjectProjections(
   let hubRoots: string[] | undefined;
   if (options.homeDir) {
     const paths = getHubPaths(options.homeDir);
-    const machine = await loadMachineConfig(paths.machineConfigPath).catch(() => undefined);
-    const hubMap = await discoverHubs(paths, machine?.external_hubs);
-    hubRoots = [
-      paths.systemDir,
-      getBuiltinRootDir(),
-      ...Array.from(hubMap.values()).map((h) => h.dir),
-    ];
+    hubRoots = [paths.skillsDir, getBuiltinRootDir()];
   }
 
   // Tier 1: Manifest 精确回收
@@ -153,11 +192,16 @@ export async function cleanProjectProjections(
       }
 
       for (const setRec of manifest.managedJsonSets ?? []) {
-        const res = await removeManagedJsonSetItems(setRec.filePath, setRec.jsonPath, setRec.items, {
-          preserveFileWhenEmpty: setRec.preserveFileWhenEmpty,
-          projectPath,
-          dryRun,
-        });
+        const res = await removeManagedJsonSetItems(
+          setRec.filePath,
+          setRec.jsonPath,
+          setRec.items,
+          {
+            preserveFileWhenEmpty: setRec.preserveFileWhenEmpty,
+            projectPath,
+            dryRun,
+          },
+        );
         if (res.action === 'removed') {
           addUnique(removedFiles, setRec.filePath);
           dirsToPruneIfEmpty.add(path.dirname(setRec.filePath));

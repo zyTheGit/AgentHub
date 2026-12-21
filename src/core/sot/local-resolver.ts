@@ -213,7 +213,6 @@ export async function resolveRepoLocalProject(
   return {
     projectName,
     projectPath: paths.projectDir,
-    hub: 'repo-local',
     profile: 'repo-local',
     targets: [...config.targets],
     gitExclude: false,

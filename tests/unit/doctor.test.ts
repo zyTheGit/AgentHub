@@ -12,7 +12,7 @@ import {
   runDoctor,
 } from '../../src/core/doctor/index.js';
 import { getHubPaths, type HubPaths } from '../../src/core/sot/home.js';
-import { addProject, initHub, loadMachineConfig } from '../../src/core/sot/index.js';
+import { addProject, initGlobalHome, loadMachineConfig } from '../../src/core/sot/index.js';
 import { syncProject, syncSystem } from '../../src/core/sync/index.js';
 import type { ProjectBinding } from '../../src/schema/index.js';
 
@@ -27,12 +27,7 @@ describe('doctor checks', () => {
   beforeEach(async () => {
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'ahub-doctor-test-'));
     paths = getHubPaths(tmpRoot);
-    await fs.mkdir(path.join(paths.hubsDir, 'work', 'skills', 'acme-ui-docs'), { recursive: true });
-    await fs.writeFile(
-      path.join(paths.hubsDir, 'work', 'hub.yaml'),
-      stringifyYaml({ version: 1, id: 'work', isolated: true }),
-      'utf8',
-    );
+    await fs.mkdir(path.join(paths.skillsDir, 'acme-ui-docs'), { recursive: true });
   });
 
   afterEach(async () => {
@@ -46,13 +41,19 @@ describe('doctor checks', () => {
     await fs.mkdir(fakeUserHome, { recursive: true });
     vi.spyOn(os, 'homedir').mockReturnValue(fakeUserHome);
 
-    await initHub({ home: hubHome });
+    await initGlobalHome({ home: hubHome });
     const dedupPaths = getHubPaths(hubHome);
 
     const sharedRule =
       '在提交任何代码变更之前必须先运行完整单元测试与类型检查，禁止跳过失败的断言或注释测试。';
+    await fs.mkdir(path.join(dedupPaths.rulesDir, 'core'), { recursive: true });
     await fs.writeFile(
-      path.join(dedupPaths.systemDir, 'rules', '00-core-habits.md'),
+      dedupPaths.configPath,
+      stringifyYaml({ version: 1, rules: ['core/*'] }),
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(dedupPaths.rulesDir, 'core', '00-core-habits.md'),
       `# 全局核心习惯\n\n- ${sharedRule}\n`,
       'utf8',
     );
@@ -65,7 +66,7 @@ describe('doctor checks', () => {
       'utf8',
     );
 
-    await addProject(hubHome, { path: projDir, hub: 'default', profile: 'default' });
+    await addProject(hubHome, { path: projDir, profile: 'default' });
     await syncSystem(hubHome, { userHomeDir: fakeUserHome });
     await syncProject(hubHome, 'dedup-app', { userHomeDir: fakeUserHome });
 
@@ -107,9 +108,7 @@ describe('doctor checks', () => {
     await fs.writeFile(path.join(docsDir, 'b.md'), docBBuf);
 
     const manifestPath = path.join(
-      paths.hubsDir,
-      'work',
-      'skills',
+      paths.skillsDir,
       'acme-ui-docs',
       '.sync-manifest.json',
     );
@@ -132,7 +131,6 @@ describe('doctor checks', () => {
 
     const projects: Record<string, ProjectBinding> = {
       'acme-ui-kit': {
-        hub: 'work',
         path: uiKitDir,
         profile: 'work-ui-lib',
         targets: ['claude'],
@@ -156,6 +154,57 @@ describe('doctor checks', () => {
     expect(countDriftIssues[0]?.code).toBe('SKILL_DOCS_COUNT_DRIFT');
   });
 
+  it('warns on zero-match wildcard/exact asset declarations in flat Global Home config', async () => {
+    const hubHome = path.join(tmpRoot, 'hub-unmatched');
+    const fakeUserHome = path.join(tmpRoot, 'user-home');
+    await fs.mkdir(fakeUserHome, { recursive: true });
+    vi.spyOn(os, 'homedir').mockReturnValue(fakeUserHome);
+
+    await initGlobalHome({ home: hubHome });
+    const hubPaths = getHubPaths(hubHome);
+    await fs.mkdir(path.join(hubPaths.rulesDir, 'core'), { recursive: true });
+    await fs.writeFile(
+      path.join(hubPaths.rulesDir, 'core', '00-core-habits.md'),
+      '# Core\n\n- Keep changes minimal.\n',
+      'utf8',
+    );
+    await fs.writeFile(
+      hubPaths.configPath,
+      stringifyYaml({
+        version: 1,
+        rules: ['core/*', 'missing/*', 'typo-rule.md'],
+        skills: ['no-such-skill', 'builtin:no-builtin-skill'],
+        agents: ['ghost-agent.md'],
+        mcp: ['ghost-mcp'],
+      }),
+      'utf8',
+    );
+
+    const report = await runDoctor(hubHome, { userHomeDir: fakeUserHome });
+    const unmatched = report.issues.filter((i) => i.code === 'ASSET_REF_NO_MATCH');
+    expect(unmatched.length).toBeGreaterThan(0);
+    expect(unmatched.every((i) => i.level === 'warn')).toBe(true);
+    const messages = unmatched.map((i) => i.message).join('\n');
+    expect(messages).toContain('missing/*');
+    expect(messages).toContain('typo-rule.md');
+    expect(messages).toContain('no-such-skill');
+    expect(messages).toContain('builtin:no-builtin-skill');
+    expect(messages).toContain('ghost-agent.md');
+    expect(messages).toContain('ghost-mcp');
+    expect(messages).not.toContain('core/*');
+
+    const jsonLogs: string[] = [];
+    const logSpy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      jsonLogs.push(args.map((a) => String(a)).join(' '));
+    });
+    const cli = buildCli();
+    cli.exitOverride();
+    await cli.parseAsync(['node', 'ahub', '-H', hubHome, 'doctor', '--json']);
+    logSpy.mockRestore();
+    const parsed = JSON.parse(jsonLogs.join('\n')) as { issues: Array<{ code: string }> };
+    expect(parsed.issues.some((i) => i.code === 'ASSET_REF_NO_MATCH')).toBe(true);
+  });
+
   it('checkRuleDrift detects both SoT SHA-256 drift and manual edits, and checkSkillsJunctions skips system-covered skills', async () => {
     const hubHome = path.join(tmpRoot, 'hub-drift');
     const fakeUserHome = path.join(tmpRoot, 'user-home');
@@ -167,12 +216,11 @@ describe('doctor checks', () => {
     const homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(fakeUserHome);
 
     try {
-      await initHub({ home: hubHome });
+      await initGlobalHome({ home: hubHome });
       const hubPaths = getHubPaths(hubHome);
-      const defaultHubDir = path.join(hubPaths.hubsDir, 'default');
 
-      const sysSkillDir = path.join(hubPaths.systemDir, 'skills', 'sys-skill');
-      const projSkillDir = path.join(defaultHubDir, 'skills', 'proj-skill');
+      const sysSkillDir = path.join(hubPaths.skillsDir, 'sys-skill');
+      const projSkillDir = path.join(hubPaths.skillsDir, 'proj-skill');
       await fs.mkdir(sysSkillDir, { recursive: true });
       await fs.mkdir(projSkillDir, { recursive: true });
       await fs.writeFile(
@@ -187,23 +235,20 @@ describe('doctor checks', () => {
       );
 
       await fs.writeFile(
-        path.join(hubPaths.systemDir, 'config.yaml'),
-        stringifyYaml({ version: 1, rules: ['00-core-habits.md'], skills: ['sys-skill'] }),
+        hubPaths.configPath,
+        stringifyYaml({ version: 1, rules: ['core/*'], skills: ['sys-skill'] }),
         'utf8',
       );
+      const devRulePath = path.join(hubPaths.rulesDir, '10-dev.md');
+      await fs.writeFile(devRulePath, '# Dev Rules v1\n', 'utf8');
       await fs.writeFile(
-        path.join(defaultHubDir, 'profiles', 'default', 'profile.yaml'),
+        path.join(hubPaths.profilesDir, 'default.yaml'),
         stringifyYaml({
           version: 1,
           id: 'default',
           rules: ['10-dev.md'],
-          skills: ['system:sys-skill', 'proj-skill'],
+          skills: ['sys-skill', 'proj-skill'],
         }),
-        'utf8',
-      );
-      await fs.writeFile(
-        path.join(defaultHubDir, 'profiles', 'default', 'rules', '10-dev.md'),
-        '# Dev Rules v1\n',
         'utf8',
       );
       await fs.writeFile(
@@ -214,7 +259,6 @@ describe('doctor checks', () => {
           skill_link_mode: 'copy',
           projects: {
             'demo-proj': {
-              hub: 'default',
               path: projDir,
               profile: 'default',
               targets: ['agy', 'qoder'],
@@ -234,20 +278,12 @@ describe('doctor checks', () => {
       expect(await checkSkillsJunctions(hubHome, machine.projects, fakeUserHome)).toEqual([]);
 
       // 1. Modify SoT rule -> detects SHA-256 RULE_DRIFT
-      await fs.writeFile(
-        path.join(defaultHubDir, 'profiles', 'default', 'rules', '10-dev.md'),
-        '# Dev Rules v2 (updated in SoT)\n',
-        'utf8',
-      );
+      await fs.writeFile(devRulePath, '# Dev Rules v2 (updated in SoT)\n', 'utf8');
       const sotDrift = await checkRuleDrift(machine.projects, hubHome, fakeUserHome);
       expect(sotDrift.some((i) => i.code === 'RULE_DRIFT')).toBe(true);
 
       // 2. Restore SoT & manually tamper with project AGENTS.md -> detects RULE_DRIFT_MANUAL_EDIT
-      await fs.writeFile(
-        path.join(defaultHubDir, 'profiles', 'default', 'rules', '10-dev.md'),
-        '# Dev Rules v1\n',
-        'utf8',
-      );
+      await fs.writeFile(devRulePath, '# Dev Rules v1\n', 'utf8');
       const agentsPath = path.join(projDir, 'AGENTS.md');
       const current = await fs.readFile(agentsPath, 'utf8');
       await fs.writeFile(agentsPath, current.replace('# Dev Rules v1', '# Tampered'), 'utf8');

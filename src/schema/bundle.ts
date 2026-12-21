@@ -23,8 +23,8 @@ export type BundleSettings = z.infer<typeof BundleSettingsSchema>;
 
 /**
  * 同构资产声明模型（BundleSpec）：
- * Repo-local（.agenthub/config.yaml）、System（system/config.yaml）、
- * Profile（profile.yaml）与 Overlay（overlay.yaml）共享同一套资产声明字段。
+ * Repo-local（.agenthub/config.yaml）、Global config.yaml、
+ * Profile（profiles/<id>.yaml）与 Project Override（projects/<name>.yaml）共享同一套资产声明字段。
  */
 export const BundleSpecSchema = z.object({
   rules: z.array(z.string().min(1)).optional(),
@@ -36,10 +36,10 @@ export const BundleSpecSchema = z.object({
 });
 export type BundleSpec = z.infer<typeof BundleSpecSchema>;
 
-/** Layer 0 系统通用底座配置（system/config.yaml）。 */
-export const SystemConfigSchema = BundleSpecSchema.extend({
+/** Layer 0 全局底座配置（扁平中心库根目录 `<home>/config.yaml`）。 */
+export const GlobalConfigSchema = BundleSpecSchema.extend({
   version: z.literal(1).default(1),
   description: z.string().default(''),
   extends: z.array(z.string().min(1)).optional(),
-});
-export type SystemConfig = z.infer<typeof SystemConfigSchema>;
+}).strict();
+export type GlobalConfig = z.infer<typeof GlobalConfigSchema>;

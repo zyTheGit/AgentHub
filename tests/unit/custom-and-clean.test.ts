@@ -4,7 +4,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stringify as stringifyYaml } from 'yaml';
 import { removeManagedBlock, upsertManagedBlock } from '../../src/core/markers.js';
-import { initHub } from '../../src/core/sot/hub-init.js';
+import { initGlobalHome } from '../../src/core/sot/global-init.js';
+import { getHubPaths } from '../../src/core/sot/home.js';
 import { addProject } from '../../src/core/sot/project-manager.js';
 import { cleanProjectProjections } from '../../src/core/sync/cleaner.js';
 import { syncProject } from '../../src/core/sync/engine.js';
@@ -76,11 +77,11 @@ describe('custom-targets & cleanProjectProjections', () => {
       'utf8',
     );
 
-    await initHub({ home: hubHome });
+    await initGlobalHome({ home: hubHome });
+    const paths = getHubPaths(hubHome);
 
-    // Prepare skill & MCP in default hub
-    const defaultHubDir = path.join(hubHome, 'hubs', 'default');
-    const skillDir = path.join(defaultHubDir, 'skills', 'demo-skill');
+    // Prepare skill & MCP in flat global asset pool
+    const skillDir = path.join(paths.skillsDir, 'demo-skill');
     await fs.mkdir(skillDir, { recursive: true });
     await fs.writeFile(
       path.join(skillDir, 'SKILL.md'),
@@ -88,19 +89,18 @@ describe('custom-targets & cleanProjectProjections', () => {
       'utf8',
     );
     await fs.writeFile(
-      path.join(defaultHubDir, 'profiles', 'default', 'profile.yaml'),
+      path.join(paths.profilesDir, 'default.yaml'),
       stringifyYaml({
         version: 1,
         id: 'default',
         description: 'default dev',
         skills: ['demo-skill'],
-        mcp: ['default'],
+        mcp: ['demoMcp'],
       }),
       'utf8',
     );
-    await fs.mkdir(path.join(defaultHubDir, 'mcp'), { recursive: true });
     await fs.writeFile(
-      path.join(defaultHubDir, 'mcp', 'default.yaml'),
+      paths.mcpPath,
       stringifyYaml({
         servers: {
           demoMcp: {
@@ -129,16 +129,15 @@ describe('custom-targets & cleanProjectProjections', () => {
       'utf8',
     );
 
-    await addProject(hubHome, { path: projectDir, hub: 'default', profile: 'default' });
+    await addProject(hubHome, { path: projectDir, profile: 'default' });
 
     // Enable builtin gemini (singleFile GEMINI.md), my-cursor variant, and claude with git_exclude
-    const overlayYamlPath = path.join(defaultHubDir, 'overlays', 'demo-app', 'overlay.yaml');
+    const overlayYamlPath = path.join(paths.projectsDir, 'demo-app.yaml');
     await fs.writeFile(
       overlayYamlPath,
       stringifyYaml({
         version: 1,
         name: 'demo-app',
-        hub: 'default',
         profile: 'default',
         targets: ['claude', 'gemini', 'my-cursor'],
         git_exclude: true,
@@ -159,17 +158,13 @@ describe('custom-targets & cleanProjectProjections', () => {
     expect(excludeText).toContain('.cursor/skills/demo-skill');
 
     // 2. Clean: verify AGENTS.md keeps user notes, pure generated files & dirs are removed
-    const cleanRes = await cleanProjectProjections(
-      projectDir,
-      ['claude', 'gemini', 'my-cursor'],
-      {
-        'my-cursor': {
-          extends: 'cursor',
-          home_root: '~/.my-cursor',
-          description: 'Custom Cursor Variant',
-        },
+    const cleanRes = await cleanProjectProjections(projectDir, ['claude', 'gemini', 'my-cursor'], {
+      'my-cursor': {
+        extends: 'cursor',
+        home_root: '~/.my-cursor',
+        description: 'Custom Cursor Variant',
       },
-    );
+    });
     expect(cleanRes.cleanedFiles).toContain(path.join(projectDir, 'AGENTS.md'));
     expect(cleanRes.removedFiles).toContain(path.join(projectDir, 'GEMINI.md'));
     expect(cleanRes.excludeCleaned).toBe(true);

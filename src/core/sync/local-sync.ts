@@ -138,7 +138,6 @@ export async function syncLocalProject(
       registry,
       {
         hub: 'repo-local',
-        isolated: false,
         projectName: resolved.projectName,
         gitExclude: false,
         staleKeysByFile,
@@ -459,7 +458,8 @@ export async function cleanLocalProjections(
       setRecord.jsonPath,
       setRecord.items,
       {
-        preserveFileWhenEmpty: true,
+        preserveFileWhenEmpty: setRecord.preserveFileWhenEmpty ?? false,
+        projectPath: localPaths.projectDir,
         dryRun,
       },
     );

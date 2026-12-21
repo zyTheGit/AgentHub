@@ -10,7 +10,7 @@ import {
   checkSystemProjection,
 } from '../../src/core/doctor/checks-system.js';
 import { upsertManagedBlock } from '../../src/core/markers.js';
-import { getHubPaths, initHub, loadMachineConfig } from '../../src/core/sot/index.js';
+import { getHubPaths, initGlobalHome, loadMachineConfig } from '../../src/core/sot/index.js';
 import { SKILL_MANIFEST_FILE } from '../../src/core/sync/skill-linker.js';
 import { buildAgyProjectPluginId } from '../../src/core/sync/target-registry.js';
 
@@ -28,7 +28,7 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
     prevConfigRoot = process.env.AGENT_HUB_CONFIG_ROOT;
     process.env.AGENT_HUB_CONFIG_ROOT = path.join(fakeUserHome, '.config', 'agent-hub');
     vi.spyOn(os, 'homedir').mockReturnValue(fakeUserHome);
-    await initHub({ home: hubHome });
+    await initGlobalHome({ home: hubHome });
   });
 
   afterEach(async () => {
@@ -43,7 +43,7 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
 
   it('checkSystemProjection detects missing plugin/rules, drift, legacy GEMINI.md conflict, and broken junction', async () => {
     const paths = getHubPaths(hubHome);
-    await rm(path.join(paths.systemDir, 'config.yaml'), { force: true });
+    await rm(paths.configPath, { force: true });
 
     const legacyGeminiMd = path.join(fakeUserHome, '.gemini', 'GEMINI.md');
     await mkdir(path.dirname(legacyGeminiMd), { recursive: true });
@@ -61,7 +61,7 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
       'utf8',
     );
 
-    const brokenSkillTarget = path.join(paths.systemDir, 'skills', 'deleted-skill');
+    const brokenSkillTarget = path.join(paths.skillsDir, 'deleted-skill');
     const qoderSkillsDir = path.join(fakeUserHome, '.qoder', 'skills');
     await mkdir(qoderSkillsDir, { recursive: true });
     let createdBrokenLink = false;
@@ -97,7 +97,7 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
     const projDir = path.join(tmpRoot, 'dup-app');
     await mkdir(projDir, { recursive: true });
 
-    const sysSkillDir = path.join(paths.systemDir, 'skills', 'code-review');
+    const sysSkillDir = path.join(paths.skillsDir, 'code-review');
     await mkdir(sysSkillDir, { recursive: true });
     await writeFile(
       path.join(sysSkillDir, 'SKILL.md'),
@@ -105,21 +105,19 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
       'utf8',
     );
     await writeFile(
-      path.join(paths.systemDir, 'config.yaml'),
-      stringifyYaml({ version: 1, rules: ['00-core-habits.md'], skills: ['code-review'] }),
+      paths.configPath,
+      stringifyYaml({ version: 1, rules: ['core/*'], skills: ['code-review'] }),
       'utf8',
     );
 
-    const defaultHubDir = path.join(paths.hubsDir, 'default');
-    const profRulesDir = path.join(defaultHubDir, 'profiles', 'default', 'rules');
-    await writeFile(path.join(profRulesDir, '10-always.md'), '# Always Rule\n', 'utf8');
+    await writeFile(path.join(paths.rulesDir, '10-always.md'), '# Always Rule\n', 'utf8');
     await writeFile(
-      path.join(profRulesDir, '20-scoped.md'),
+      path.join(paths.rulesDir, '20-scoped.md'),
       '---\nactivation: scoped\nglobs:\n  - "**/*.ts"\n---\n# Scoped Rule\n',
       'utf8',
     );
     await writeFile(
-      path.join(defaultHubDir, 'profiles', 'default', 'profile.yaml'),
+      path.join(paths.profilesDir, 'default.yaml'),
       stringifyYaml({ version: 1, id: 'default', rules: ['10-always.md', '20-scoped.md'] }),
       'utf8',
     );
@@ -132,7 +130,6 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
         skill_link_mode: 'copy',
         projects: {
           'dup-app': {
-            hub: 'default',
             path: projDir,
             profile: 'default',
             targets: ['agy', 'qoder'],
@@ -151,12 +148,12 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
     await mkdir(path.join(projDir, '.agents', 'rules'), { recursive: true });
     await writeFile(
       path.join(projDir, '.agents', 'rules', '01-10-always.md'),
-      '<!-- Source: profile:default:default/10-always.md -->\n\n# Always Rule\n',
+      '<!-- Source: profile:profiles/default.yaml/10-always.md -->\n\n# Always Rule\n',
       'utf8',
     );
     await writeFile(
       path.join(projDir, '.agents', 'rules', '02-20-scoped.md'),
-      '<!-- Source: profile:default:default/20-scoped.md -->\n\n# Scoped Rule\n',
+      '<!-- Source: profile:profiles/default.yaml/20-scoped.md -->\n\n# Scoped Rule\n',
       'utf8',
     );
     const dupSkillDir = path.join(projDir, '.qoder', 'skills', 'code-review');
@@ -191,14 +188,14 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
         skill_link_mode: 'copy',
         projects: {
           'warn-proj': {
-            hub: 'default',
+
             path: warnProj,
             profile: 'default',
             targets: ['agy'],
             git_exclude: false,
           },
           'err-proj': {
-            hub: 'default',
+
             path: errProj,
             profile: 'default',
             targets: ['agy'],
@@ -248,56 +245,13 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
     expect(midIssues.some((i) => i.code === 'CONTEXT_TOKEN_BUDGET_WARN')).toBe(true);
   });
 
-  it('checkDomainIsolationAudit catches all 6 audit codes without false positives on exempt files', async () => {
+  it('checkDomainIsolationAudit catches flat security audit codes without false positives on exempt files', async () => {
     const paths = getHubPaths(hubHome);
-    const defaultHubDir = path.join(paths.hubsDir, 'default');
-    const workDir = path.join(paths.hubsDir, 'work');
     const projDir = path.join(tmpRoot, 'iso-app');
     await mkdir(projDir, { recursive: true });
-    await mkdir(path.join(workDir, 'mcp'), { recursive: true });
-    await writeFile(
-      path.join(workDir, 'hub.yaml'),
-      stringifyYaml({
-        version: 1,
-        id: 'work',
-        isolated: true,
-        forbidden_terms: ['internal-secret-codename'],
-      }),
-      'utf8',
-    );
 
-    await writeFile(
-      path.join(workDir, 'mcp', 'postgres-acme-order.yaml'),
-      stringifyYaml({
-        servers: {
-          'postgres-acme-order': { command: 'npx', args: ['-y', 'pg-mcp'], enabled: true },
-        },
-      }),
-      'utf8',
-    );
-
-    // 1. GLOBAL_ISOLATED_LEAK: leaked into ~/.gemini/config/mcp_config.json & ~/.qoder/skills/
-    const agyGlobalMcp = path.join(fakeUserHome, '.gemini', 'config', 'mcp_config.json');
-    await mkdir(path.dirname(agyGlobalMcp), { recursive: true });
-    await writeFile(
-      agyGlobalMcp,
-      JSON.stringify({ mcpServers: { 'postgres-acme-order': { command: 'npx' } } }),
-      'utf8',
-    );
-    const leakedGlobalSkill = path.join(fakeUserHome, '.qoder', 'skills', 'work-skill');
-    await mkdir(leakedGlobalSkill, { recursive: true });
-    await writeFile(
-      path.join(leakedGlobalSkill, SKILL_MANIFEST_FILE),
-      JSON.stringify({
-        version: 1,
-        skillName: 'work-skill',
-        sourceDir: path.join(workDir, 'skills', 'work-skill'),
-      }),
-      'utf8',
-    );
-
-    // 2. SKILL_SECRET_FILE (.env flagged, .env.example exempt) & SKILL_FRONTMATTER_INVALID
-    const badSkillDir = path.join(paths.systemDir, 'skills', 'bad-skill');
+    // 1) SKILL_SECRET_FILE (.env flagged, .env.example exempt) & SKILL_FRONTMATTER_INVALID
+    const badSkillDir = path.join(paths.skillsDir, 'bad-skill');
     await mkdir(badSkillDir, { recursive: true });
     await writeFile(
       path.join(badSkillDir, 'SKILL.md'),
@@ -307,20 +261,31 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
     await writeFile(path.join(badSkillDir, '.env'), 'SECRET=123\n', 'utf8');
     await writeFile(path.join(badSkillDir, '.env.example'), 'SECRET=\n', 'utf8');
 
+    // 2) 根 mcp.yaml 注册表提供托管 MCP 名称集合
     await writeFile(
-      path.join(paths.systemDir, 'config.yaml'),
-      stringifyYaml({ version: 1, rules: ['00-core-habits.md'], skills: ['bad-skill'] }),
+      paths.mcpPath,
+      stringifyYaml({
+        servers: {
+          'postgres-acme-order': { command: 'npx', args: ['-y', 'pg-mcp'], enabled: true },
+        },
+      }),
       'utf8',
     );
 
-    // 3. HUB_TERM_AUDIT: private IP & configured forbidden_terms / isolated MCP in non-isolated file
     await writeFile(
-      path.join(defaultHubDir, 'profiles', 'default', 'rules', '99-leak.md'),
-      '# Leak\nConnect to 192.168.10.25 and postgres-acme-order (internal-secret-codename)\n',
+      paths.configPath,
+      stringifyYaml({ version: 1, rules: ['core/*'], skills: ['bad-skill'] }),
       'utf8',
     );
 
-    // 4. PROJECT_STALE_MCP_KEY + AGY_PLUGIN_DISABLED
+    // 3) HUB_TERM_AUDIT: 共享配置中出现未脱敏内网 IP
+    await writeFile(
+      path.join(paths.rulesDir, '99-leak.md'),
+      '# Leak\nConnect to 192.168.10.25\n',
+      'utf8',
+    );
+
+    // 4) PROJECT_STALE_MCP_KEY + AGY_PLUGIN_DISABLED
     await writeFile(
       paths.machineConfigPath,
       stringifyYaml({
@@ -329,7 +294,6 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
         skill_link_mode: 'copy',
         projects: {
           'iso-app': {
-            hub: 'default',
             path: projDir,
             profile: 'default',
             targets: ['agy', 'qoder'],
@@ -347,7 +311,7 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
       'utf8',
     );
 
-    const pluginId = buildAgyProjectPluginId('default', 'iso-app');
+    const pluginId = buildAgyProjectPluginId('global', 'iso-app');
     const pluginDir = path.join(projDir, '.agents', 'plugins', pluginId);
     await mkdir(pluginDir, { recursive: true });
     await writeFile(
@@ -355,6 +319,7 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
       JSON.stringify({ mcpServers: {}, variables: [{ name: 'DB_HOST' }] }),
       'utf8',
     );
+    await mkdir(path.join(fakeUserHome, '.gemini', 'config'), { recursive: true });
     await writeFile(
       path.join(fakeUserHome, '.gemini', 'config', 'config.json'),
       JSON.stringify({ disabledPlugins: ['agenthub-global', pluginId] }),
@@ -371,7 +336,6 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
     );
     const codes = new Set(issues.map((i) => i.code));
 
-    expect(codes.has('GLOBAL_ISOLATED_LEAK')).toBe(true);
     expect(codes.has('PROJECT_STALE_MCP_KEY')).toBe(true);
     expect(codes.has('SKILL_SECRET_FILE')).toBe(true);
     expect(
@@ -380,5 +344,7 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
     expect(codes.has('HUB_TERM_AUDIT')).toBe(true);
     expect(codes.has('SKILL_FRONTMATTER_INVALID')).toBe(true);
     expect(codes.has('AGY_PLUGIN_DISABLED')).toBe(true);
+    expect(codes.has('GLOBAL_ISOLATED_LEAK')).toBe(false);
   });
+
 });

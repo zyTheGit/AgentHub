@@ -3,6 +3,7 @@ import { type Dirent, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { ensureDir, pathIdentityKey, writeTextAtomic } from '../../infra/fsutil.js';
 import { getHubPaths } from '../sot/home.js';
+import { getRepoLocalPaths } from '../sot/local-resolver.js';
 import { getManifestPath, loadManifest } from './manifest.js';
 import {
   getSnapshotsDir,
@@ -319,6 +320,9 @@ export async function captureProjectDetachBefore(
     for (const j of manifest.managedJsonKeys) {
       await recorder.captureBefore(j.filePath);
     }
+    for (const setRec of manifest.managedJsonSets ?? []) {
+      await recorder.captureBefore(setRec.filePath);
+    }
     for (const dir of manifest.pluginDirs) {
       await recorder.captureDirectoryChildren(dir);
     }
@@ -328,5 +332,43 @@ export async function captureProjectDetachBefore(
   }
   if (projectPath) {
     await recorder.captureBefore(path.join(projectPath, '.git', 'info', 'exclude'));
+  }
+}
+
+/** 在单仓 `.agenthub/` detach 前采集 Manifest、指纹与所有托管投影文件的改前字节状态。 */
+export async function captureLocalDetachBefore(
+  recorder: SnapshotRecorder,
+  projectDir: string,
+): Promise<void> {
+  const localPaths = getRepoLocalPaths(projectDir);
+  const manifest = await loadManifest(localPaths.manifestPath);
+  await recorder.captureBefore(localPaths.manifestPath);
+  await recorder.captureBefore(localPaths.fingerprintsPath);
+
+  if (!manifest) {
+    await recorder.captureBefore(path.join(localPaths.projectDir, 'AGENTS.md'));
+    return;
+  }
+
+  const resolveLocalPath = (filePath: string, relativePath?: string): string =>
+    relativePath ? path.resolve(localPaths.projectDir, relativePath) : filePath;
+
+  for (const filePath of manifest.managedFiles) {
+    await recorder.captureBefore(resolveLocalPath(filePath));
+  }
+  for (const block of manifest.managedBlocks) {
+    await recorder.captureBefore(resolveLocalPath(block.filePath, block.relativePath));
+  }
+  for (const jsonRec of manifest.managedJsonKeys) {
+    await recorder.captureBefore(resolveLocalPath(jsonRec.filePath, jsonRec.relativePath));
+  }
+  for (const setRec of manifest.managedJsonSets ?? []) {
+    await recorder.captureBefore(resolveLocalPath(setRec.filePath, setRec.relativePath));
+  }
+  for (const pluginDir of manifest.pluginDirs) {
+    await recorder.captureDirectoryChildren(pluginDir);
+  }
+  for (const link of manifest.skillLinks) {
+    await recorder.captureBefore(link);
   }
 }
