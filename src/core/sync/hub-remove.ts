@@ -1,6 +1,5 @@
 import { readdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { stringify as stringifyYaml } from 'yaml';
 import { pathIdentityKey, readTextIfExists, writeTextAtomic } from '../../infra/fsutil.js';
 import {
   DEFAULT_TARGETS,
@@ -24,6 +23,11 @@ import {
   removeBootstrapHomeIfMatches,
   resolveProject,
 } from '../sot/index.js';
+import {
+  readLegacyMachineCompat,
+  resolveLegacyProjectHub,
+  serializeMachineWithLegacyHubs,
+} from '../sot/legacy-machine-compat.js';
 import {
   type CleanReport,
   cleanGlobalProjections,
@@ -102,7 +106,6 @@ async function collectHubMcpCandidatePaths(
   paths: HubPaths,
   hubIds: readonly HubId[],
   hubMap: ReadonlyMap<HubId, DiscoveredHub>,
-  externalHubs?: Record<string, string>,
   includeSystem = false,
 ): Promise<string[]> {
   const candidates: string[] = [];
@@ -110,7 +113,7 @@ async function collectHubMcpCandidatePaths(
     candidates.push(path.join(paths.systemDir, 'mcp.yaml'));
   }
   for (const hubId of hubIds) {
-    const hubDir = hubMap.get(hubId)?.dir ?? getNamedHubDir(paths, hubId, externalHubs);
+    const hubDir = hubMap.get(hubId)?.dir ?? getNamedHubDir(paths, hubId);
     const mcpDir = path.join(hubDir, 'mcp');
     try {
       const entries = await readdir(mcpDir, { withFileTypes: true });
@@ -130,17 +133,10 @@ async function collectHubMcpServerNames(
   paths: HubPaths,
   hubIds: readonly HubId[],
   hubMap: ReadonlyMap<HubId, DiscoveredHub>,
-  externalHubs?: Record<string, string>,
   includeSystem = false,
 ): Promise<Set<string>> {
   const names = new Set<string>();
-  const mcpPaths = await collectHubMcpCandidatePaths(
-    paths,
-    hubIds,
-    hubMap,
-    externalHubs,
-    includeSystem,
-  );
+  const mcpPaths = await collectHubMcpCandidatePaths(paths, hubIds, hubMap, includeSystem);
   for (const mcpPath of mcpPaths) {
     try {
       const registry = await loadMcpRegistry(mcpPath);
@@ -193,10 +189,16 @@ export async function collectProjectCleanContext(
       mcpServerNames: Object.keys(resolved.mcpServers),
     };
   } catch {
-    const hubMap = await discoverHubs(paths, machine?.external_hubs);
+    const hubMap = await discoverHubs(paths);
+    const legacyCompat = await readLegacyMachineCompat(paths.machineConfigPath);
     const targetSet = new Set<TargetId>(resolvedBinding?.targets ?? [...DEFAULT_TARGETS]);
-    const hub: HubId = resolvedBinding?.hub ?? (Array.from(hubMap.keys())[0] ?? 'default');
-    const hubDir = hubMap.get(hub)?.dir ?? getNamedHubDir(paths, hub, machine?.external_hubs);
+    const hub: HubId = await resolveLegacyProjectHub(
+      resolvedProjectName,
+      resolvedBinding?.profile ?? 'default',
+      legacyCompat,
+      hubMap,
+    );
+    const hubDir = hubMap.get(hub)?.dir ?? getNamedHubDir(paths, hub);
 
     try {
       const overlayYamlPath = path.join(hubDir, 'overlays', resolvedProjectName, 'overlay.yaml');
@@ -210,13 +212,7 @@ export async function collectProjectCleanContext(
       // overlay 读取失败时保持已有 targets
     }
 
-    const mcpNames = await collectHubMcpServerNames(
-      paths,
-      [hub],
-      hubMap,
-      machine?.external_hubs,
-      false,
-    );
+    const mcpNames = await collectHubMcpServerNames(paths, [hub], hubMap, false);
 
     return {
       targets: Array.from(targetSet),
@@ -246,20 +242,22 @@ export async function removeHub(
   const dryRun = opts.dryRun ?? false;
   const paths = getHubPaths(homeDir);
   const machine = await loadMachineConfig(paths.machineConfigPath);
-  const hubMap = await discoverHubs(paths, machine.external_hubs);
+  const legacyCompat = await readLegacyMachineCompat(paths.machineConfigPath);
+  const hubMap = await discoverHubs(paths);
   const customTargets = await loadCustomTargets(homeDir);
 
-  const allKnownHubIds = new Set<HubId>([
-    ...hubMap.keys(),
-    ...Object.values(machine.projects).map((p) => p.hub),
-  ]);
+  const projectHubById = new Map<string, HubId>();
+  for (const [name, binding] of Object.entries(machine.projects)) {
+    projectHubById.set(
+      name,
+      await resolveLegacyProjectHub(name, binding.profile, legacyCompat, hubMap),
+    );
+  }
+
+  const allKnownHubIds = new Set<HubId>([...hubMap.keys(), ...projectHubById.values()]);
 
   if (target !== 'all' && !allKnownHubIds.has(target)) {
-    throw new AgentHubError(
-      'INVALID_HUB_TARGET',
-      `未找到命名配置库 "${target}"`,
-      EXIT_CODES.USAGE,
-    );
+    throw new AgentHubError('INVALID_HUB_TARGET', `未找到命名配置库 "${target}"`, EXIT_CODES.USAGE);
   }
 
   const hubsToRemove: HubId[] = target === 'all' ? Array.from(allKnownHubIds).sort() : [target];
@@ -268,7 +266,10 @@ export async function removeHub(
     .sort();
 
   const matchingProjects = Object.entries(machine.projects)
-    .filter(([, binding]) => hubsToRemove.includes(binding.hub))
+    .filter(([name]) => {
+      const projectHub = projectHubById.get(name);
+      return projectHub !== undefined && hubsToRemove.includes(projectHub);
+    })
     .sort(([a], [b]) => a.localeCompare(b));
 
   const remainingProjects = { ...machine.projects };
@@ -311,7 +312,7 @@ export async function removeHub(
 
     removedProjects.push({
       name,
-      hub: binding.hub,
+      hub: projectHubById.get(name) ?? 'default',
       path: binding.path,
       pathExists: hasDir,
       ...(cleanReport ? { cleanReport } : {}),
@@ -322,10 +323,13 @@ export async function removeHub(
   if (!dryRun && matchingProjects.length > 0) {
     await writeTextAtomic(
       paths.machineConfigPath,
-      stringifyYaml({
-        ...machine,
-        projects: remainingProjects,
-      }),
+      serializeMachineWithLegacyHubs(
+        {
+          ...machine,
+          projects: remainingProjects,
+        },
+        legacyCompat.projectHubs,
+      ),
     );
   }
 
@@ -334,20 +338,18 @@ export async function removeHub(
 
   if (clean) {
     const hubSkillRoots = hubsToRemove.map((h) =>
-      path.join(hubMap.get(h)?.dir ?? getNamedHubDir(paths, h, machine.external_hubs), 'skills'),
+      path.join(hubMap.get(h)?.dir ?? getNamedHubDir(paths, h), 'skills'),
     );
     const removeMcpNames = await collectHubMcpServerNames(
       paths,
       hubsToRemove,
       hubMap,
-      machine.external_hubs,
       target === 'all',
     );
     const keepMcpNames = await collectHubMcpServerNames(
       paths,
       hubsToKeep,
       hubMap,
-      machine.external_hubs,
       target !== 'all',
     );
     const exclusiveGlobalMcp = Array.from(removeMcpNames).filter((name) => !keepMcpNames.has(name));
@@ -374,9 +376,7 @@ export async function removeHub(
     }
   }
 
-  const preservedHubDirs = hubsToRemove.map(
-    (h) => hubMap.get(h)?.dir ?? getNamedHubDir(paths, h, machine.external_hubs),
-  );
+  const preservedHubDirs = hubsToRemove.map((h) => hubMap.get(h)?.dir ?? getNamedHubDir(paths, h));
 
   return {
     target,

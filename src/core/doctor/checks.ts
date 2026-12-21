@@ -4,6 +4,7 @@ import { pathIdentityKey, readTextIfExists } from '../../infra/fsutil.js';
 import type { MachineConfig, ProjectBinding } from '../../schema/index.js';
 import { extractManagedBlock, sha256 } from '../markers.js';
 import type { HubPaths } from '../sot/home.js';
+import { readLegacyMachineCompat, resolveLegacyProjectHub } from '../sot/legacy-machine-compat.js';
 import { discoverHubs, loadCustomTargets, loadMachineConfig } from '../sot/loader.js';
 import { resolveProject, resolveSystem } from '../sot/resolver.js';
 import { createTargetRegistry, planProjectProjections } from '../sync/index.js';
@@ -88,17 +89,19 @@ export async function checkHubAndProjects(
     return { issues };
   }
 
-  const hubMap = await discoverHubs(paths, machine.external_hubs);
+  const hubMap = await discoverHubs(paths);
+  const legacyCompat = await readLegacyMachineCompat(paths.machineConfigPath);
   const missingHubs = new Set<string>();
   for (const [name, binding] of Object.entries(machine.projects)) {
-    if (!hubMap.has(binding.hub) && !missingHubs.has(binding.hub)) {
-      missingHubs.add(binding.hub);
+    const projectHub = await resolveLegacyProjectHub(name, binding.profile, legacyCompat, hubMap);
+    if (!hubMap.has(projectHub) && !missingHubs.has(projectHub)) {
+      missingHubs.add(projectHub);
       issues.push({
         level: 'error',
         code: 'HUB_NOT_FOUND',
         project: name,
-        message: `项目 "${name}" 绑定的配置库 "${binding.hub}" 目录缺失`,
-        hint: `请恢复配置库 "${binding.hub}"，或运行 "ahub detach --hub ${binding.hub}" 解绑`,
+        message: `项目 "${name}" 绑定的配置库 "${projectHub}" 目录缺失`,
+        hint: `请恢复配置库 "${projectHub}"，或运行 "ahub detach --hub ${projectHub}" 解绑`,
       });
     }
   }

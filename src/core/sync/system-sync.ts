@@ -10,7 +10,6 @@ import {
   type DiscoveredHub,
   discoverHubs,
   loadCustomTargets,
-  loadMachineConfig,
 } from '../sot/loader.js';
 import { hubDirOf, type ResolvedSystemConfig, resolveSystem } from '../sot/resolver.js';
 import { collectPlannedDiffs } from './diff-renderer.js';
@@ -59,7 +58,6 @@ async function assertSystemScopeIsolation(
   system: ResolvedSystemConfig,
   paths: HubPaths,
   hubMap: ReadonlyMap<string, DiscoveredHub>,
-  externalHubs?: Record<string, string>,
 ): Promise<void> {
   if (system.hub !== 'system') {
     throw new AgentHubError(
@@ -76,12 +74,12 @@ async function assertSystemScopeIsolation(
   }
   for (const skill of system.skills) {
     assertHubReferenceAllowed('system', skill.sourceHub, hubMap, 'Skill', skill.name);
-    const skillHubDir = hubDirOf(paths, skill.sourceHub, hubMap, externalHubs);
+    const skillHubDir = hubDirOf(paths, skill.sourceHub, hubMap);
     await assertPathInsideHubDir(skill.sourceDir, skillHubDir, `系统级 Skill "${skill.name}"`);
   }
   for (const agent of system.agents) {
     assertHubReferenceAllowed('system', agent.sourceHub, hubMap, 'Agent', agent.name);
-    const agentHubDir = hubDirOf(paths, agent.sourceHub, hubMap, externalHubs);
+    const agentHubDir = hubDirOf(paths, agent.sourceHub, hubMap);
     await assertPathInsideHubDir(agent.sourcePath, agentHubDir, `系统级 Agent "${agent.name}"`);
   }
 }
@@ -200,10 +198,9 @@ export async function executeSyncSystem(
   const userHome = opts.userHomeDir ?? os.homedir();
   const paths = getHubPaths(homeDir);
 
-  const machine = await loadMachineConfig(paths.machineConfigPath).catch(() => undefined);
-  const hubMap = await discoverHubs(paths, machine?.external_hubs);
+  const hubMap = await discoverHubs(paths);
   const system = await resolveSystem(homeDir);
-  await assertSystemScopeIsolation(system, paths, hubMap, machine?.external_hubs);
+  await assertSystemScopeIsolation(system, paths, hubMap);
 
   const customTargets = await loadCustomTargets(homeDir);
   const registry = createTargetRegistry({

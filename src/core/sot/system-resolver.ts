@@ -116,7 +116,6 @@ export function hubDirOf(
   paths: HubPaths,
   hub: HubId | 'system' | 'builtin',
   hubMap?: ReadonlyMap<HubId, DiscoveredHub>,
-  externalHubs?: Record<string, string>,
 ): string {
   if (hub === 'system') {
     return paths.systemDir;
@@ -124,7 +123,7 @@ export function hubDirOf(
   if (hub === 'builtin') {
     return getBuiltinRootDir();
   }
-  return hubMap?.get(hub)?.dir ?? getNamedHubDir(paths, hub, externalHubs);
+  return hubMap?.get(hub)?.dir ?? getNamedHubDir(paths, hub);
 }
 
 export function toRuleSegment(
@@ -177,12 +176,11 @@ export async function resolveMcpRefWithSource(
   defaultHub: 'system' | HubId,
   ref: string,
   hubMap: ReadonlyMap<HubId, DiscoveredHub>,
-  externalHubs?: Record<string, string>,
 ): Promise<Record<string, SourcedMcpEntry>> {
   const parsed = parseScopedRef(ref, defaultHub);
   assertHubReferenceAllowed(ownerScope, parsed.hub, hubMap, 'MCP', ref);
 
-  const hubDir = hubDirOf(paths, parsed.hub, hubMap, externalHubs);
+  const hubDir = hubDirOf(paths, parsed.hub, hubMap);
   const candidate = parsed.name.endsWith('.yaml')
     ? path.join(hubDir, parsed.name)
     : path.join(hubDir, 'mcp', `${parsed.name}.yaml`);
@@ -234,7 +232,7 @@ export async function resolveSystemInternal(
   machine: MachineConfig,
   hubMapArg?: ReadonlyMap<HubId, DiscoveredHub>,
 ): Promise<ResolvedSystemConfig> {
-  const hubMap = hubMapArg ?? (await discoverHubs(paths, machine.external_hubs));
+  const hubMap = hubMapArg ?? (await discoverHubs(paths));
   const systemDir = paths.systemDir;
   await assertPathInsideHubDir(systemDir, paths.homeDir, '系统级 system 目录');
 
@@ -259,7 +257,7 @@ export async function resolveSystemInternal(
     for (const skillRef of config.skills ?? []) {
       const parsed = parseScopedRef(skillRef, 'system');
       assertHubReferenceAllowed('system', parsed.hub, hubMap, 'Skill', skillRef);
-      const skillHubDir = hubDirOf(paths, parsed.hub, hubMap, machine.external_hubs);
+      const skillHubDir = hubDirOf(paths, parsed.hub, hubMap);
       const sourceDir = path.join(skillHubDir, 'skills', parsed.name);
       await assertPathInsideHubDir(sourceDir, skillHubDir, `系统级 Skill "${parsed.name}"`);
       skillMap.set(parsed.name, { name: parsed.name, sourceHub: parsed.hub, sourceDir });
@@ -268,7 +266,7 @@ export async function resolveSystemInternal(
     for (const agentRef of config.agents ?? []) {
       const parsed = parseScopedRef(agentRef, 'system');
       assertHubReferenceAllowed('system', parsed.hub, hubMap, 'Agent', agentRef);
-      const agentHubDir = hubDirOf(paths, parsed.hub, hubMap, machine.external_hubs);
+      const agentHubDir = hubDirOf(paths, parsed.hub, hubMap);
       const fileName = parsed.name.endsWith('.md') ? parsed.name : `${parsed.name}.md`;
       const sourcePath = path.join(agentHubDir, 'agents', fileName);
       await assertPathInsideHubDir(sourcePath, agentHubDir, `系统级 Agent "${parsed.name}"`);
@@ -284,14 +282,7 @@ export async function resolveSystemInternal(
     }
 
     for (const mcpRef of config.mcp ?? []) {
-      const entries = await resolveMcpRefWithSource(
-        paths,
-        'system',
-        'system',
-        mcpRef,
-        hubMap,
-        machine.external_hubs,
-      );
+      const entries = await resolveMcpRefWithSource(paths, 'system', 'system', mcpRef, hubMap);
       for (const [serverName, entry] of Object.entries(entries)) {
         assertHubReferenceAllowed('system', entry.sourceHub, hubMap, 'MCP', mcpRef);
         mcpServers[serverName] = entry.config;
@@ -315,12 +306,12 @@ export async function resolveSystemInternal(
   const agents = Array.from(agentMap.values());
   for (const skill of skills) {
     assertHubReferenceAllowed('system', skill.sourceHub, hubMap, 'Skill', skill.name);
-    const skillHubDir = hubDirOf(paths, skill.sourceHub, hubMap, machine.external_hubs);
+    const skillHubDir = hubDirOf(paths, skill.sourceHub, hubMap);
     await assertPathInsideHubDir(skill.sourceDir, skillHubDir, `系统级 Skill "${skill.name}"`);
   }
   for (const agent of agents) {
     assertHubReferenceAllowed('system', agent.sourceHub, hubMap, 'Agent', agent.name);
-    const agentHubDir = hubDirOf(paths, agent.sourceHub, hubMap, machine.external_hubs);
+    const agentHubDir = hubDirOf(paths, agent.sourceHub, hubMap);
     await assertPathInsideHubDir(agent.sourcePath, agentHubDir, `系统级 Agent "${agent.name}"`);
   }
 

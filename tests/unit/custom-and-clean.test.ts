@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stringify as stringifyYaml } from 'yaml';
 import { removeManagedBlock, upsertManagedBlock } from '../../src/core/markers.js';
-import { initHub } from '../../src/core/sot/hub-init.js';
+import { initLegacyHub } from '../../src/core/sot/hub-init.js';
 import { addProject } from '../../src/core/sot/project-manager.js';
 import { cleanProjectProjections } from '../../src/core/sync/cleaner.js';
 import { syncProject } from '../../src/core/sync/engine.js';
@@ -76,7 +76,7 @@ describe('custom-targets & cleanProjectProjections', () => {
       'utf8',
     );
 
-    await initHub({ home: hubHome });
+    await initLegacyHub({ home: hubHome });
 
     // Prepare skill & MCP in default hub
     const defaultHubDir = path.join(hubHome, 'hubs', 'default');

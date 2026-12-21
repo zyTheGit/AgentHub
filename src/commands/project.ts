@@ -33,12 +33,10 @@ export function registerProjectCommands(program: Command): void {
 
       console.log(`✔ 成功纳管项目: ${result.name}`);
       console.log(`  物理路径: ${result.binding.path}`);
-      console.log(`  归属 Hub: ${result.binding.hub}`);
+      console.log(`  归属 Hub: ${result.hub}`);
       console.log(`  绑定 Profile: ${result.binding.profile}`);
       if (result.overlayCreated) {
-        console.log(
-          `  已在 ${result.binding.hub} Hub 自动创建 overlays/${result.name}/ 覆盖层模版`,
-        );
+        console.log(`  已在 ${result.hub} Hub 自动创建 overlays/${result.name}/ 覆盖层模版`);
       }
       console.log(
         `  提示：运行 "ahub sync ${result.name}" 完成项目投影（或 "ahub sync" 同步系统级+全部项目）`,

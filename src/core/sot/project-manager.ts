@@ -17,6 +17,10 @@ import {
 } from '../../schema/index.js';
 import { AgentHubError } from '../errors.js';
 import { getHubPaths, getNamedHubDir, normalizeHubPath } from './home.js';
+import {
+  readLegacyMachineCompat,
+  serializeMachineWithLegacyHubs,
+} from './legacy-machine-compat.js';
 import { discoverHubs, loadMachineConfig } from './loader.js';
 
 export interface AddProjectOptions {
@@ -30,6 +34,8 @@ export interface AddProjectOptions {
 
 export interface AddProjectResult {
   readonly name: string;
+  /** @deprecated 过渡期兼容旧多 Hub 命令输出（#11 移除 --hub 后删除）。 */
+  readonly hub: HubId;
   readonly binding: ProjectBinding;
   readonly overlayCreated: boolean;
 }
@@ -109,7 +115,8 @@ export async function addProject(
     }
   }
 
-  const hubMap = await discoverHubs(paths, machine.external_hubs);
+  const compat = await readLegacyMachineCompat(paths.machineConfigPath);
+  const hubMap = await discoverHubs(paths);
   const fallbackHub = hubMap.has('default')
     ? 'default'
     : (Array.from(hubMap.keys())[0] ?? 'default');
@@ -128,14 +135,13 @@ export async function addProject(
   const gitExclude = opts.gitExclude ?? Boolean(discoveredHub?.manifest.isolated);
 
   const binding: ProjectBinding = {
-    hub,
     path: normalizedPath,
     profile,
     targets,
     git_exclude: gitExclude,
   };
 
-  const hubDir = discoveredHub?.dir ?? getNamedHubDir(paths, hub, machine.external_hubs);
+  const hubDir = discoveredHub?.dir ?? getNamedHubDir(paths, hub);
   const overlayDir = path.join(hubDir, 'overlays', projectName);
   await ensureDir(overlayDir);
 
@@ -174,10 +180,17 @@ export async function addProject(
       [projectName]: binding,
     },
   };
-  await writeTextAtomic(paths.machineConfigPath, stringifyYaml(updatedMachine));
+  await writeTextAtomic(
+    paths.machineConfigPath,
+    serializeMachineWithLegacyHubs(updatedMachine, {
+      ...compat.projectHubs,
+      [projectName]: hub,
+    }),
+  );
 
   return {
     name: projectName,
+    hub,
     binding,
     overlayCreated,
   };
@@ -187,13 +200,14 @@ export async function addProject(
 export async function listProjects(homeDir: string): Promise<ProjectListItem[]> {
   const paths = getHubPaths(homeDir);
   const machine = await loadMachineConfig(paths.machineConfigPath);
+  const compat = await readLegacyMachineCompat(paths.machineConfigPath);
   const items: ProjectListItem[] = [];
 
   for (const [name, binding] of Object.entries(machine.projects)) {
     const pathExists = binding.path ? await dirExists(binding.path) : false;
     items.push({
       name,
-      hub: binding.hub,
+      hub: compat.projectHubs[name] ?? 'default',
       path: binding.path,
       profile: binding.profile,
       targets: [...binding.targets],
@@ -228,22 +242,24 @@ export async function removeProject(
   }
 
   if (!existing) {
-    throw new AgentHubError(
-      'PROJECT_NOT_FOUND',
-      `项目 "${name}" 未在 machine.yaml 中注册`,
-      2,
-    );
+    throw new AgentHubError('PROJECT_NOT_FOUND', `项目 "${name}" 未在 machine.yaml 中注册`, 2);
   }
 
+  const compat = await readLegacyMachineCompat(paths.machineConfigPath);
   const remaining = { ...machine.projects };
   delete remaining[resolvedName];
+  const remainingHubs = { ...compat.projectHubs };
+  delete remainingHubs[resolvedName];
 
   await writeTextAtomic(
     paths.machineConfigPath,
-    stringifyYaml({
-      ...machine,
-      projects: remaining,
-    }),
+    serializeMachineWithLegacyHubs(
+      {
+        ...machine,
+        projects: remaining,
+      },
+      remainingHubs,
+    ),
   );
 
   let fingerprintRemoved = false;
@@ -257,7 +273,7 @@ export async function removeProject(
     }
   }
 
-  const hubDir = getNamedHubDir(paths, existing.hub, machine.external_hubs);
+  const hubDir = getNamedHubDir(paths, compat.projectHubs[resolvedName] ?? 'default');
   const overlayDir = path.join(hubDir, 'overlays', resolvedName);
   let overlayExisted = false;
   let overlayPurged = false;

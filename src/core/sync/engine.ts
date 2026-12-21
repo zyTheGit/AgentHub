@@ -118,8 +118,7 @@ async function executeSyncProject(
   const { staleKeysByFile, foldedKeyComposites } = partitionFoldedStaleJsonKeys(prevManifest, activeJsonTargets);
   const { staleSetsByFile, foldedSetComposites } = partitionFoldedStaleJsonSets(prevManifest, activeSetTargets);
 
-  const machine = await loadMachineConfig(paths.machineConfigPath).catch(() => undefined);
-  const hubMap = await discoverHubs(paths, machine?.external_hubs);
+  const hubMap = await discoverHubs(paths);
   const isIsolatedHub = Boolean(hubMap.get(resolved.hub)?.manifest.isolated);
   const mcpPlan = globalOnly
     ? { files: [] as ProjectedFile[], notices: [] as SyncNotice[], agyPluginGuides: [] }

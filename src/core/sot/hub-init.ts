@@ -10,6 +10,7 @@ import {
   type TargetId,
 } from '../../schema/index.js';
 import { AgentHubError } from '../errors.js';
+import { type GlobalInitOptions, type GlobalInitResult, initGlobalHome } from './global-init.js';
 import {
   getHubPaths,
   type HubPaths,
@@ -18,6 +19,10 @@ import {
   saveBootstrapHome,
 } from './home.js';
 import { collectMissingMcpEnvVars, type MissingMcpEnvVar } from './hub-detach.js';
+import {
+  readLegacyMachineCompat,
+  serializeMachineWithLegacyHubs,
+} from './legacy-machine-compat.js';
 import { discoverHubs, loadMachineConfig, loadOverlayConfig } from './loader.js';
 
 export {
@@ -30,11 +35,7 @@ export {
   type MissingMcpEnvVar,
 } from './hub-detach.js';
 
-export interface InitHubOptions {
-  readonly home?: string;
-  readonly force?: boolean;
-  readonly targets?: TargetId[];
-}
+export type InitHubOptions = GlobalInitOptions;
 
 export interface HubInitResult {
   readonly homeDir: string;
@@ -101,7 +102,9 @@ export async function initRepoLocal(
 ): Promise<RepoLocalInitResult> {
   const projectDir = normalizeHubPath(options.dir ?? process.cwd());
   const force = Boolean(options.force);
-  const targets = options.targets?.length ? [...options.targets] : ['agy', 'claude', 'cursor', 'codex'];
+  const targets = options.targets?.length
+    ? [...options.targets]
+    : ['agy', 'claude', 'cursor', 'codex'];
   const configDir = normalizeHubPath(path.join(projectDir, '.agenthub'));
 
   await ensureDir(path.join(configDir, 'rules'));
@@ -152,10 +155,11 @@ export async function initRepoLocal(
 }
 
 /**
- * 初始化 v1.0 Global Home（`system/`、`hubs/default/` 与 `.local/machine.yaml`）骨架，
- * 并写入 `~/.config/agent-hub/bootstrap.json`。
+ * 过渡期旧版多 Hub 骨架初始化（`system/`、`hubs/default/` 与 `.local/machine.yaml`），
+ * 仅供尚未迁移的旧命令与旧测试夹具沿用；CLI `ahub init --global` 使用 `initHub`/扁平骨架。
+ * 待 #12 移除多 Hub 命令后删除。
  */
-export async function initHub(options: InitHubOptions = {}): Promise<HubInitResult> {
+export async function initLegacyHub(options: InitHubOptions = {}): Promise<HubInitResult> {
   const homeDir = options.home ? normalizeHubPath(options.home) : await resolveHubHome();
   const force = Boolean(options.force);
   const paths = getHubPaths(homeDir);
@@ -288,11 +292,20 @@ export async function initHub(options: InitHubOptions = {}): Promise<HubInitResu
   return { homeDir: paths.homeDir, paths, createdFiles, bootstrapPath };
 }
 
+/**
+ * 初始化扁平 Global Home（默认生成扁平骨架；传入 `repo` 时从远程 Git 仓库拉取）。
+ * 与 `ahub init --global` CLI 行为一致。
+ */
+export async function initHub(options: InitHubOptions = {}): Promise<GlobalInitResult> {
+  return initGlobalHome(options);
+}
+
 async function scanHubOverlays(
   hubDir: string,
   hubId: HubId,
   isolated: boolean,
   projects: Record<string, ProjectBinding>,
+  projectHubs: Record<string, string>,
 ): Promise<void> {
   const overlaysDir = path.join(hubDir, 'overlays');
   if (!(await dirExists(overlaysDir))) {
@@ -312,18 +325,18 @@ async function scanHubOverlays(
     const projName = overlay.name ?? entry.name;
     if (!projects[projName]) {
       projects[projName] = {
-        hub: hubId,
         path: '',
         profile: overlay.profile,
         targets: overlay.targets ?? [...DEFAULT_TARGETS],
         git_exclude: overlay.git_exclude ?? isolated,
       };
+      projectHubs[projName] = hubId;
     }
   }
 }
 
 /**
- * 新机克隆 Global Home 仓库后重建 `.local/machine.yaml`（自动发现 `hubs/<id>/` 与 `external_hubs`）。
+ * 新机克隆 Global Home 仓库后重建 `.local/machine.yaml`（自动发现旧版 `hubs/<id>/` 覆盖层）。
  */
 export async function restoreHub(options: RestoreHubOptions = {}): Promise<HubRestoreResult> {
   const homeDir = options.home ? normalizeHubPath(options.home) : await resolveHubHome();
@@ -333,9 +346,12 @@ export async function restoreHub(options: RestoreHubOptions = {}): Promise<HubRe
   const existingMachine = existingText
     ? await loadMachineConfig(paths.machineConfigPath)
     : undefined;
+  const legacyCompat = existingText
+    ? await readLegacyMachineCompat(paths.machineConfigPath)
+    : { projectHubs: {} };
 
   const hasSystemDir = await dirExists(paths.systemDir);
-  const hubMap = await discoverHubs(paths, existingMachine?.external_hubs);
+  const hubMap = await discoverHubs(paths);
 
   if (!hasSystemDir && hubMap.size === 0) {
     throw new AgentHubError(
@@ -351,9 +367,10 @@ export async function restoreHub(options: RestoreHubOptions = {}): Promise<HubRe
   const mergedProjects: Record<string, ProjectBinding> = {
     ...(existingMachine?.projects ?? {}),
   };
+  const projectHubs: Record<string, string> = { ...legacyCompat.projectHubs };
 
   for (const hub of hubMap.values()) {
-    await scanHubOverlays(hub.dir, hub.id, hub.manifest.isolated, mergedProjects);
+    await scanHubOverlays(hub.dir, hub.id, hub.manifest.isolated, mergedProjects, projectHubs);
   }
 
   const missingProjectPaths: Array<{ name: string; path: string }> = [];
@@ -367,11 +384,13 @@ export async function restoreHub(options: RestoreHubOptions = {}): Promise<HubRe
     version: 1,
     global_targets: existingMachine?.global_targets ?? [...DEFAULT_TARGETS],
     skill_link_mode: existingMachine?.skill_link_mode ?? 'junction',
-    ...(existingMachine?.external_hubs ? { external_hubs: existingMachine.external_hubs } : {}),
     projects: mergedProjects,
   };
 
-  await writeTextAtomic(paths.machineConfigPath, stringifyYaml(rebuilt));
+  await writeTextAtomic(
+    paths.machineConfigPath,
+    serializeMachineWithLegacyHubs(rebuilt, projectHubs),
+  );
   const bootstrapPath = await saveBootstrapHome(paths.homeDir);
   const missingEnvVars = await collectMissingMcpEnvVars(paths.homeDir, options.env ?? process.env);
 

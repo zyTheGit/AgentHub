@@ -15,6 +15,10 @@ import {
   resolveHubHome,
 } from '../core/sot/index.js';
 import {
+  readLegacyMachineCompat,
+  resolveLegacyProjectHub,
+} from '../core/sot/legacy-machine-compat.js';
+import {
   captureProjectDetachBefore,
   cleanGlobalProjections,
   cleanLocalProjections,
@@ -25,7 +29,7 @@ import {
   removeHub,
   SnapshotRecorder,
 } from '../core/sync/index.js';
-import { type HubId, HubIdSchema, type TargetId } from '../schema/index.js';
+import { type HubId, HubIdSchema, type ProjectBinding, type TargetId } from '../schema/index.js';
 
 export interface DetachCliOptions {
   readonly hub?: string;
@@ -207,16 +211,20 @@ async function detachSingleProject(
 async function detachIsolatedHub(homeDir: string, hubId: HubId, dryRun: boolean): Promise<void> {
   const paths = getHubPaths(homeDir);
   const machine = await loadMachineConfig(paths.machineConfigPath);
-  const hubMap = await discoverHubs(paths, machine.external_hubs);
+  const legacyCompat = await readLegacyMachineCompat(paths.machineConfigPath);
+  const hubMap = await discoverHubs(paths);
   const customTargets = await loadCustomTargets(homeDir);
 
-  const targetProjects = Object.entries(machine.projects)
-    .filter(([, binding]) => binding.hub === hubId)
-    .sort(([a], [b]) => a.localeCompare(b));
+  const targetProjects: Array<[string, ProjectBinding]> = [];
+  for (const [name, binding] of Object.entries(machine.projects)) {
+    const hub = await resolveLegacyProjectHub(name, binding.profile, legacyCompat, hubMap);
+    if (hub === hubId) {
+      targetProjects.push([name, binding]);
+    }
+  }
+  targetProjects.sort(([a], [b]) => a.localeCompare(b));
 
-  const recorder = dryRun
-    ? undefined
-    : new SnapshotRecorder(homeDir, 'detach', { scope: 'mixed' });
+  const recorder = dryRun ? undefined : new SnapshotRecorder(homeDir, 'detach', { scope: 'mixed' });
   if (recorder) {
     for (const [projName, binding] of targetProjects) {
       await captureProjectDetachBefore(recorder, homeDir, projName, binding.path);
@@ -373,8 +381,7 @@ async function detachHubTarget(homeDir: string, target: string, dryRun: boolean)
 
   if (target !== 'all') {
     const paths = getHubPaths(homeDir);
-    const machine = await loadMachineConfig(paths.machineConfigPath);
-    const hubMap = await discoverHubs(paths, machine.external_hubs);
+    const hubMap = await discoverHubs(paths);
     const discovered = hubMap.get(target);
     if (discovered?.manifest.isolated) {
       await detachIsolatedHub(homeDir, target, dryRun);
@@ -419,9 +426,15 @@ async function detachHubTarget(homeDir: string, target: string, dryRun: boolean)
 export function registerDetachCommand(program: Command): void {
   program
     .command('detach [project]')
-    .description('解绑指定项目、本地 .agenthub/ 或命名配置库（Hub），安全剥离托管块、JSON 键与技能软链')
+    .description(
+      '解绑指定项目、本地 .agenthub/ 或命名配置库（Hub），安全剥离托管块、JSON 键与技能软链',
+    )
     .option('--hub <id>', '按 Hub ID 批量卸载（或传 all 卸载全部 Hub）')
-    .option('--local', '按当前目录 .agenthub/state/manifest.json 剥离本地投影（零 Global Home 依赖）', false)
+    .option(
+      '--local',
+      '按当前目录 .agenthub/state/manifest.json 剥离本地投影（零 Global Home 依赖）',
+      false,
+    )
     .option('-d, --dry-run', '模拟执行，预览将要解绑与清理的目标但不实际修改磁盘')
     .option('--purge-overlay', '单项目解绑时同时彻底清理 Hub 中的 overlays/<project>/ 覆盖层目录')
     .addHelpText(

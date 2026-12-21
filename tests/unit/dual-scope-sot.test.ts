@@ -6,7 +6,7 @@ import { stringify as stringifyYaml } from 'yaml';
 import {
   detachNamedHub,
   getHubPaths,
-  initHub,
+  initLegacyHub,
   loadMachineConfig,
   resolveProject,
   resolveSystem,
@@ -120,7 +120,7 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
   });
 
   it('deduplicates same-source skills & MCP between System and Project while allowing cross-source override', async () => {
-    await initHub({ home: hubHome });
+    await initLegacyHub({ home: hubHome });
     const paths = getHubPaths(hubHome);
     const projDir = path.join(tmpRoot, 'proj-a');
     await mkdir(projDir, { recursive: true });
@@ -239,7 +239,7 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
   });
 
   it('enforces Fail-Closed ISOLATION_VIOLATION if system/config.yaml references an isolated: true hub', async () => {
-    await initHub({ home: hubHome });
+    await initLegacyHub({ home: hubHome });
     const paths = getHubPaths(hubHome);
     const workDir = path.join(paths.hubsDir, 'work');
     await mkdir(workDir, { recursive: true });
@@ -261,7 +261,7 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
   });
 
   it('restores arbitrary named hubs and reports missing MCP env vars', async () => {
-    await initHub({ home: hubHome });
+    await initLegacyHub({ home: hubHome });
     const paths = getHubPaths(hubHome);
     const ossDir = path.join(paths.hubsDir, 'oss');
     await mkdir(path.join(ossDir, 'overlays', 'oss-cli'), { recursive: true });
@@ -301,11 +301,15 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
     ]);
 
     const machine = await loadMachineConfig(paths.machineConfigPath);
-    expect(machine.projects['oss-cli']?.hub).toBe('oss');
+    expect(machine.projects['oss-cli']).toMatchObject({
+      path: '',
+      profile: 'default',
+    });
+    expect(machine.projects['oss-cli']).not.toHaveProperty('hub');
   });
 
   it('detachNamedHub previews on dry-run and cleans target hub state while keeping other hubs intact', async () => {
-    await initHub({ home: hubHome });
+    await initLegacyHub({ home: hubHome });
     const paths = getHubPaths(hubHome);
     const workDir = path.join(paths.hubsDir, 'work');
     await mkdir(workDir, { recursive: true });

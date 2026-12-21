@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { buildCli } from '../../src/cli.js';
 import type { AgentHubError } from '../../src/core/errors.js';
-import { addProject, getHubPaths, initHub, loadMachineConfig } from '../../src/core/sot/index.js';
+import { addProject, getHubPaths, initLegacyHub, loadMachineConfig } from '../../src/core/sot/index.js';
 import {
   type HubRemoveTarget,
   removeHub,
@@ -115,7 +115,7 @@ describe('remove commands & cleanup', () => {
   });
 
   it('top-level ahub remove --clean cleans MCP projections, overlay targets, and fingerprints while preserving user content', async () => {
-    await initHub({ home: hubHome });
+    await initLegacyHub({ home: hubHome });
     const paths = getHubPaths(hubHome);
     const defaultHubDir = path.join(paths.hubsDir, 'default');
 
@@ -283,7 +283,7 @@ describe('remove commands & cleanup', () => {
   });
 
   it('supports removing a project by directory path via ahub remove <path> -c', async () => {
-    await initHub({ home: hubHome });
+    await initLegacyHub({ home: hubHome });
     const paths = getHubPaths(hubHome);
 
     const projectDir = path.join(tmpRoot, 'path-target-app');
@@ -325,7 +325,7 @@ describe('remove commands & cleanup', () => {
   });
 
   it('supports ahub remove --purge-overlay to completely clean overlays directory', async () => {
-    await initHub({ home: hubHome });
+    await initLegacyHub({ home: hubHome });
     const paths = getHubPaths(hubHome);
     const projectDir = path.join(tmpRoot, 'purge-overlay-app');
     await mkdir(projectDir, { recursive: true });
@@ -346,7 +346,7 @@ describe('remove commands & cleanup', () => {
   });
 
   it('hub remove supports dry-run, hub-scoped isolation (work vs personal), safe symlink removal, and hub remove all', async () => {
-    await initHub({ home: hubHome });
+    await initLegacyHub({ home: hubHome });
     const paths = getHubPaths(hubHome);
     const personalDir = path.join(paths.hubsDir, 'personal');
     const workDir = path.join(paths.hubsDir, 'work');

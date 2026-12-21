@@ -6,6 +6,8 @@ import { pathIdentityKey, readTextIfExists } from '../../infra/fsutil.js';
 import {
   type CustomTargetsRegistry,
   CustomTargetsRegistrySchema,
+  type GlobalConfig,
+  GlobalConfigSchema,
   type HubId,
   HubIdSchema,
   type HubManifest,
@@ -18,8 +20,9 @@ import {
   OverlaySchema,
   type ProfileConfig,
   ProfileSchema,
+  type ProjectOverrideConfig,
+  ProjectOverrideSchema,
   type SystemConfig,
-  SystemConfigSchema,
 } from '../../schema/index.js';
 import { AgentHubError } from '../errors.js';
 import { discoverHubIds, getNamedHubDir, type HubPaths } from './home.js';
@@ -40,11 +43,18 @@ export interface DiscoveredHub {
   readonly manifest: HubManifest;
 }
 
-/** system/config.yaml 加载结果（允许文件缺失以支持极简规则扫描）。 */
+/** system/config.yaml 旧版加载结果（允许文件缺失以支持极简规则扫描）。 */
 export interface LoadedSystemConfig {
   readonly exists: boolean;
   readonly filePath: string;
   readonly config?: SystemConfig;
+}
+
+/** 扁平中心库根目录 config.yaml 加载结果（允许文件缺失）。 */
+export interface LoadedGlobalConfig {
+  readonly exists: boolean;
+  readonly filePath: string;
+  readonly config?: GlobalConfig;
 }
 
 /** 通用 YAML 文件加载与 Zod 校验。 */
@@ -145,15 +155,12 @@ export async function loadHubManifestOrDefault(
   return loadHubManifest(hubDir);
 }
 
-/** 发现所有已挂载命名配置库（`<home>/hubs/<id>` + `machine.external_hubs`）。 */
-export async function discoverHubs(
-  paths: HubPaths,
-  externalHubs?: Record<string, string>,
-): Promise<Map<HubId, DiscoveredHub>> {
-  const ids = await discoverHubIds(paths, externalHubs);
+/** @deprecated 发现旧版 `<home>/hubs/<id>` 命名配置库（仅过渡期兼容，#12 移除）。 */
+export async function discoverHubs(paths: HubPaths): Promise<Map<HubId, DiscoveredHub>> {
+  const ids = await discoverHubIds(paths);
   const map = new Map<HubId, DiscoveredHub>();
   for (const id of ids) {
-    const dir = getNamedHubDir(paths, id, externalHubs);
+    const dir = getNamedHubDir(paths, id);
     const manifest = await loadHubManifestOrDefault(dir, id);
     map.set(id, { id, dir, manifest });
   }
@@ -214,15 +221,41 @@ export async function loadCustomTargets(homeDir: string): Promise<CustomTargetsR
   return loadYamlWithSchema(filePath, CustomTargetsRegistrySchema, 'custom-targets.yaml');
 }
 
-/** 加载 Layer 0 系统级配置（system/config.yaml，缺失返回 exists=false）。 */
+/** 加载旧版 Layer 0 系统级配置（system/config.yaml，缺失返回 exists=false）。 */
 export async function loadSystemConfig(systemDir: string): Promise<LoadedSystemConfig> {
   const filePath = path.join(systemDir, 'config.yaml');
   const raw = await readTextIfExists(filePath);
   if (raw === undefined) {
     return { exists: false, filePath };
   }
-  const config = await loadYamlWithSchema(filePath, SystemConfigSchema, 'system/config.yaml');
+  const config = await loadYamlWithSchema(filePath, GlobalConfigSchema, 'system/config.yaml');
   return { exists: true, filePath, config };
+}
+
+/** 加载扁平中心库根目录 `<home>/config.yaml`（缺失返回 exists=false）。 */
+export async function loadGlobalConfig(homeDir: string): Promise<LoadedGlobalConfig> {
+  const filePath = path.join(homeDir, 'config.yaml');
+  const raw = await readTextIfExists(filePath);
+  if (raw === undefined) {
+    return { exists: false, filePath };
+  }
+  const config = await loadYamlWithSchema(filePath, GlobalConfigSchema, 'config.yaml');
+  return { exists: true, filePath, config };
+}
+
+/** 加载扁平中心库单文件技术栈模板 `<home>/profiles/<id>.yaml`。 */
+export async function loadFlatProfile(homeDir: string, profileId: string): Promise<ProfileConfig> {
+  const filePath = path.join(homeDir, 'profiles', `${profileId}.yaml`);
+  return loadYamlWithSchema(filePath, ProfileSchema, `profiles/${profileId}.yaml`);
+}
+
+/** 加载扁平中心库单项目覆盖 `<home>/projects/<name>.yaml`。 */
+export async function loadProjectOverride(
+  homeDir: string,
+  projectName: string,
+): Promise<ProjectOverrideConfig> {
+  const filePath = path.join(homeDir, 'projects', `${projectName}.yaml`);
+  return loadYamlWithSchema(filePath, ProjectOverrideSchema, `projects/${projectName}.yaml`);
 }
 
 /** 加载 MCP 注册表 YAML（不存在或为空返回空表）。 */
@@ -296,7 +329,6 @@ export async function resolveProfileChain(
   ownerHub: HubId,
   profileRefs: string | readonly string[],
   hubMap: ReadonlyMap<HubId, DiscoveredHub>,
-  externalHubs?: Record<string, string>,
 ): Promise<LoadedProfileNode[]> {
   const ordered: LoadedProfileNode[] = [];
   const visited = new Set<string>();
@@ -326,7 +358,7 @@ export async function resolveProfileChain(
       return;
     }
 
-    const hubDir = hubMap.get(parsed.hub)?.dir ?? getNamedHubDir(paths, parsed.hub, externalHubs);
+    const hubDir = hubMap.get(parsed.hub)?.dir ?? getNamedHubDir(paths, parsed.hub);
     const profileDir = path.join(hubDir, 'profiles', parsed.name);
     await assertPathInsideHubDir(profileDir, hubDir, `Profile "${key}"`);
     const config = await loadProfileConfig(path.join(profileDir, 'profile.yaml'));

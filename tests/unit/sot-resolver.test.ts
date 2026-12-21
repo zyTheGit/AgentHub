@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { runDoctor } from '../../src/core/doctor/index.js';
 import { getHubPaths } from '../../src/core/sot/home.js';
-import { initHub } from '../../src/core/sot/hub-init.js';
+import { initLegacyHub } from '../../src/core/sot/hub-init.js';
 import { discoverHubs, loadMachineConfig, resolveProfileChain } from '../../src/core/sot/loader.js';
 import { addProject } from '../../src/core/sot/project-manager.js';
 import { resolveProject, resolveSystem } from '../../src/core/sot/resolver.js';
@@ -417,7 +417,7 @@ describe('sot-resolver module (v1.0 Global Home)', () => {
         JSON.stringify({ name: 'sample-app' }),
       );
 
-      await initHub({ home: tmpHome });
+      await initLegacyHub({ home: tmpHome });
       const paths = getHubPaths(tmpHome);
 
       await addProject(tmpHome, { path: projDir, name: 'sample-app' });

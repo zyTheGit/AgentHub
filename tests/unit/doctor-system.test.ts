@@ -10,7 +10,7 @@ import {
   checkSystemProjection,
 } from '../../src/core/doctor/checks-system.js';
 import { upsertManagedBlock } from '../../src/core/markers.js';
-import { getHubPaths, initHub, loadMachineConfig } from '../../src/core/sot/index.js';
+import { getHubPaths, initLegacyHub, loadMachineConfig } from '../../src/core/sot/index.js';
 import { SKILL_MANIFEST_FILE } from '../../src/core/sync/skill-linker.js';
 import { buildAgyProjectPluginId } from '../../src/core/sync/target-registry.js';
 
@@ -28,7 +28,7 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
     prevConfigRoot = process.env.AGENT_HUB_CONFIG_ROOT;
     process.env.AGENT_HUB_CONFIG_ROOT = path.join(fakeUserHome, '.config', 'agent-hub');
     vi.spyOn(os, 'homedir').mockReturnValue(fakeUserHome);
-    await initHub({ home: hubHome });
+    await initLegacyHub({ home: hubHome });
   });
 
   afterEach(async () => {

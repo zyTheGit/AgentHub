@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stringify as stringifyYaml } from 'yaml';
 import { buildCli } from '../../src/cli.js';
 import { runDoctor } from '../../src/core/doctor/index.js';
-import { getHubPaths, initHub, loadMachineConfig } from '../../src/core/sot/index.js';
+import { getHubPaths, initLegacyHub, loadMachineConfig } from '../../src/core/sot/index.js';
 import {
   buildAgyProjectPluginId,
   SKILL_MANIFEST_FILE,
@@ -81,7 +81,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
     process.env.AGENT_HUB_CONFIG_ROOT = path.join(fakeUserHome, '.config', 'agent-hub');
     delete process.env.AGENT_HUB_HOME;
     vi.spyOn(os, 'homedir').mockReturnValue(fakeUserHome);
-    await initHub({ home: hubHome });
+    await initLegacyHub({ home: hubHome });
   });
 
   afterEach(async () => {

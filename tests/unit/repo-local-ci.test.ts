@@ -7,7 +7,7 @@ import { buildCli } from '../../src/cli.js';
 import { runDoctorCi } from '../../src/core/doctor/index.js';
 import {
   getRepoLocalPaths,
-  initHub,
+  initLegacyHub,
   resolveProject,
   resolveRepoLocalProject,
 } from '../../src/core/sot/index.js';
@@ -214,7 +214,7 @@ describe('Repo-local .agenthub/ mode, 4-layer composition & ahub doctor --ci', (
     await mkdir(fakeUserHome, { recursive: true });
     vi.spyOn(os, 'homedir').mockReturnValue(fakeUserHome);
 
-    await initHub({ home: homeDir, targets: ['claude', 'codex'] });
+    await initLegacyHub({ home: homeDir, targets: ['claude', 'codex'] });
 
     // Layer 0 (System): 添加一个 system skill 与 system MCP
     await mkdir(path.join(homeDir, 'system', 'skills', 'sys-skill'), { recursive: true });

@@ -12,7 +12,7 @@ import {
   runDoctor,
 } from '../../src/core/doctor/index.js';
 import { getHubPaths, type HubPaths } from '../../src/core/sot/home.js';
-import { addProject, initHub, loadMachineConfig } from '../../src/core/sot/index.js';
+import { addProject, initLegacyHub, loadMachineConfig } from '../../src/core/sot/index.js';
 import { syncProject, syncSystem } from '../../src/core/sync/index.js';
 import type { ProjectBinding } from '../../src/schema/index.js';
 
@@ -46,7 +46,7 @@ describe('doctor checks', () => {
     await fs.mkdir(fakeUserHome, { recursive: true });
     vi.spyOn(os, 'homedir').mockReturnValue(fakeUserHome);
 
-    await initHub({ home: hubHome });
+    await initLegacyHub({ home: hubHome });
     const dedupPaths = getHubPaths(hubHome);
 
     const sharedRule =
@@ -132,7 +132,6 @@ describe('doctor checks', () => {
 
     const projects: Record<string, ProjectBinding> = {
       'acme-ui-kit': {
-        hub: 'work',
         path: uiKitDir,
         profile: 'work-ui-lib',
         targets: ['claude'],
@@ -167,7 +166,7 @@ describe('doctor checks', () => {
     const homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(fakeUserHome);
 
     try {
-      await initHub({ home: hubHome });
+      await initLegacyHub({ home: hubHome });
       const hubPaths = getHubPaths(hubHome);
       const defaultHubDir = path.join(hubPaths.hubsDir, 'default');
 

@@ -1,6 +1,5 @@
 import { readdir, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { stringify as stringifyYaml } from 'yaml';
 import { readTextIfExists, writeTextAtomic } from '../../infra/fsutil.js';
 import type {
   HubId,
@@ -12,11 +11,11 @@ import type {
 import { buildAgyProjectPluginId, createTargetRegistry } from '../sync/target-registry.js';
 import { getHubPaths, getNamedHubDir } from './home.js';
 import {
-  discoverHubs,
-  loadCustomTargets,
-  loadMachineConfig,
-  loadOverlayConfig,
-} from './loader.js';
+  readLegacyMachineCompat,
+  resolveLegacyProjectHub,
+  serializeMachineWithLegacyHubs,
+} from './legacy-machine-compat.js';
+import { discoverHubs, loadCustomTargets, loadMachineConfig, loadOverlayConfig } from './loader.js';
 import { resolveProject, resolveSystem } from './resolver.js';
 
 /** 已启用 MCP 中缺失的环境变量占位符条目 */
@@ -253,12 +252,13 @@ export async function detachNamedHub(
   const dryRun = Boolean(opts.dryRun);
   const paths = getHubPaths(homeDir);
   const machine = await loadMachineConfig(paths.machineConfigPath);
-  const hubMap = await discoverHubs(paths, machine.external_hubs);
+  const legacyCompat = await readLegacyMachineCompat(paths.machineConfigPath);
+  const hubMap = await discoverHubs(paths);
   const customTargets = await loadCustomTargets(paths.homeDir);
   const registry = createTargetRegistry({ customTargets: customTargets.targets });
 
   const discovered = hubMap.get(hubId);
-  const hubDir = discovered?.dir ?? getNamedHubDir(paths, hubId, machine.external_hubs);
+  const hubDir = discovered?.dir ?? getNamedHubDir(paths, hubId);
   const isolated = discovered?.manifest.isolated ?? false;
 
   const detachedProjects: DetachedHubProject[] = [];
@@ -268,7 +268,8 @@ export async function detachNamedHub(
   for (const [name, binding] of Object.entries(machine.projects).sort(([a], [b]) =>
     a.localeCompare(b),
   )) {
-    if (binding.hub === hubId) {
+    const projectHub = await resolveLegacyProjectHub(name, binding.profile, legacyCompat, hubMap);
+    if (projectHub === hubId) {
       hubProjectNames.add(name);
       const mergedTargets = await resolveProjectTargetsWithOverlay(hubDir, name, binding.targets);
       detachedProjects.push({
@@ -291,7 +292,10 @@ export async function detachNamedHub(
       ...machine,
       projects: remainingProjects,
     };
-    await writeTextAtomic(paths.machineConfigPath, stringifyYaml(nextMachine));
+    await writeTextAtomic(
+      paths.machineConfigPath,
+      serializeMachineWithLegacyHubs(nextMachine, legacyCompat.projectHubs),
+    );
   }
 
   const removedFingerprints = await cleanStateJsonByNames(

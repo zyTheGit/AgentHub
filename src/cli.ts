@@ -24,7 +24,9 @@ export function buildCli(): Command {
       'after',
       `
 常用命令速查:
-  ahub init [--global]             初始化项目 .agenthub/ 或 Global Home 中心库
+  ahub init [--global]             初始化项目 .agenthub/ 或扁平 Global Home 中心库
+  ahub init --global --repo <url> [--branch <name>]
+                                   从指定 Git 仓库/分支拉取 Global Home 配置库
   ahub adopt [dir]                 从手写配置或 .ruler/.rulesync 无损收编 (别名: import)
   ahub sync --all                  一键全项目、全端规则与技能同步 (日常最高频, 简写: -a)
   ahub sync <项目名>               仅同步指定的一个项目 (别名: ahub s)
@@ -38,7 +40,7 @@ export function buildCli(): Command {
   ahub targets [--json]            查看默认启用及全部支持的客户端列表
 
 内置技能:
-  在 system/config.yaml 或 .agenthub/config.yaml 的 skills 中声明 builtin:agent-hub-workflow，
+  在 config.yaml 或 .agenthub/config.yaml 的 skills 中声明 builtin:agent-hub-workflow，
   升级 CLI 后运行 ahub sync --system（或 ahub sync）即可同步最新版官方工作流与配置结构技能。
 `,
     );

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { pathIdentityKey } from '../../infra/fsutil.js';
 import type { CustomTargetDefinition, TargetId } from '../../schema/index.js';
 import { getBuiltinRootDir, getHubPaths } from '../sot/home.js';
-import { discoverHubs, loadMachineConfig } from '../sot/loader.js';
+import { discoverHubs } from '../sot/loader.js';
 import {
   cleanManagedFile,
   cleanTomlManagedFile,
@@ -82,8 +82,7 @@ export async function cleanProjectProjections(
   let hubRoots: string[] | undefined;
   if (options.homeDir) {
     const paths = getHubPaths(options.homeDir);
-    const machine = await loadMachineConfig(paths.machineConfigPath).catch(() => undefined);
-    const hubMap = await discoverHubs(paths, machine?.external_hubs);
+    const hubMap = await discoverHubs(paths);
     hubRoots = [
       paths.systemDir,
       getBuiltinRootDir(),

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { stringify as stringifyYaml } from 'yaml';
 import { buildCli } from '../../src/cli.js';
 import { EXIT_CODES } from '../../src/core/errors.js';
-import { initHub } from '../../src/core/sot/index.js';
+import { initLegacyHub } from '../../src/core/sot/index.js';
 import {
   getManifestPath,
   listSnapshots,
@@ -51,7 +51,7 @@ describe('diff renderer & transactional snapshot/revert', () => {
     process.env.AGENT_HUB_HOME = homeDir;
     process.env.AGENT_HUB_CONFIG_ROOT = path.join(tmpRoot, 'config-root');
 
-    await initHub({ home: homeDir });
+    await initLegacyHub({ home: homeDir });
 
     // 配置 machine.yaml：纳管 my-project，启用 claude + cursor + codex
     const machinePath = path.join(homeDir, '.local', 'machine.yaml');

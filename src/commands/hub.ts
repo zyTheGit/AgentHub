@@ -3,11 +3,12 @@ import type { Command } from 'commander';
 import {
   discoverHubs,
   getHubPaths,
-  initHub,
+  initLegacyHub,
   loadMachineConfig,
   resolveHubHome,
   restoreHub,
 } from '../core/sot/index.js';
+import { readLegacyMachineCompat } from '../core/sot/legacy-machine-compat.js';
 import { syncSystem } from '../core/sync/index.js';
 
 async function isDirectory(dirPath: string): Promise<boolean> {
@@ -30,7 +31,7 @@ export function registerHubCommands(program: Command): void {
     .action(async (options: { home?: string; force?: boolean }, cmd: Command) => {
       const globalOpts = cmd.optsWithGlobals() as { home?: string };
       const explicitHome = options.home ?? globalOpts.home;
-      const result = await initHub({
+      const result = await initLegacyHub({
         home: explicitHome,
         force: options.force,
       });
@@ -110,7 +111,7 @@ export function registerHubCommands(program: Command): void {
       const homeDir = await resolveHubHome(globalOpts.home);
       const paths = getHubPaths(homeDir);
       const machine = await loadMachineConfig(paths.machineConfigPath).catch(() => undefined);
-      const hubMap = await discoverHubs(paths, machine?.external_hubs);
+      const hubMap = await discoverHubs(paths);
 
       console.log('AgentHub 状态汇总:');
       console.log(`  Hub 根目录 : ${homeDir}`);
@@ -136,6 +137,7 @@ export function registerHubCommands(program: Command): void {
         return;
       }
 
+      const legacyCompat = await readLegacyMachineCompat(paths.machineConfigPath);
       const projects = Object.entries(machine.projects);
       console.log(`\n已纳管项目 (${projects.length} 个):`);
       if (projects.length === 0) {
@@ -143,8 +145,9 @@ export function registerHubCommands(program: Command): void {
       } else {
         for (const [name, binding] of projects) {
           const exists = binding.path ? await isDirectory(binding.path) : false;
+          const hubLabel = legacyCompat.projectHubs[name] ?? 'default';
           console.log(
-            `  - ${name.padEnd(24)} [${binding.hub.padEnd(10)}] profile: ${binding.profile.padEnd(20)} ${exists ? '✔' : '✖ 路径缺失'} (${binding.path})`,
+            `  - ${name.padEnd(24)} [${hubLabel.padEnd(10)}] profile: ${binding.profile.padEnd(20)} ${exists ? '✔' : '✖ 路径缺失'} (${binding.path})`,
           );
         }
       }

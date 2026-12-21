@@ -209,7 +209,7 @@ export async function checkDomainIsolationAudit(
   const effectiveUserHome = path.resolve(userHomeDir ?? os.homedir());
   const customTargets = await loadCustomTargets(homeDir);
   const registry = createTargetRegistry({ customTargets: customTargets.targets, userHomeDir });
-  const hubMap = await discoverHubs(paths, machine.external_hubs);
+  const hubMap = await discoverHubs(paths);
   const isolatedHubs = Array.from(hubMap.values()).filter((h) => h.manifest.isolated);
   const sharedHubs = Array.from(hubMap.values()).filter((h) => !h.manifest.isolated);
 

@@ -4,6 +4,7 @@ import type { BundleSettings, McpServerConfig } from '../../schema/index.js';
 import { DEFAULT_TARGETS } from '../../schema/index.js';
 import { AgentHubError } from '../errors.js';
 import { getHubPaths } from './home.js';
+import { readLegacyMachineCompat, resolveLegacyProjectHub } from './legacy-machine-compat.js';
 import {
   assertHubReferenceAllowed,
   assertPathInsideHubDir,
@@ -131,10 +132,16 @@ export async function resolveProject(
     );
   }
 
-  const hubMap = await discoverHubs(paths, machine.external_hubs);
-  const ownerHub = binding.hub;
+  const hubMap = await discoverHubs(paths);
+  const legacyCompat = await readLegacyMachineCompat(paths.machineConfigPath);
+  const ownerHub = await resolveLegacyProjectHub(
+    projectName,
+    binding.profile,
+    legacyCompat,
+    hubMap,
+  );
   const ownerManifest = hubMap.get(ownerHub)?.manifest;
-  const hubDir = hubDirOf(paths, ownerHub, hubMap, machine.external_hubs);
+  const hubDir = hubDirOf(paths, ownerHub, hubMap);
   const overlayDir = path.join(hubDir, 'overlays', projectName);
   const overlayYamlPath = path.join(overlayDir, 'overlay.yaml');
   const overlayMdPath = path.join(overlayDir, 'overlay.md');
@@ -164,7 +171,6 @@ export async function resolveProject(
     ownerHub,
     [effectiveProfile, ...overlayExtends],
     hubMap,
-    machine.external_hubs,
   );
 
   const ruleSegments: RuleSegment[] = [];
@@ -187,7 +193,7 @@ export async function resolveProject(
   }
 
   for (const node of profileChain) {
-    const nodeHubDir = hubDirOf(paths, node.hub, hubMap, machine.external_hubs);
+    const nodeHubDir = hubDirOf(paths, node.hub, hubMap);
     ruleSegments.push(
       ...(await collectProfileRules(node.dir, 'profile', node.key, node.config.rules, nodeHubDir)),
     );
@@ -195,7 +201,7 @@ export async function resolveProject(
     for (const skillRef of node.config.skills ?? []) {
       const parsed = parseScopedRef(skillRef, node.hub);
       assertHubReferenceAllowed(ownerHub, parsed.hub, hubMap, 'Skill', skillRef);
-      const skillHubDir = hubDirOf(paths, parsed.hub, hubMap, machine.external_hubs);
+      const skillHubDir = hubDirOf(paths, parsed.hub, hubMap);
       const sourceDir = path.join(skillHubDir, 'skills', parsed.name);
       await assertPathInsideHubDir(sourceDir, skillHubDir, `Skill "${parsed.name}"`);
       skillMap.set(parsed.name, { name: parsed.name, sourceHub: parsed.hub, sourceDir });
@@ -204,7 +210,7 @@ export async function resolveProject(
     for (const agentRef of node.config.agents ?? []) {
       const parsed = parseScopedRef(agentRef, node.hub);
       assertHubReferenceAllowed(ownerHub, parsed.hub, hubMap, 'Agent', agentRef);
-      const agentHubDir = hubDirOf(paths, parsed.hub, hubMap, machine.external_hubs);
+      const agentHubDir = hubDirOf(paths, parsed.hub, hubMap);
       const fileName = parsed.name.endsWith('.md') ? parsed.name : `${parsed.name}.md`;
       const sourcePath = path.join(agentHubDir, 'agents', fileName);
       await assertPathInsideHubDir(sourcePath, agentHubDir, `Agent "${parsed.name}"`);
@@ -220,14 +226,7 @@ export async function resolveProject(
     }
 
     for (const mcpRef of node.config.mcp ?? []) {
-      const entries = await resolveMcpRefWithSource(
-        paths,
-        ownerHub,
-        node.hub,
-        mcpRef,
-        hubMap,
-        machine.external_hubs,
-      );
+      const entries = await resolveMcpRefWithSource(paths, ownerHub, node.hub, mcpRef, hubMap);
       for (const [serverName, entry] of Object.entries(entries)) {
         sourcedMcpMap.set(serverName, entry);
       }
@@ -250,7 +249,7 @@ export async function resolveProject(
   for (const skillRef of overlay?.skills ?? []) {
     const parsed = parseScopedRef(skillRef, ownerHub);
     assertHubReferenceAllowed(ownerHub, parsed.hub, hubMap, 'Skill', skillRef);
-    const skillHubDir = hubDirOf(paths, parsed.hub, hubMap, machine.external_hubs);
+    const skillHubDir = hubDirOf(paths, parsed.hub, hubMap);
     const sourceDir = path.join(skillHubDir, 'skills', parsed.name);
     await assertPathInsideHubDir(sourceDir, skillHubDir, `Overlay Skill "${parsed.name}"`);
     skillMap.set(parsed.name, { name: parsed.name, sourceHub: parsed.hub, sourceDir });
@@ -259,7 +258,7 @@ export async function resolveProject(
   for (const agentRef of overlay?.agents ?? []) {
     const parsed = parseScopedRef(agentRef, ownerHub);
     assertHubReferenceAllowed(ownerHub, parsed.hub, hubMap, 'Agent', agentRef);
-    const agentHubDir = hubDirOf(paths, parsed.hub, hubMap, machine.external_hubs);
+    const agentHubDir = hubDirOf(paths, parsed.hub, hubMap);
     const fileName = parsed.name.endsWith('.md') ? parsed.name : `${parsed.name}.md`;
     const sourcePath = path.join(agentHubDir, 'agents', fileName);
     await assertPathInsideHubDir(sourcePath, agentHubDir, `Overlay Agent "${parsed.name}"`);
@@ -275,14 +274,7 @@ export async function resolveProject(
   }
 
   for (const mcpRef of overlay?.mcp ?? []) {
-    const entries = await resolveMcpRefWithSource(
-      paths,
-      ownerHub,
-      ownerHub,
-      mcpRef,
-      hubMap,
-      machine.external_hubs,
-    );
+    const entries = await resolveMcpRefWithSource(paths, ownerHub, ownerHub, mcpRef, hubMap);
     for (const [serverName, entry] of Object.entries(entries)) {
       sourcedMcpMap.set(serverName, entry);
     }

@@ -9,7 +9,7 @@ import { extractManagedBlock } from '../../src/core/markers.js';
 import {
   addProject,
   getHubPaths,
-  initHub,
+  initLegacyHub,
   loadMachineConfig,
   restoreHub,
 } from '../../src/core/sot/index.js';
@@ -122,8 +122,8 @@ go 1.23
   });
 
   it('completes init -> project add -> sync -> idempotency -> doctor -> restore -> detach', async () => {
-    // 1. ahub init --global (via initHub)
-    const initRes = await initHub({ home: hubHome });
+    // 1. ahub init --global (via initLegacyHub)
+    const initRes = await initLegacyHub({ home: hubHome });
     expect(initRes.homeDir).toBe(hubHome.replace(/\\/g, '/'));
     expect(await exists(path.join(hubHome, 'system', 'config.yaml'))).toBe(true);
     expect(await exists(path.join(hubHome, 'hubs', 'default', 'hub.yaml'))).toBe(true);
@@ -236,7 +236,7 @@ go 1.23
       hub: 'work',
       profile: 'work-web-app',
     });
-    expect(addedWeb.binding.hub).toBe('work');
+    expect(addedWeb.hub).toBe('work');
     expect(addedWeb.binding.profile).toBe('work-web-app');
 
     const addedApi = await addProject(hubHome, {
@@ -244,7 +244,7 @@ go 1.23
       hub: 'work',
       profile: 'work-api-service',
     });
-    expect(addedApi.binding.hub).toBe('work');
+    expect(addedApi.hub).toBe('work');
     expect(addedApi.binding.profile).toBe('work-api-service');
 
     const addedTs = await addProject(hubHome, {
@@ -252,7 +252,7 @@ go 1.23
       hub: 'personal',
       profile: 'personal-dev',
     });
-    expect(addedTs.binding.hub).toBe('personal');
+    expect(addedTs.hub).toBe('personal');
     expect(addedTs.binding.profile).toBe('personal-dev');
 
     // 3. syncSystemAndAllProjects

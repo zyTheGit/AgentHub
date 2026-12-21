@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { readdir, stat, unlink } from 'node:fs/promises';
+import { readdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -11,14 +11,23 @@ import {
 import { type HubId, HubIdSchema } from '../../schema/index.js';
 import { getConfigRoot } from '../env.js';
 
-/** Hub 核心目录与本机状态路径集合（v1.0 Global Home）。 */
+/** 扁平中心库（Global Home）根目录、统一资产池与本机状态路径集合。 */
 export interface HubPaths {
   readonly homeDir: string;
-  readonly systemDir: string;
-  readonly hubsDir: string;
+  readonly configPath: string;
+  readonly rulesDir: string;
+  readonly skillsDir: string;
+  readonly agentsDir: string;
+  readonly mcpPath: string;
+  readonly profilesDir: string;
+  readonly projectsDir: string;
   readonly localDir: string;
   readonly machineConfigPath: string;
   readonly stateDir: string;
+  /** @deprecated 旧版多 Hub 布局路径，仅过渡期兼容（#12 移除）。 */
+  readonly systemDir: string;
+  /** @deprecated 旧版命名配置库布局路径，仅过渡期兼容（#12 移除）。 */
+  readonly hubsDir: string;
 }
 
 interface BootstrapConfig {
@@ -151,40 +160,34 @@ export async function removeBootstrapHomeIfMatches(
   return true;
 }
 
-/** 根据 Hub 根目录派生 v1.0 Global Home 路径集合。 */
+/** 根据中心库根目录派生扁平中心库路径集合。 */
 export function getHubPaths(homeDir: string): HubPaths {
   const resolved = normalizeHubPath(homeDir);
   const localDir = normalizeHubPath(path.join(resolved, '.local'));
   return {
     homeDir: resolved,
-    systemDir: normalizeHubPath(path.join(resolved, 'system')),
-    hubsDir: normalizeHubPath(path.join(resolved, 'hubs')),
+    configPath: normalizeHubPath(path.join(resolved, 'config.yaml')),
+    rulesDir: normalizeHubPath(path.join(resolved, 'rules')),
+    skillsDir: normalizeHubPath(path.join(resolved, 'skills')),
+    agentsDir: normalizeHubPath(path.join(resolved, 'agents')),
+    mcpPath: normalizeHubPath(path.join(resolved, 'mcp.yaml')),
+    profilesDir: normalizeHubPath(path.join(resolved, 'profiles')),
+    projectsDir: normalizeHubPath(path.join(resolved, 'projects')),
     localDir,
     machineConfigPath: normalizeHubPath(path.join(localDir, 'machine.yaml')),
     stateDir: normalizeHubPath(path.join(localDir, 'state')),
+    systemDir: normalizeHubPath(path.join(resolved, 'system')),
+    hubsDir: normalizeHubPath(path.join(resolved, 'hubs')),
   };
 }
 
-/** 解析指定命名配置库的物理根目录（支持 external_hubs 映射）。 */
-export function getNamedHubDir(
-  paths: HubPaths,
-  hubId: HubId,
-  externalHubs?: Record<string, string>,
-): string {
-  const extPath = externalHubs?.[hubId]?.trim();
-  if (extPath) {
-    return normalizeHubPath(
-      path.isAbsolute(extPath) ? extPath : path.resolve(paths.homeDir, extPath),
-    );
-  }
+/** @deprecated 旧版命名配置库路径解析，仅过渡期兼容（#12 移除）。 */
+export function getNamedHubDir(paths: HubPaths, hubId: HubId): string {
   return normalizeHubPath(path.join(paths.hubsDir, hubId));
 }
 
-/** 自动发现 `<home>/hubs/` 下的命名配置库及 `external_hubs` 中声明的外部库。 */
-export async function discoverHubIds(
-  paths: HubPaths,
-  externalHubs?: Record<string, string>,
-): Promise<HubId[]> {
+/** @deprecated 旧版命名配置库发现，仅过渡期兼容（#12 移除）。 */
+export async function discoverHubIds(paths: HubPaths): Promise<HubId[]> {
   const ids = new Set<HubId>();
   try {
     const entries = await readdir(paths.hubsDir, { withFileTypes: true });
@@ -195,20 +198,6 @@ export async function discoverHubIds(
     }
   } catch {
     // hubs/ 目录尚未创建时跳过
-  }
-
-  for (const [extId, extDir] of Object.entries(externalHubs ?? {})) {
-    if (!HubIdSchema.safeParse(extId).success) {
-      continue;
-    }
-    const resolved = getNamedHubDir(paths, extId, externalHubs);
-    try {
-      if ((await stat(resolved)).isDirectory()) {
-        ids.add(extId);
-      }
-    } catch {
-      // 外部目录不存在时暂不计入就绪库
-    }
   }
 
   return Array.from(ids).sort((a, b) => a.localeCompare(b));

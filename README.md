@@ -99,7 +99,7 @@ ahub sync
 - **系统级（`system/`）**：全电脑所有项目通用的“个人习惯”，只装进你的用户主目录（如 `~/.claude/`），不会塞进具体项目里。
 - **项目级（`.agenthub/`）**：跟着单个项目的 Git 仓库走，团队同事拉下来就能共用。
 - **个人/技术栈库（`hubs/personal/`）**：把同类型项目的规范（比如所有 TS 项目）做成共享模板（`Profile`），改一处批量更新多个项目。
-- **隔离工作区与微调补丁（`hubs/work/` & `overlays/`）**：公司规范可设 `isolated: true` 防止和个人配置混在一起；单个项目的本机特殊需求写在 `overlay.yaml` 里，还能开启 `git_exclude: true` 不污染团队 `git status`。
+- **隔离工作区与微调补丁（`hubs/work/` & `overlays/`）**：团队规范可设 `isolated: true` 防止和个人配置混在一起；单个项目的本机特殊需求写在 `overlay.yaml` 里，还能开启 `git_exclude: true` 不污染团队 `git status`。
 
 不管哪一层，配置文件里声明“要发什么”都只有这 **6 个通用字段**（全都是可选的，用哪个写哪个）：
 - `rules`：给 AI 看的文字规矩（放在同级 `rules/` 目录）

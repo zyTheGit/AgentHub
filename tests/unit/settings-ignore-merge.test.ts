@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runDoctor } from '../../src/core/doctor/index.js';
-import { initHub } from '../../src/core/sot/hub-init.js';
+import { initLegacyHub } from '../../src/core/sot/hub-init.js';
 import { cleanProjectProjections } from '../../src/core/sync/cleaner.js';
 import { syncProject } from '../../src/core/sync/engine.js';
 import {
@@ -32,7 +32,7 @@ describe('Settings permissions/hooks & Ignore surgical merge', () => {
     homeDir = path.join(tmpDir, 'hub-home');
     projectDir = path.join(tmpDir, 'demo-project');
     await fs.mkdir(projectDir, { recursive: true });
-    await initHub({ home: homeDir });
+    await initLegacyHub({ home: homeDir });
   });
 
   afterEach(async () => {
