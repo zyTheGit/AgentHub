@@ -110,7 +110,7 @@ async function collectHubMcpCandidatePaths(
 ): Promise<string[]> {
   const candidates: string[] = [];
   if (includeSystem) {
-    candidates.push(path.join(paths.systemDir, 'mcp.yaml'));
+    candidates.push(paths.mcpPath);
   }
   for (const hubId of hubIds) {
     const hubDir = hubMap.get(hubId)?.dir ?? getNamedHubDir(paths, hubId);

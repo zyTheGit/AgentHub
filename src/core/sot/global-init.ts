@@ -52,7 +52,7 @@ const FLAT_CONFIG_YAML = [
   'version: 1',
   'description: Layer 0 global baseline',
   'rules:',
-  '  - core/00-core-habits.md',
+  '  - core/*',
   '# Add builtin:agent-hub-workflow to sync the official workflow skill with CLI upgrades',
   'skills: []',
   'agents: []',

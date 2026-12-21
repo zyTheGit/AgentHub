@@ -159,7 +159,7 @@ export async function resolveProject(
     }
   }
 
-  const system = await resolveSystemInternal(paths, machine, hubMap);
+  const system = await resolveSystemInternal(paths, machine);
   const repoLocal =
     binding.path && (await hasRepoLocalConfig(binding.path))
       ? await resolveRepoLocalProject(binding.path)
@@ -299,11 +299,7 @@ export async function resolveProject(
   const deduplicatedSkills: ResolvedSkillRef[] = [];
   for (const skill of skillMap.values()) {
     const sysSkill = systemSkillMap.get(skill.name);
-    if (
-      sysSkill &&
-      sysSkill.sourceHub === skill.sourceHub &&
-      pathIdentityKey(sysSkill.sourceDir) === pathIdentityKey(skill.sourceDir)
-    ) {
+    if (sysSkill && pathIdentityKey(sysSkill.sourceDir) === pathIdentityKey(skill.sourceDir)) {
       deduplicatedSkills.push(skill);
     } else {
       skills.push(skill);

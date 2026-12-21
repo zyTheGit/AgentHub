@@ -88,7 +88,7 @@ describe('sot-resolver module (v1.0 Global Home)', () => {
   });
 
   describe('resolveSystem & resolveProject dual-scope deterministic merge', () => {
-    it('separates Layer 0 (system/config.yaml) from Layer 2 (Profile + extends) -> Layer 3 (Overlay)', async () => {
+    it('separates Layer 0 (root config.yaml) from Layer 2 (Profile + extends) -> Layer 3 (Overlay)', async () => {
       const paths = getHubPaths(tmpHome);
       const personalDir = path.join(paths.hubsDir, 'personal');
       const projPath = path.join(tmpHome, 'workspace', 'my-web-app');
@@ -112,24 +112,24 @@ describe('sot-resolver module (v1.0 Global Home)', () => {
         }),
       );
 
-      // 2. Layer 0: system/config.yaml + system/mcp.yaml
-      await fs.mkdir(path.join(paths.systemDir, 'rules'), { recursive: true });
+      // 2. Layer 0: 根目录扁平 config.yaml + rules/ + mcp.yaml
+      await fs.mkdir(path.join(paths.rulesDir, 'core'), { recursive: true });
       await fs.writeFile(
-        path.join(paths.systemDir, 'config.yaml'),
+        paths.configPath,
         stringifyYaml({
           version: 1,
-          rules: ['00-global.md'],
+          rules: ['core/*'],
           skills: [],
           agents: [],
-          mcp: [],
+          mcp: ['global-mcp'],
         }),
       );
       await fs.writeFile(
-        path.join(paths.systemDir, 'rules', '00-global.md'),
+        path.join(paths.rulesDir, 'core', '00-global.md'),
         '# Global Core Guidelines\nAlways write tests.',
       );
       await fs.writeFile(
-        path.join(paths.systemDir, 'mcp.yaml'),
+        paths.mcpPath,
         stringifyYaml({
           servers: {
             'global-mcp': { command: 'npx', args: ['-y', 'global-server'] },
@@ -230,12 +230,12 @@ describe('sot-resolver module (v1.0 Global Home)', () => {
       );
 
       const system = await resolveSystem(tmpHome);
-      expect(system.hub).toBe('system');
+      expect(system.hub).toBe('global');
       expect(system.ruleSegments).toHaveLength(1);
       expect(system.ruleSegments[0]).toMatchObject({
         layer: 'global',
-        name: '00-global.md',
-        source: 'system',
+        name: 'core/00-global.md',
+        source: 'config.yaml',
         activation: 'always',
       });
       expect(Object.keys(system.mcpServers)).toEqual(['global-mcp']);
@@ -267,7 +267,7 @@ describe('sot-resolver module (v1.0 Global Home)', () => {
         name: 'overlay.md',
         source: 'personal:overlays/my-web-app',
       });
-      expect(resolved.inheritedSystem.systemRuleNames).toEqual(['00-global.md']);
+      expect(resolved.inheritedSystem.systemRuleNames).toEqual(['core/00-global.md']);
       expect(resolved.inheritedSystem.systemMcpNames).toEqual(['global-mcp']);
 
       const skillNames = resolved.skills.map((s) => s.name);
@@ -308,11 +308,10 @@ describe('sot-resolver module (v1.0 Global Home)', () => {
       );
     });
 
-    it('enforces isolation when system/config.yaml references an isolated: true hub skill', async () => {
+    it('rejects legacy <hub>:<asset> cross-hub prefix in root config.yaml', async () => {
       const paths = getHubPaths(tmpHome);
       const workDir = path.join(paths.hubsDir, 'work');
       await fs.mkdir(paths.localDir, { recursive: true });
-      await fs.mkdir(path.join(paths.systemDir, 'rules'), { recursive: true });
       await fs.mkdir(path.join(workDir, 'skills', 'internal-tool'), { recursive: true });
 
       await fs.writeFile(
@@ -320,7 +319,7 @@ describe('sot-resolver module (v1.0 Global Home)', () => {
         stringifyYaml({ version: 1, id: 'work', isolated: true }),
       );
       await fs.writeFile(
-        path.join(paths.systemDir, 'config.yaml'),
+        paths.configPath,
         stringifyYaml({
           version: 1,
           skills: ['work:internal-tool'],
@@ -337,7 +336,7 @@ describe('sot-resolver module (v1.0 Global Home)', () => {
       );
 
       await expect(resolveSystem(tmpHome)).rejects.toThrowError(
-        expect.objectContaining({ code: 'ISOLATION_VIOLATION' }),
+        expect.objectContaining({ code: 'CONFIG_VALIDATION_ERROR', exitCode: 2 }),
       );
     });
 
@@ -455,7 +454,7 @@ describe('sot-resolver module (v1.0 Global Home)', () => {
       const projPath = path.join(tmpHome, 'workspace', 'composed-app');
       await fs.mkdir(projPath, { recursive: true });
       await fs.mkdir(paths.localDir, { recursive: true });
-      await fs.mkdir(path.join(paths.systemDir, 'rules'), { recursive: true });
+      await fs.mkdir(paths.rulesDir, { recursive: true });
       await fs.mkdir(personalDir, { recursive: true });
       await fs.mkdir(extraDir, { recursive: true });
 
@@ -681,7 +680,7 @@ describe('sot-resolver module (v1.0 Global Home)', () => {
       const projPath = path.join(tmpHome, 'workspace', 'diamond-app');
       await fs.mkdir(projPath, { recursive: true });
       await fs.mkdir(paths.localDir, { recursive: true });
-      await fs.mkdir(path.join(paths.systemDir, 'rules'), { recursive: true });
+      await fs.mkdir(paths.rulesDir, { recursive: true });
       await fs.mkdir(personalDir, { recursive: true });
 
       await fs.writeFile(
@@ -800,7 +799,7 @@ describe('sot-resolver module (v1.0 Global Home)', () => {
       const projPath = path.join(tmpHome, 'workspace', 'work-api');
       await fs.mkdir(projPath, { recursive: true });
       await fs.mkdir(paths.localDir, { recursive: true });
-      await fs.mkdir(path.join(paths.systemDir, 'rules'), { recursive: true });
+      await fs.mkdir(paths.rulesDir, { recursive: true });
       await fs.mkdir(workDir, { recursive: true });
       await fs.mkdir(personalDir, { recursive: true });
 
@@ -888,7 +887,7 @@ describe('sot-resolver module (v1.0 Global Home)', () => {
       const projPath = path.join(tmpHome, 'workspace', 'p-app');
       await fs.mkdir(projPath, { recursive: true });
       await fs.mkdir(paths.localDir, { recursive: true });
-      await fs.mkdir(path.join(paths.systemDir, 'rules'), { recursive: true });
+      await fs.mkdir(paths.rulesDir, { recursive: true });
       await fs.mkdir(personalDir, { recursive: true });
       await fs.mkdir(workDir, { recursive: true });
 

@@ -1,4 +1,14 @@
 export {
+  type AssetKind,
+  type AssetPoolDeclaration,
+  type AssetPoolOptions,
+  type AssetPoolResolution,
+  type AssetPoolRoots,
+  globToRegExp,
+  resolveAssetPool,
+  type UnmatchedAssetRef,
+} from './asset-pool.js';
+export {
   type GlobalInitOptions,
   type GlobalInitResult,
   initGlobalHome,
@@ -81,7 +91,6 @@ export {
   type InheritedSystemAudit,
   type ResolvedAgentRef,
   type ResolvedProjectConfig,
-  type ResolvedSkillRef,
   type ResolvedSystemConfig,
   type RuleSegment,
   resolveProject,

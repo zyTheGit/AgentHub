@@ -84,7 +84,7 @@ export async function cleanProjectProjections(
     const paths = getHubPaths(options.homeDir);
     const hubMap = await discoverHubs(paths);
     hubRoots = [
-      paths.systemDir,
+      paths.skillsDir,
       getBuiltinRootDir(),
       ...Array.from(hubMap.values()).map((h) => h.dir),
     ];

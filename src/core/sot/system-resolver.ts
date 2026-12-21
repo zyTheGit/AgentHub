@@ -9,57 +9,36 @@ import type {
   TargetId,
   TargetOptions,
 } from '../../schema/index.js';
-import {
-  parseRuleFrontmatter,
-  type RuleActivation,
-  type RuleTriggerMetadata,
-} from '../sync/target-registry.js';
+import { AgentHubError } from '../errors.js';
+import { type AssetPoolRoots, resolveAssetPool, type UnmatchedAssetRef } from './asset-pool.js';
 import { getBuiltinRootDir, getHubPaths, getNamedHubDir, type HubPaths } from './home.js';
 import {
   assertHubReferenceAllowed,
   assertPathInsideHubDir,
   type DiscoveredHub,
-  discoverHubs,
   listMarkdownFiles,
+  loadGlobalConfig,
   loadMachineConfig,
   loadMcpRegistry,
-  loadSystemConfig,
   parseScopedRef,
 } from './loader.js';
+import {
+  type ResolvedAgentRef,
+  type ResolvedSkillRef,
+  type RuleSegment,
+  toRuleSegment,
+} from './rule-segment.js';
 
-/** 合并后的单段规则内容（含激活模式与触发元数据）。 */
-export interface RuleSegment {
-  readonly layer: 'global' | 'repo-local' | 'profile' | 'overlay';
-  readonly source: string;
-  readonly name: string;
-  /** 去除 YAML frontmatter 后的规则正文（LF 归一化、去尾部空白） */
-  readonly content: string;
-  /** 原始规则文本（LF 归一化、去尾部空白，供模块化条件规则透传 frontmatter） */
-  readonly rawContent?: string;
-  /** SoT 源规则绝对路径 */
-  readonly sourcePath?: string;
-  readonly activation: RuleActivation;
-  readonly trigger: RuleTriggerMetadata;
-}
+export {
+  type ResolvedAgentRef,
+  type ResolvedSkillRef,
+  type RuleSegment,
+  toRuleSegment,
+} from './rule-segment.js';
 
-/** 解析后的 Skill 引用（指向源目录）。 */
-export interface ResolvedSkillRef {
-  readonly name: string;
-  readonly sourceHub: HubId | 'system' | 'builtin';
-  readonly sourceDir: string;
-}
-
-/** 解析后的 Agent 角色定义引用。 */
-export interface ResolvedAgentRef {
-  readonly name: string;
-  readonly sourceHub: HubId | 'system';
-  readonly sourcePath: string;
-  readonly content: string;
-}
-
-/** 系统级（Layer 0 / User Scope）解析结果（Fail-Closed 严禁混入 isolated: true 子库资产）。 */
+/** 全局底座（Layer 0 / User Scope）解析结果（仅投影用户主目录，绝不进入项目 AGENTS.md）。 */
 export interface ResolvedSystemConfig {
-  readonly hub: 'system';
+  readonly hub: 'global';
   readonly globalDir: string;
   readonly hasSystemConfig: boolean;
   readonly targets: TargetId[];
@@ -68,6 +47,8 @@ export interface ResolvedSystemConfig {
   readonly skills: ResolvedSkillRef[];
   readonly agents: ResolvedAgentRef[];
   readonly mcpServers: Record<string, McpServerConfig>;
+  /** 声明但未匹配任何资产池条目的引用（供 #13 空匹配诊断消费） */
+  readonly unmatchedAssets: readonly UnmatchedAssetRef[];
   readonly settings?: BundleSettings;
   readonly ignore?: string[];
 }
@@ -114,37 +95,16 @@ export interface SourcedMcpEntry {
 
 export function hubDirOf(
   paths: HubPaths,
-  hub: HubId | 'system' | 'builtin',
+  hub: HubId | 'system' | 'global' | 'builtin',
   hubMap?: ReadonlyMap<HubId, DiscoveredHub>,
 ): string {
-  if (hub === 'system') {
-    return paths.systemDir;
+  if (hub === 'system' || hub === 'global') {
+    return paths.homeDir;
   }
   if (hub === 'builtin') {
     return getBuiltinRootDir();
   }
   return hubMap?.get(hub)?.dir ?? getNamedHubDir(paths, hub);
-}
-
-export function toRuleSegment(
-  layer: RuleSegment['layer'],
-  source: string,
-  name: string,
-  rawText: string,
-  sourcePath: string,
-): RuleSegment {
-  const normalizedRaw = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trimEnd();
-  const parsed = parseRuleFrontmatter(normalizedRaw);
-  return {
-    layer,
-    source,
-    name,
-    content: parsed.body.trimEnd(),
-    rawContent: normalizedRaw,
-    sourcePath,
-    activation: parsed.activation,
-    trigger: parsed.trigger,
-  };
 }
 
 export async function collectProfileRules(
@@ -227,110 +187,64 @@ export function stableMcpSignature(cfg: McpServerConfig): string {
   });
 }
 
+function assertGlobalExtendsRef(ref: string): void {
+  const trimmed = ref.trim();
+  const hasScopedPrefix = /^[A-Za-z0-9][A-Za-z0-9._-]*:/.test(trimmed);
+  const hasTraversal = trimmed.split(/[\\/]/).includes('..');
+  if (trimmed === '' || hasScopedPrefix || hasTraversal || path.isAbsolute(trimmed)) {
+    throw new AgentHubError(
+      'CONFIG_VALIDATION_ERROR',
+      `无效的 extends 引用 "${ref}"：全局 config.yaml 不再解析 <hub>:<asset> 跨库前缀`,
+      2,
+      { hint: '请使用 profiles/<id> 名称，且不得包含域前缀或越界路径' },
+    );
+  }
+}
+
 export async function resolveSystemInternal(
   paths: HubPaths,
   machine: MachineConfig,
-  hubMapArg?: ReadonlyMap<HubId, DiscoveredHub>,
 ): Promise<ResolvedSystemConfig> {
-  const hubMap = hubMapArg ?? (await discoverHubs(paths));
-  const systemDir = paths.systemDir;
-  await assertPathInsideHubDir(systemDir, paths.homeDir, '系统级 system 目录');
+  const homeDir = paths.homeDir;
+  const loadedConfig = await loadGlobalConfig(homeDir);
+  const config = loadedConfig.exists ? loadedConfig.config : undefined;
 
-  const loadedConfig = await loadSystemConfig(systemDir);
-  const ruleSegments: RuleSegment[] = [];
-  const skillMap = new Map<string, ResolvedSkillRef>();
-  const agentMap = new Map<string, ResolvedAgentRef>();
-  const mcpServers: Record<string, McpServerConfig> = {};
-
-  if (loadedConfig.exists && loadedConfig.config) {
-    const config = loadedConfig.config;
-
+  if (config) {
     for (const parentRef of config.extends ?? []) {
-      const parsed = parseScopedRef(parentRef, 'system');
-      assertHubReferenceAllowed('system', parsed.hub, hubMap, 'Profile', parentRef);
+      assertGlobalExtendsRef(parentRef);
     }
-
-    ruleSegments.push(
-      ...(await collectProfileRules(systemDir, 'global', 'system', config.rules, systemDir)),
-    );
-
-    for (const skillRef of config.skills ?? []) {
-      const parsed = parseScopedRef(skillRef, 'system');
-      assertHubReferenceAllowed('system', parsed.hub, hubMap, 'Skill', skillRef);
-      const skillHubDir = hubDirOf(paths, parsed.hub, hubMap);
-      const sourceDir = path.join(skillHubDir, 'skills', parsed.name);
-      await assertPathInsideHubDir(sourceDir, skillHubDir, `系统级 Skill "${parsed.name}"`);
-      skillMap.set(parsed.name, { name: parsed.name, sourceHub: parsed.hub, sourceDir });
-    }
-
-    for (const agentRef of config.agents ?? []) {
-      const parsed = parseScopedRef(agentRef, 'system');
-      assertHubReferenceAllowed('system', parsed.hub, hubMap, 'Agent', agentRef);
-      const agentHubDir = hubDirOf(paths, parsed.hub, hubMap);
-      const fileName = parsed.name.endsWith('.md') ? parsed.name : `${parsed.name}.md`;
-      const sourcePath = path.join(agentHubDir, 'agents', fileName);
-      await assertPathInsideHubDir(sourcePath, agentHubDir, `系统级 Agent "${parsed.name}"`);
-      const content = await readTextIfExists(sourcePath);
-      if (content !== undefined) {
-        agentMap.set(parsed.name, {
-          name: parsed.name,
-          sourceHub: parsed.hub,
-          sourcePath,
-          content: content.replace(/\r\n/g, '\n').trimEnd(),
-        });
-      }
-    }
-
-    for (const mcpRef of config.mcp ?? []) {
-      const entries = await resolveMcpRefWithSource(paths, 'system', 'system', mcpRef, hubMap);
-      for (const [serverName, entry] of Object.entries(entries)) {
-        assertHubReferenceAllowed('system', entry.sourceHub, hubMap, 'MCP', mcpRef);
-        mcpServers[serverName] = entry.config;
-      }
-    }
-  } else {
-    ruleSegments.push(
-      ...(await collectProfileRules(systemDir, 'global', 'system', undefined, systemDir)),
-    );
   }
 
-  const globalMcpPath = path.join(systemDir, 'mcp.yaml');
-  if (await readTextIfExists(globalMcpPath)) {
-    await assertPathInsideHubDir(globalMcpPath, systemDir, '系统级 MCP 配置');
-    const globalMcp = await loadMcpRegistry(globalMcpPath);
-    Object.assign(mcpServers, globalMcp.servers);
-  }
-
-  // Fail-Closed 终检：确保返回的所有系统级资产不引用 isolated: true 配置库且路径不溢出
-  const skills = Array.from(skillMap.values());
-  const agents = Array.from(agentMap.values());
-  for (const skill of skills) {
-    assertHubReferenceAllowed('system', skill.sourceHub, hubMap, 'Skill', skill.name);
-    const skillHubDir = hubDirOf(paths, skill.sourceHub, hubMap);
-    await assertPathInsideHubDir(skill.sourceDir, skillHubDir, `系统级 Skill "${skill.name}"`);
-  }
-  for (const agent of agents) {
-    assertHubReferenceAllowed('system', agent.sourceHub, hubMap, 'Agent', agent.name);
-    const agentHubDir = hubDirOf(paths, agent.sourceHub, hubMap);
-    await assertPathInsideHubDir(agent.sourcePath, agentHubDir, `系统级 Agent "${agent.name}"`);
-  }
+  const roots: AssetPoolRoots = {
+    rootDir: homeDir,
+    rulesDir: paths.rulesDir,
+    skillsDir: paths.skillsDir,
+    agentsDir: paths.agentsDir,
+    mcpPath: paths.mcpPath,
+  };
+  const pool = await resolveAssetPool(
+    roots,
+    config ?? { rules: ['**/*.md'] },
+    { layer: 'global', sourceLabel: 'config.yaml' },
+  );
 
   return {
-    hub: 'system',
-    globalDir: systemDir,
+    hub: 'global',
+    globalDir: homeDir,
     hasSystemConfig: loadedConfig.exists,
     targets: [...machine.global_targets],
     skillLinkMode: machine.skill_link_mode,
-    ruleSegments,
-    skills,
-    agents,
-    mcpServers,
-    ...(loadedConfig.config?.settings ? { settings: loadedConfig.config.settings } : {}),
-    ...(loadedConfig.config?.ignore ? { ignore: loadedConfig.config.ignore } : {}),
+    ruleSegments: pool.ruleSegments,
+    skills: pool.skills,
+    agents: pool.agents,
+    mcpServers: pool.mcpServers,
+    unmatchedAssets: pool.unmatched,
+    ...(config?.settings ? { settings: config.settings } : {}),
+    ...(config?.ignore ? { ignore: config.ignore } : {}),
   };
 }
 
-/** 解析系统级（Layer 0 / User Scope）资产（<home>/system/config.yaml + system/mcp.yaml）。 */
+/** 解析全局底座（Layer 0 / User Scope）资产（<home>/config.yaml + 根目录统一资产池）。 */
 export async function resolveSystem(homeDir: string): Promise<ResolvedSystemConfig> {
   const paths = getHubPaths(homeDir);
   const machine = await loadMachineConfig(paths.machineConfigPath);

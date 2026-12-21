@@ -9,7 +9,7 @@ import { extractManagedBlock } from '../../src/core/markers.js';
 import {
   addProject,
   getHubPaths,
-  initLegacyHub,
+  initGlobalHome,
   loadMachineConfig,
   restoreHub,
 } from '../../src/core/sot/index.js';
@@ -122,11 +122,11 @@ go 1.23
   });
 
   it('completes init -> project add -> sync -> idempotency -> doctor -> restore -> detach', async () => {
-    // 1. ahub init --global (via initLegacyHub)
-    const initRes = await initLegacyHub({ home: hubHome });
+    // 1. ahub init --global (flat Global Home)
+    const initRes = await initGlobalHome({ home: hubHome });
     expect(initRes.homeDir).toBe(hubHome.replace(/\\/g, '/'));
-    expect(await exists(path.join(hubHome, 'system', 'config.yaml'))).toBe(true);
-    expect(await exists(path.join(hubHome, 'hubs', 'default', 'hub.yaml'))).toBe(true);
+    expect(await exists(path.join(hubHome, 'config.yaml'))).toBe(true);
+    expect(await exists(path.join(hubHome, 'rules', 'core', '00-core-habits.md'))).toBe(true);
     expect(await exists(path.join(hubHome, 'README.md'))).toBe(true);
     expect(await exists(path.join(hubHome, '.local', 'machine.yaml'))).toBe(true);
     expect(await exists(initRes.bootstrapPath)).toBe(true);

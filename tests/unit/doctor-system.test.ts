@@ -10,7 +10,7 @@ import {
   checkSystemProjection,
 } from '../../src/core/doctor/checks-system.js';
 import { upsertManagedBlock } from '../../src/core/markers.js';
-import { getHubPaths, initLegacyHub, loadMachineConfig } from '../../src/core/sot/index.js';
+import { getHubPaths, initGlobalHome, loadMachineConfig } from '../../src/core/sot/index.js';
 import { SKILL_MANIFEST_FILE } from '../../src/core/sync/skill-linker.js';
 import { buildAgyProjectPluginId } from '../../src/core/sync/target-registry.js';
 
@@ -28,7 +28,20 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
     prevConfigRoot = process.env.AGENT_HUB_CONFIG_ROOT;
     process.env.AGENT_HUB_CONFIG_ROOT = path.join(fakeUserHome, '.config', 'agent-hub');
     vi.spyOn(os, 'homedir').mockReturnValue(fakeUserHome);
-    await initLegacyHub({ home: hubHome });
+    await initGlobalHome({ home: hubHome });
+    const seedPaths = getHubPaths(hubHome);
+    const defaultHubDir = path.join(seedPaths.hubsDir, 'default');
+    await mkdir(path.join(defaultHubDir, 'profiles', 'default', 'rules'), { recursive: true });
+    await writeFile(
+      path.join(defaultHubDir, 'hub.yaml'),
+      stringifyYaml({ version: 1, id: 'default', isolated: false }),
+      'utf8',
+    );
+    await writeFile(
+      path.join(defaultHubDir, 'profiles', 'default', 'profile.yaml'),
+      stringifyYaml({ version: 1, id: 'default', rules: [] }),
+      'utf8',
+    );
   });
 
   afterEach(async () => {
@@ -43,7 +56,7 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
 
   it('checkSystemProjection detects missing plugin/rules, drift, legacy GEMINI.md conflict, and broken junction', async () => {
     const paths = getHubPaths(hubHome);
-    await rm(path.join(paths.systemDir, 'config.yaml'), { force: true });
+    await rm(paths.configPath, { force: true });
 
     const legacyGeminiMd = path.join(fakeUserHome, '.gemini', 'GEMINI.md');
     await mkdir(path.dirname(legacyGeminiMd), { recursive: true });
@@ -61,7 +74,7 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
       'utf8',
     );
 
-    const brokenSkillTarget = path.join(paths.systemDir, 'skills', 'deleted-skill');
+    const brokenSkillTarget = path.join(paths.skillsDir, 'deleted-skill');
     const qoderSkillsDir = path.join(fakeUserHome, '.qoder', 'skills');
     await mkdir(qoderSkillsDir, { recursive: true });
     let createdBrokenLink = false;
@@ -97,7 +110,7 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
     const projDir = path.join(tmpRoot, 'dup-app');
     await mkdir(projDir, { recursive: true });
 
-    const sysSkillDir = path.join(paths.systemDir, 'skills', 'code-review');
+    const sysSkillDir = path.join(paths.skillsDir, 'code-review');
     await mkdir(sysSkillDir, { recursive: true });
     await writeFile(
       path.join(sysSkillDir, 'SKILL.md'),
@@ -105,8 +118,8 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
       'utf8',
     );
     await writeFile(
-      path.join(paths.systemDir, 'config.yaml'),
-      stringifyYaml({ version: 1, rules: ['00-core-habits.md'], skills: ['code-review'] }),
+      paths.configPath,
+      stringifyYaml({ version: 1, rules: ['core/*'], skills: ['code-review'] }),
       'utf8',
     );
 
@@ -297,7 +310,7 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
     );
 
     // 2. SKILL_SECRET_FILE (.env flagged, .env.example exempt) & SKILL_FRONTMATTER_INVALID
-    const badSkillDir = path.join(paths.systemDir, 'skills', 'bad-skill');
+    const badSkillDir = path.join(paths.skillsDir, 'bad-skill');
     await mkdir(badSkillDir, { recursive: true });
     await writeFile(
       path.join(badSkillDir, 'SKILL.md'),
@@ -308,8 +321,8 @@ describe('doctor system-scope, duplicate, budget, and isolation gates', () => {
     await writeFile(path.join(badSkillDir, '.env.example'), 'SECRET=\n', 'utf8');
 
     await writeFile(
-      path.join(paths.systemDir, 'config.yaml'),
-      stringifyYaml({ version: 1, rules: ['00-core-habits.md'], skills: ['bad-skill'] }),
+      paths.configPath,
+      stringifyYaml({ version: 1, rules: ['core/*'], skills: ['bad-skill'] }),
       'utf8',
     );
 

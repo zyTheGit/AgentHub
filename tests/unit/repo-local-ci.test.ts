@@ -6,8 +6,9 @@ import { stringify as stringifyYaml } from 'yaml';
 import { buildCli } from '../../src/cli.js';
 import { runDoctorCi } from '../../src/core/doctor/index.js';
 import {
+  getHubPaths,
   getRepoLocalPaths,
-  initLegacyHub,
+  initGlobalHome,
   resolveProject,
   resolveRepoLocalProject,
 } from '../../src/core/sot/index.js';
@@ -214,27 +215,28 @@ describe('Repo-local .agenthub/ mode, 4-layer composition & ahub doctor --ci', (
     await mkdir(fakeUserHome, { recursive: true });
     vi.spyOn(os, 'homedir').mockReturnValue(fakeUserHome);
 
-    await initLegacyHub({ home: homeDir, targets: ['claude', 'codex'] });
+    await initGlobalHome({ home: homeDir, targets: ['claude', 'codex'] });
 
-    // Layer 0 (System): 添加一个 system skill 与 system MCP
-    await mkdir(path.join(homeDir, 'system', 'skills', 'sys-skill'), { recursive: true });
+    // Layer 0 (Global): 扁平静态资产池新增全局 skill 与全局 MCP
+    await mkdir(path.join(homeDir, 'skills', 'sys-skill'), { recursive: true });
     await writeFile(
-      path.join(homeDir, 'system', 'skills', 'sys-skill', 'SKILL.md'),
-      '---\nname: sys-skill\ndescription: system skill\n---\n',
+      path.join(homeDir, 'skills', 'sys-skill', 'SKILL.md'),
+      '---\nname: sys-skill\ndescription: global skill\n---\n',
       'utf8',
     );
+    const globalPaths = getHubPaths(homeDir);
     await writeFile(
-      path.join(homeDir, 'system', 'config.yaml'),
+      globalPaths.configPath,
       stringifyYaml({
         version: 1,
-        rules: ['00-core-habits.md'],
+        rules: ['core/*'],
         skills: ['sys-skill'],
-        mcp: ['mcp.yaml'],
+        mcp: ['sharedMcp'],
       }),
       'utf8',
     );
     await writeFile(
-      path.join(homeDir, 'system', 'mcp.yaml'),
+      globalPaths.mcpPath,
       stringifyYaml({
         servers: {
           sharedMcp: { command: 'npx', args: ['-y', 'shared-mcp'] },

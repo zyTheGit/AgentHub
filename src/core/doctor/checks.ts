@@ -66,12 +66,12 @@ export async function checkHubAndProjects(
     return { issues };
   }
 
-  if (!(await isDir(paths.systemDir))) {
+  if ((await readTextIfExists(paths.configPath)) === undefined) {
     issues.push({
       level: 'warn',
-      code: 'SYSTEM_DIR_NOT_FOUND',
-      message: `System 全局底座目录不存在: ${paths.systemDir}`,
-      hint: '请运行 "ahub init --global" 或 "ahub hub restore" 恢复',
+      code: 'GLOBAL_CONFIG_NOT_FOUND',
+      message: `全局底座配置文件不存在: ${paths.configPath}`,
+      hint: '请运行 "ahub init --global" 初始化扁平 Global Home',
     });
   }
 

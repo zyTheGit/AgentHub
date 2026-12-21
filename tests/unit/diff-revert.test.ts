@@ -302,9 +302,14 @@ describe('diff renderer & transactional snapshot/revert', () => {
   });
 
   it('system sync also records snapshots and supports diff + revert', async () => {
-    const systemRulePath = path.join(homeDir, 'system', 'rules', 'sys.md');
+    const systemRulePath = path.join(homeDir, 'rules', 'core', 'sys.md');
     await fs.mkdir(path.dirname(systemRulePath), { recursive: true });
     await fs.writeFile(systemRulePath, '---\nactivation: always\n---\n# System Rule\n', 'utf8');
+    await fs.writeFile(
+      path.join(homeDir, 'config.yaml'),
+      stringifyYaml({ version: 1, rules: ['core/*'] }),
+      'utf8',
+    );
 
     const diffReport = await syncSystem(homeDir, { diff: true, userHomeDir });
     expect(diffReport.dryRun).toBe(true);

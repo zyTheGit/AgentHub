@@ -67,11 +67,10 @@ describe('builtin:<name> skills resolution and sync', () => {
     });
   });
 
-  it('syncs and cleans builtin skill from system/config.yaml without touching builtin source', async () => {
+  it('syncs and cleans builtin skill from root config.yaml without touching builtin source', async () => {
     const homeDir = await makeTempDir('ahub-builtin-home-');
     const userHome = await makeTempDir('ahub-builtin-user-');
 
-    await mkdir(path.join(homeDir, 'system'), { recursive: true });
     await mkdir(path.join(homeDir, '.local'), { recursive: true });
     await writeFile(
       path.join(homeDir, '.local', 'machine.yaml'),
@@ -81,7 +80,7 @@ describe('builtin:<name> skills resolution and sync', () => {
       'utf8',
     );
     await writeFile(
-      path.join(homeDir, 'system', 'config.yaml'),
+      path.join(homeDir, 'config.yaml'),
       ['version: 1', 'skills:', '  - builtin:agent-hub-workflow'].join('\n'),
       'utf8',
     );
@@ -101,7 +100,7 @@ describe('builtin:<name> skills resolution and sync', () => {
 
     // 移除 builtin 引用后再次同步，验证旧副本可被精确回收且不破坏源码
     await writeFile(
-      path.join(homeDir, 'system', 'config.yaml'),
+      path.join(homeDir, 'config.yaml'),
       ['version: 1', 'skills: []'].join('\n'),
       'utf8',
     );

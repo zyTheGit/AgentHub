@@ -216,7 +216,7 @@ async function executeSyncProject(
   const writtenFiles = prepared.filter((w) => w.changed).map((w) => w.filePath);
   const skippedFiles = prepared.filter((w) => !w.changed).map((w) => w.filePath);
   const hubRoots = [
-    paths.systemDir,
+    paths.skillsDir,
     getBuiltinRootDir(),
     ...Array.from(hubMap.values()).map((h) => h.dir),
   ];

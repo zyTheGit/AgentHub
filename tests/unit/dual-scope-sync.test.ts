@@ -106,25 +106,31 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
     await mkdir(path.join(workProj, '.git', 'info'), { recursive: true });
     await mkdir(path.join(persProj, '.git', 'info'), { recursive: true });
 
-    const sysSkillDir = path.join(personalDir, 'skills', 'code-review');
+    const sysSkillDir = path.join(paths.skillsDir, 'code-review');
     await mkdir(sysSkillDir, { recursive: true });
     await writeFile(
       path.join(sysSkillDir, 'SKILL.md'),
       '---\nname: code-review\ndescription: review code\n---\n# review\n',
       'utf8',
     );
+    await mkdir(path.join(paths.rulesDir, 'core'), { recursive: true });
     await writeFile(
-      path.join(paths.systemDir, 'config.yaml'),
+      path.join(paths.rulesDir, 'core', '00-core-habits.md'),
+      '# Core Habits\nAlways run verification gates.\n',
+      'utf8',
+    );
+    await writeFile(
+      paths.configPath,
       stringifyYaml({
         version: 1,
-        rules: ['00-core-habits.md'],
-        skills: ['personal:code-review'],
+        rules: ['core/*'],
+        skills: ['code-review'],
         agents: [],
       }),
       'utf8',
     );
     await writeFile(
-      path.join(paths.systemDir, 'mcp.yaml'),
+      paths.mcpPath,
       stringifyYaml({
         servers: {
           'global-util': { command: 'npx', args: ['-y', 'global-util'], enabled: true },
@@ -150,7 +156,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
         version: 1,
         id: 'work-api',
         rules: ['10-always.md', '20-sql.md'],
-        skills: ['personal:code-review'],
+        skills: ['system:code-review'],
         agents: ['agy-ready', 'qoder-only'],
         mcp: ['postgres-acme-order'],
       }),
@@ -455,6 +461,17 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
     const persProj = path.join(tmpRoot, 'pers-cli-app');
     await mkdir(path.join(workProj, '.git', 'info'), { recursive: true });
     await mkdir(path.join(persProj, '.git', 'info'), { recursive: true });
+    await mkdir(path.join(paths.rulesDir, 'core'), { recursive: true });
+    await writeFile(
+      path.join(paths.rulesDir, 'core', '00-core-habits.md'),
+      '# Core Habits\nVerify before commit.\n',
+      'utf8',
+    );
+    await writeFile(
+      paths.configPath,
+      stringifyYaml({ version: 1, rules: ['core/*'] }),
+      'utf8',
+    );
 
     const workProfDir = path.join(workDir, 'profiles', 'work-fe');
     await mkdir(path.join(workProfDir, 'rules'), { recursive: true });
@@ -546,7 +563,7 @@ describe('dual-scope sync, AGY plugin MCP, Qoder routing, Manifest GC & CLI flow
     await rm(paths.localDir, { recursive: true, force: true });
     const envPlaceholder = `\${CLI_RESTORE_TOKEN}`;
     await writeFile(
-      path.join(paths.systemDir, 'mcp.yaml'),
+      paths.mcpPath,
       stringifyYaml({
         servers: { 'sys-mcp': { command: 'npx', args: ['-y', 't'], env: { T: envPlaceholder } } },
       }),

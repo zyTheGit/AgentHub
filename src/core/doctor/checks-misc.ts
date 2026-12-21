@@ -33,7 +33,7 @@ async function discoverSyncedSkillManifests(
 ): Promise<Array<{ skillName: string; manifestPath: string }>> {
   const results: Array<{ skillName: string; manifestPath: string }> = [];
   const hubMap = await discoverHubs(paths);
-  const rootDirs = [paths.systemDir, ...Array.from(hubMap.values()).map((h) => h.dir)];
+  const rootDirs = [paths.homeDir, ...Array.from(hubMap.values()).map((h) => h.dir)];
   for (const hubDir of rootDirs) {
     const skillsDir = path.join(hubDir, 'skills');
     if (!(await isDir(skillsDir))) {

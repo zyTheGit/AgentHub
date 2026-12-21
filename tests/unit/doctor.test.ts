@@ -51,8 +51,14 @@ describe('doctor checks', () => {
 
     const sharedRule =
       '在提交任何代码变更之前必须先运行完整单元测试与类型检查，禁止跳过失败的断言或注释测试。';
+    await fs.mkdir(path.join(dedupPaths.rulesDir, 'core'), { recursive: true });
     await fs.writeFile(
-      path.join(dedupPaths.systemDir, 'rules', '00-core-habits.md'),
+      dedupPaths.configPath,
+      stringifyYaml({ version: 1, rules: ['core/*'] }),
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(dedupPaths.rulesDir, 'core', '00-core-habits.md'),
       `# 全局核心习惯\n\n- ${sharedRule}\n`,
       'utf8',
     );
@@ -170,7 +176,7 @@ describe('doctor checks', () => {
       const hubPaths = getHubPaths(hubHome);
       const defaultHubDir = path.join(hubPaths.hubsDir, 'default');
 
-      const sysSkillDir = path.join(hubPaths.systemDir, 'skills', 'sys-skill');
+      const sysSkillDir = path.join(hubPaths.skillsDir, 'sys-skill');
       const projSkillDir = path.join(defaultHubDir, 'skills', 'proj-skill');
       await fs.mkdir(sysSkillDir, { recursive: true });
       await fs.mkdir(projSkillDir, { recursive: true });
@@ -186,8 +192,8 @@ describe('doctor checks', () => {
       );
 
       await fs.writeFile(
-        path.join(hubPaths.systemDir, 'config.yaml'),
-        stringifyYaml({ version: 1, rules: ['00-core-habits.md'], skills: ['sys-skill'] }),
+        hubPaths.configPath,
+        stringifyYaml({ version: 1, rules: ['core/*'], skills: ['sys-skill'] }),
         'utf8',
       );
       await fs.writeFile(

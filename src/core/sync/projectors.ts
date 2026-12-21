@@ -64,8 +64,8 @@ export function buildSystemRulesMarkdownBody(system: ResolvedSystemConfig): stri
   const lines: string[] = [
     '# AgentHub System Rules (Layer 0)',
     '',
-    `- Hub: \`${system.hub}\``,
-    '- Scope: `system`',
+    '- Scope: `global`',
+    '- Source: `config.yaml`',
   ];
 
   if (system.skills.length > 0) {

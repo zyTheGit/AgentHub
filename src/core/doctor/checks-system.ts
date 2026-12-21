@@ -190,7 +190,7 @@ async function verifySystemSkillDir(
         hint:
           skill.sourceHub === 'builtin'
             ? '检查 builtin:<name> 技能名称是否正确（随 CLI 发布的内置技能位于包内 skills/ 目录）'
-            : '检查 system/skills/ 目录或修正 system/config.yaml',
+            : '检查 skills/ 目录或修正 config.yaml',
       });
       continue;
     }
@@ -268,7 +268,7 @@ export async function checkSystemProjection(
       level: 'error',
       code: 'SYSTEM_RESOLVE_FAILED',
       message: `系统级配置解析失败: ${err instanceof Error ? err.message : String(err)}`,
-      hint: '检查 system/config.yaml 与 mcp.yaml 配置及域隔离合规性',
+      hint: '检查 config.yaml 与根目录 mcp.yaml 配置及资产池引用合法性',
     });
     return issues;
   }
@@ -277,8 +277,8 @@ export async function checkSystemProjection(
     issues.push({
       level: 'info',
       code: 'SYSTEM_CONFIG_MISSING',
-      message: '未找到 system/config.yaml（当前以兼容模式仅加载 system/rules/*.md）',
-      hint: '建议创建 system/config.yaml 显式声明系统级 rules 与 skills',
+      message: '未找到全局底座 config.yaml（当前以兼容模式加载 rules/**/*.md）',
+      hint: '建议创建 config.yaml 显式声明全局 rules 与 skills',
     });
   }
 
@@ -314,7 +314,7 @@ export async function checkSystemProjection(
             level: 'warn',
             code: 'AGY_LEGACY_GEMINI_MD_CONFLICT',
             message: `检测到非空遗留文件 ${normalizeHubPath(legacyPath)}，可能与 ${desc.id} 系统级插件规则产生叠加冲突`,
-            hint: '建议将有效规则迁入 system/rules/ 后清理该遗留文件',
+            hint: '建议将有效规则迁入 rules/ 后清理该遗留文件',
           });
         }
       }

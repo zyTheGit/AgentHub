@@ -368,7 +368,7 @@ describe('remove commands & cleanup', () => {
       'utf8',
     );
 
-    const personalSkillDir = path.join(paths.systemDir, 'skills', 'personal-skill');
+    const personalSkillDir = path.join(paths.skillsDir, 'personal-skill');
     await mkdir(personalSkillDir, { recursive: true });
     await writeFile(
       path.join(personalSkillDir, 'SKILL.md'),
@@ -376,16 +376,16 @@ describe('remove commands & cleanup', () => {
       'utf8',
     );
     await writeFile(
-      path.join(paths.systemDir, 'config.yaml'),
+      paths.configPath,
       stringifyYaml({
         version: 1,
-        rules: ['00-core-habits.md'],
+        rules: [],
         skills: ['personal-skill'],
       }),
       'utf8',
     );
     await writeFile(
-      path.join(paths.systemDir, 'mcp.yaml'),
+      paths.mcpPath,
       stringifyYaml({
         servers: {
           sharedMcp: { command: 'npx', args: ['-y', 'shared-mcp'], enabled: true },

@@ -140,9 +140,9 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
       'utf8',
     );
 
-    // System references personal:code-review and personal:shared-override
-    for (const s of ['code-review', 'shared-override', 'unreferenced-skill']) {
-      const dir = path.join(personalDir, 'skills', s);
+    // Flat Layer 0 asset pool: root skills/code-review + shared-override
+    for (const s of ['code-review', 'shared-override']) {
+      const dir = path.join(paths.skillsDir, s);
       await mkdir(dir, { recursive: true });
       await writeFile(
         path.join(dir, 'SKILL.md'),
@@ -162,16 +162,16 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
     }
 
     await writeFile(
-      path.join(paths.systemDir, 'config.yaml'),
+      paths.configPath,
       stringifyYaml({
         version: 1,
-        rules: ['00-core-habits.md'],
-        skills: ['personal:code-review', 'personal:shared-override'],
+        rules: [],
+        skills: ['code-review', 'shared-override'],
       }),
       'utf8',
     );
     await writeFile(
-      path.join(paths.systemDir, 'mcp.yaml'),
+      paths.mcpPath,
       stringifyYaml({
         servers: {
           'sys-tool': { command: 'npx', args: ['-y', 'sys-tool'], enabled: true },
@@ -180,7 +180,7 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
       'utf8',
     );
 
-    // Work profile references personal:code-review (non-isolated) + work:shared-override + work-only
+    // Work profile references system:code-review (flat global pool) + work hub shared-override + work-only
     const workProfDir = path.join(workDir, 'profiles', 'work-dev');
     await mkdir(path.join(workProfDir, 'rules'), { recursive: true });
     await mkdir(path.join(workDir, 'mcp'), { recursive: true });
@@ -190,7 +190,7 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
         version: 1,
         id: 'work-dev',
         rules: ['10-work.md'],
-        skills: ['personal:code-review', 'shared-override', 'work-only'],
+        skills: ['system:code-review', 'shared-override', 'work-only'],
         mcp: ['work-db'],
       }),
       'utf8',
@@ -228,7 +228,7 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
 
     const sys = await resolveSystem(hubHome);
     expect(sys.skills.map((s) => s.name)).toEqual(['code-review', 'shared-override']);
-    expect(sys.skills.map((s) => s.name)).not.toContain('unreferenced-skill');
+    expect(sys.skills.every((s) => s.sourceHub === 'global')).toBe(true);
 
     const proj = await resolveProject(hubHome, 'work-app');
     expect(proj.ruleSegments.map((r) => r.name)).toEqual(['10-work.md']);
@@ -238,7 +238,7 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
     expect(Object.keys(proj.mcpServers)).toEqual(['mysql-biz']);
   });
 
-  it('enforces Fail-Closed ISOLATION_VIOLATION if system/config.yaml references an isolated: true hub', async () => {
+  it('rejects legacy <hub>:<asset> cross-hub prefix in root config.yaml', async () => {
     await initLegacyHub({ home: hubHome });
     const paths = getHubPaths(hubHome);
     const workDir = path.join(paths.hubsDir, 'work');
@@ -249,15 +249,18 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
       'utf8',
     );
     await writeFile(
-      path.join(paths.systemDir, 'config.yaml'),
+      paths.configPath,
       stringifyYaml({
         version: 1,
-        rules: ['00-core-habits.md'],
+        rules: [],
         skills: ['work:secret-skill'],
       }),
       'utf8',
     );
-    await expect(resolveSystem(hubHome)).rejects.toMatchObject({ code: 'ISOLATION_VIOLATION' });
+    await expect(resolveSystem(hubHome)).rejects.toMatchObject({
+      code: 'CONFIG_VALIDATION_ERROR',
+      exitCode: 2,
+    });
   });
 
   it('restores arbitrary named hubs and reports missing MCP env vars', async () => {
@@ -279,7 +282,7 @@ describe('TargetRegistry, dual-scope SoT, named hub restore & detachNamedHub', (
 
     const placeholder = `\${MY_MISSING_API_KEY}`;
     await writeFile(
-      path.join(paths.systemDir, 'mcp.yaml'),
+      paths.mcpPath,
       stringifyYaml({
         servers: {
           'sys-tool': {

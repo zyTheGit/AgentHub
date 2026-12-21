@@ -30,6 +30,15 @@ const SECRET_EXACT_NAMES = new Set([
 ]);
 const SECRET_EXTS = new Set(['.pem', '.key', '.p12', '.pfx']);
 const SKIP_SCAN_DIRS = new Set(['.git', 'node_modules', 'dist', '.vite']);
+const GLOBAL_AUDIT_SKIP_DIRS = new Set([
+  ...SKIP_SCAN_DIRS,
+  '.local',
+  'hubs',
+  'profiles',
+  'projects',
+  'snapshots',
+  'manifests',
+]);
 
 function extractMcpKeys(obj: Record<string, unknown> | undefined): string[] {
   if (!obj) {
@@ -69,6 +78,7 @@ async function collectMcpNamesInDir(mcpDir: string): Promise<Set<string>> {
 export async function walkFiles(
   rootDir: string,
   predicate: (fullPath: string, name: string) => boolean,
+  skipDirs: ReadonlySet<string> = SKIP_SCAN_DIRS,
 ): Promise<string[]> {
   const results: string[] = [];
   if (!(await isDir(rootDir))) {
@@ -78,12 +88,12 @@ export async function walkFiles(
     a.name.localeCompare(b.name),
   );
   for (const entry of entries) {
-    if (SKIP_SCAN_DIRS.has(entry.name)) {
+    if (skipDirs.has(entry.name)) {
       continue;
     }
     const full = path.join(rootDir, entry.name);
     if (entry.isDirectory()) {
-      results.push(...(await walkFiles(full, predicate)));
+      results.push(...(await walkFiles(full, predicate, skipDirs)));
     } else if (entry.isFile() && predicate(full, entry.name)) {
       results.push(full);
     }
@@ -213,7 +223,7 @@ export async function checkDomainIsolationAudit(
   const isolatedHubs = Array.from(hubMap.values()).filter((h) => h.manifest.isolated);
   const sharedHubs = Array.from(hubMap.values()).filter((h) => !h.manifest.isolated);
 
-  const systemMcp = await loadMcpRegistry(path.join(paths.systemDir, 'mcp.yaml')).catch(() => ({
+  const systemMcp = await loadMcpRegistry(paths.mcpPath).catch(() => ({
     servers: {},
   }));
   const systemMcpNames = new Set(Object.keys(systemMcp.servers));
@@ -300,14 +310,14 @@ export async function checkDomainIsolationAudit(
         level: 'error',
         code: 'GLOBAL_ISOLATED_LEAK',
         message: `系统级规则文件 ${normalizeHubPath(ruleFile)} 疑似混入隔离子库 "${leakedHub.id}" 内容`,
-        hint: '检查 system/rules/ 并重新运行 "ahub sync --system --force"',
+        hint: '检查 rules/ 并重新运行 "ahub sync --system --force"',
       });
     }
   }
 
   // 2) SKILL_SECRET_FILE
   const skillRoots = [
-    path.join(paths.systemDir, 'skills'),
+    paths.skillsDir,
     ...Array.from(hubMap.values()).map((h) => path.join(h.dir, 'skills')),
   ];
   for (const root of skillRoots) {
@@ -329,13 +339,14 @@ export async function checkDomainIsolationAudit(
     }
   }
   const nonIsolatedRoots = [
-    { label: 'system', dir: paths.systemDir },
-    ...sharedHubs.map((h) => ({ label: `hubs/${h.id}`, dir: h.dir })),
+    { label: 'global', dir: paths.homeDir, skipDirs: GLOBAL_AUDIT_SKIP_DIRS },
+    ...sharedHubs.map((h) => ({ label: `hubs/${h.id}`, dir: h.dir, skipDirs: SKIP_SCAN_DIRS })),
   ];
   for (const targetRoot of nonIsolatedRoots) {
     const files = await walkFiles(
       targetRoot.dir,
       (_f, fname) => fname.endsWith('.md') || fname.endsWith('.yaml') || fname.endsWith('.yml'),
+      targetRoot.skipDirs,
     );
     for (const filePath of files) {
       const content = await readTextIfExists(filePath);

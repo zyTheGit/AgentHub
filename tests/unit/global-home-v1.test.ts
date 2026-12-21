@@ -162,7 +162,7 @@ describe('Flat Global Home init: skeleton & remote repo sync', () => {
     const global = await loadGlobalConfig(home);
     expect(global.exists).toBe(true);
     expect(global.config?.version).toBe(1);
-    expect(global.config?.rules).toEqual(['core/00-core-habits.md']);
+    expect(global.config?.rules).toEqual(['core/*']);
 
     const machine = await loadMachineConfig(paths.machineConfigPath);
     expect(machine.global_targets).toEqual(['agy', 'claude']);
@@ -222,7 +222,7 @@ describe('Flat Global Home init: skeleton & remote repo sync', () => {
     const forced = await initGlobalHome({ home, force: true, targets: ['claude'] });
     expect(forced.updatedFiles.some((f) => f.endsWith('/config.yaml'))).toBe(true);
     const configAfter = await readFile(path.join(home, 'config.yaml'), 'utf8');
-    expect(configAfter).toContain('core/00-core-habits.md');
+    expect(configAfter).toContain('core/*');
     expect(configAfter).not.toContain('custom old');
     expect(await readFile(path.join(home, 'keep-me.txt'), 'utf8')).toBe('untouched\n');
   });

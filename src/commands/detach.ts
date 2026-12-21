@@ -47,13 +47,13 @@ async function isDirectory(dirPath: string): Promise<boolean> {
 }
 
 async function collectExclusiveHubMcpNames(
-  systemDir: string,
+  globalMcpPath: string,
   targetHubId: HubId,
   hubMap: ReadonlyMap<HubId, DiscoveredHub>,
 ): Promise<string[]> {
   const baselineNames = new Set<string>();
   try {
-    const reg = await loadMcpRegistry(path.join(systemDir, 'mcp.yaml'));
+    const reg = await loadMcpRegistry(globalMcpPath);
     for (const k of Object.keys(reg.servers)) {
       baselineNames.add(k);
     }
@@ -294,7 +294,7 @@ async function detachIsolatedHub(homeDir: string, hubId: HubId, dryRun: boolean)
   const effectiveGlobalTargets = Array.from(
     new Set<TargetId>([...machine.global_targets, ...extraTargets]),
   );
-  const exclusiveMcp = await collectExclusiveHubMcpNames(paths.systemDir, hubId, hubMap);
+  const exclusiveMcp = await collectExclusiveHubMcpNames(paths.mcpPath, hubId, hubMap);
   const hubDir = hubMap.get(hubId)?.dir ?? path.join(paths.hubsDir, hubId);
   const globalClean = await cleanGlobalProjections({
     hubSkillRoots: [path.join(hubDir, 'skills')],
