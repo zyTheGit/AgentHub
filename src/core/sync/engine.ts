@@ -5,6 +5,7 @@ import { withDirLock } from '../../infra/lock.js';
 import { getBuiltinRootDir, getHubPaths } from '../sot/home.js';
 import { loadCustomTargets, loadMachineConfig } from '../sot/loader.js';
 import { resolveProject, resolveSystem } from '../sot/resolver.js';
+import { filterSkillsForTargets } from '../sot/rule-segment.js';
 import { collectPlannedDiffs } from './diff-renderer.js';
 import { upsertGitExclude } from './exclude.js';
 import {
@@ -183,7 +184,9 @@ async function executeSyncProject(
     ? []
     : collectProjectSkillPlans(resolved.projectPath, resolved.targets, registry, resolved);
   const plannedSkillLinks = skillPlans.flatMap((plan) =>
-    resolved.skills.map((skill) => path.join(plan.dir, skill.name)),
+    filterSkillsForTargets(resolved.skills, plan.targets).map((skill) =>
+      path.join(plan.dir, skill.name),
+    ),
   );
 
   const nextManifest = buildManifestFromProjection({
@@ -232,7 +235,12 @@ async function executeSyncProject(
     const skillResults: SkillLinkResult[] = [];
     if (!globalOnly) {
       for (const plan of skillPlans) {
-        const res = await linkSkills(resolved.skills, [plan.dir], plan.mode, { dryRun: true });
+        const res = await linkSkills(
+          filterSkillsForTargets(resolved.skills, plan.targets),
+          [plan.dir],
+          plan.mode,
+          { dryRun: true },
+        );
         skillResults.push(...res);
       }
     }
@@ -317,9 +325,12 @@ async function executeSyncProject(
     }
     if (!globalOnly) {
       for (const plan of skillPlans) {
-        const res = await linkSkills(resolved.skills, [plan.dir], plan.mode, {
-          dryRun: false,
-        });
+        const res = await linkSkills(
+          filterSkillsForTargets(resolved.skills, plan.targets),
+          [plan.dir],
+          plan.mode,
+          { dryRun: false },
+        );
         skillResults.push(...res);
       }
     }

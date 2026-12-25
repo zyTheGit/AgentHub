@@ -2,10 +2,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathIdentityKey, readTextIfExists, writeTextAtomic } from '../../infra/fsutil.js';
 import { withDirLock } from '../../infra/lock.js';
+import type { TargetId } from '../../schema/index.js';
 import { AgentHubError, EXIT_CODES } from '../errors.js';
 import { getBuiltinRootDir, getHubPaths, type HubPaths } from '../sot/home.js';
 import { assertPathInsideHubDir, loadCustomTargets } from '../sot/loader.js';
 import { type ResolvedSystemConfig, resolveSystem } from '../sot/resolver.js';
+import { filterSkillsForTargets } from '../sot/rule-segment.js';
 import { collectPlannedDiffs } from './diff-renderer.js';
 import {
   buildManifestFromProjection,
@@ -74,17 +76,22 @@ async function assertSystemScopeIsolation(
   }
 }
 
+interface SystemSkillDirPlan {
+  readonly dir: string;
+  readonly targets: TargetId[];
+}
+
 function buildSystemRuleAndAgentFiles(
   system: ResolvedSystemConfig,
   registry: TargetRegistry,
   notices: SyncNotice[],
-): { files: ProjectedFile[]; alwaysOnBody: string; skillDirs: string[] } {
+): { files: ProjectedFile[]; alwaysOnBody: string; skillPlans: SystemSkillDirPlan[] } {
   const descriptors = registry.resolveMany(system.targets);
   const alwaysOnBody = system.ruleSegments.length > 0 ? buildSystemRulesMarkdownBody(system) : '';
   const files: ProjectedFile[] = [];
   const seenFiles = new Set<string>();
-  const skillDirs: string[] = [];
-  const seenSkillDirs = new Set<string>();
+  const skillPlans: SystemSkillDirPlan[] = [];
+  const skillPlanIndexByDir = new Map<string, number>();
 
   const pushUnique = (file: ProjectedFile): void => {
     const key = pathIdentityKey(file.filePath);
@@ -128,9 +135,15 @@ function buildSystemRuleAndAgentFiles(
 
     if (skillsDir) {
       const dirKey = pathIdentityKey(skillsDir);
-      if (!seenSkillDirs.has(dirKey)) {
-        seenSkillDirs.add(dirKey);
-        skillDirs.push(skillsDir);
+      const idx = skillPlanIndexByDir.get(dirKey);
+      if (idx === undefined) {
+        skillPlanIndexByDir.set(dirKey, skillPlans.length);
+        skillPlans.push({ dir: skillsDir, targets: [desc.id] });
+      } else {
+        const existing = skillPlans[idx];
+        if (existing && !existing.targets.includes(desc.id)) {
+          skillPlans[idx] = { dir: existing.dir, targets: [...existing.targets, desc.id] };
+        }
       }
     }
 
@@ -174,7 +187,7 @@ function buildSystemRuleAndAgentFiles(
     }
   }
 
-  return { files, alwaysOnBody, skillDirs };
+  return { files, alwaysOnBody, skillPlans };
 }
 
 /** 无锁内部实现，供 syncSystem 与 syncSystemAndAllProjects 复用。 */
@@ -201,7 +214,7 @@ export async function executeSyncSystem(
   const {
     files: ruleAndAgentFiles,
     alwaysOnBody,
-    skillDirs,
+    skillPlans,
   } = buildSystemRuleAndAgentFiles(system, registry, notices);
 
   const manifestPath = getManifestPath(homeDir, 'global');
@@ -261,9 +274,9 @@ export async function executeSyncSystem(
   });
 
   const plannedSkillLinks: string[] = [];
-  for (const dir of skillDirs) {
-    for (const skill of system.skills) {
-      plannedSkillLinks.push(path.join(dir, skill.name));
+  for (const plan of skillPlans) {
+    for (const skill of filterSkillsForTargets(system.skills, plan.targets)) {
+      plannedSkillLinks.push(path.join(plan.dir, skill.name));
     }
   }
 
@@ -289,9 +302,16 @@ export async function executeSyncSystem(
       dryRun: true,
       foldedJsonKeys,
     });
-    const skillResults = await linkSkills(system.skills, skillDirs, system.skillLinkMode, {
-      dryRun: true,
-    });
+    const skillResults: SkillLinkResult[] = [];
+    for (const plan of skillPlans) {
+      const res = await linkSkills(
+        filterSkillsForTargets(system.skills, plan.targets),
+        [plan.dir],
+        system.skillLinkMode,
+        { dryRun: true },
+      );
+      skillResults.push(...res);
+    }
     const diffs = opts.diff ? await collectPlannedDiffs(prepared) : undefined;
     return {
       scope: 'global',
@@ -320,7 +340,7 @@ export async function executeSyncSystem(
     fingerprintPath,
   });
   let removedStaleItems = [];
-  let skillResults: SkillLinkResult[] = [];
+  const skillResults: SkillLinkResult[] = [];
 
   try {
     removedStaleItems = await applyManifestDiffCleanup(remainingDiff, {
@@ -342,9 +362,15 @@ export async function executeSyncSystem(
     for (const item of changedWrites) {
       await writeTextAtomic(item.filePath, item.nextContent);
     }
-    skillResults = await linkSkills(system.skills, skillDirs, system.skillLinkMode, {
-      dryRun: false,
-    });
+    for (const plan of skillPlans) {
+      const res = await linkSkills(
+        filterSkillsForTargets(system.skills, plan.targets),
+        [plan.dir],
+        system.skillLinkMode,
+        { dryRun: false },
+      );
+      skillResults.push(...res);
+    }
 
     const nextFingerprints: Record<string, string> = {};
     for (const item of prepared) {

@@ -9,6 +9,10 @@ export {
   HubIdSchema,
   type SettingsPermissions,
   SettingsPermissionsSchema,
+  type SkillRef,
+  SkillRefSchema,
+  type TargetScopedRef,
+  TargetScopedRefSchema,
 } from './bundle.js';
 export {
   type CustomTargetDefinition,

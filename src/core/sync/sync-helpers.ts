@@ -10,6 +10,7 @@ import {
   upsertManagedBlock,
 } from '../markers.js';
 import type { ResolvedProjectConfig, ResolvedSkillRef } from '../sot/resolver.js';
+import { filterSkillsForTargets } from '../sot/rule-segment.js';
 import type { ManagedManifest, ManifestDiff, StaleJsonKeyDiff } from './manifest.js';
 import type { SnapshotRecorder } from './snapshot.js';
 import type { TargetDescriptor, TargetRegistry } from './target-registry.js';
@@ -304,6 +305,8 @@ export async function captureSyncBeforeState(
 export interface ProjectSkillDirectoryPlan {
   readonly dir: string;
   readonly mode: SkillLinkMode;
+  /** 共享该 Skill 目录的目标客户端集合（用于按 targets 过滤 Skill 分发）。 */
+  readonly targets: TargetId[];
 }
 
 export function resolveTargetSkillLinkMode(
@@ -325,7 +328,7 @@ export function collectProjectSkillPlans(
   resolved: ResolvedProjectConfig,
 ): ProjectSkillDirectoryPlan[] {
   const plans: ProjectSkillDirectoryPlan[] = [];
-  const planByDir = new Map<string, ProjectSkillDirectoryPlan>();
+  const indexByDir = new Map<string, number>();
   for (const desc of registry.resolveMany(targets)) {
     if (!desc.project.skillsDir) {
       continue;
@@ -333,19 +336,24 @@ export function collectProjectSkillPlans(
     const absDir = path.join(projectPath, desc.project.skillsDir);
     const key = pathIdentityKey(absDir);
     const mode = resolveTargetSkillLinkMode(desc, resolved);
-    const existing = planByDir.get(key);
-    if (!existing) {
-      const plan: ProjectSkillDirectoryPlan = { dir: absDir, mode };
-      planByDir.set(key, plan);
-      plans.push(plan);
-    } else if (existing.mode !== 'copy' && mode === 'copy') {
-      const upgraded: ProjectSkillDirectoryPlan = { dir: absDir, mode: 'copy' };
-      planByDir.set(key, upgraded);
-      const idx = plans.findIndex((p) => pathIdentityKey(p.dir) === key);
-      if (idx >= 0) {
-        plans[idx] = upgraded;
-      }
+    const idx = indexByDir.get(key);
+    if (idx === undefined) {
+      indexByDir.set(key, plans.length);
+      plans.push({ dir: absDir, mode, targets: [desc.id] });
+      continue;
     }
+    const existing = plans[idx];
+    if (!existing) {
+      continue;
+    }
+    const mergedTargets = existing.targets.includes(desc.id)
+      ? existing.targets
+      : [...existing.targets, desc.id];
+    plans[idx] = {
+      dir: existing.dir,
+      mode: existing.mode === 'copy' ? 'copy' : mode,
+      targets: mergedTargets,
+    };
   }
   return plans;
 }
@@ -367,7 +375,7 @@ export function collectExcludeEntries(
       continue;
     }
     const cleanDir = desc.project.skillsDir.replaceAll('\\', '/').replace(/\/+$/, '');
-    for (const skill of skills) {
+    for (const skill of filterSkillsForTargets(skills, [desc.id])) {
       entries.push(`${cleanDir}/${skill.name}`);
     }
   }

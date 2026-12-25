@@ -95,6 +95,22 @@ ignore:                          # 6. 不让 AI 读取的文件或目录（会�
 
 > **大白话提醒**：以上 6 个字段**全部都是可选的**。不需要哪个就别写，或者留空 `[]`，AgentHub 不会报错。
 
+> **按客户端限定 Skill**：`skills` 条目也支持对象写法 `{ path, targets }`，仅分发到 `targets` 列出的客户端（与当前层的 `targets` / `global_targets` 取交集；省略 `targets` 表示全部目标客户端）：
+>
+> ```yaml
+> skills:
+>   - "collaboration/daily-report"            # 全部目标客户端
+>   - path: "domain/example-skill"
+>     targets: [claude]                       # 仅分发到 Claude
+>   - path: "domain/*"                    # 通配符批量匹配，匹配到的每个技能都只发给 claude
+>     targets: [claude]
+> ```
+>
+> - `path` 与字符串条目使用同一套通配符语义（`*` 单层、`**` 递归、`?` 单字符），匹配结果按相对路径字典序展开，每个技能都继承该条目的 `targets`。
+> - `targets` 只做收窄，不会启用当前层未配置的客户端；项目级去重时，只有系统级同源 Skill 覆盖项目全部目标客户端才会被视为已挂载。
+> - 适用于全局 `config.yaml`、Profile、项目覆盖与 `.agenthub/config.yaml`。当某客户端不再出现在 `targets` 中时，下次 `ahub sync` 会按 Manifest 自动回收该客户端上的旧链接。
+> - 暂不支持单条声明内列举多个显式路径（如 `paths: [a, b]`）；请使用通配符或拆成多条。
+
 ---
 
 ### 2. 项目内配置：`.agenthub/config.yaml`（单项目团队共享）

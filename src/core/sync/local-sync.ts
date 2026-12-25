@@ -11,6 +11,7 @@ import type { SkillLinkMode } from '../../schema/index.js';
 import { getBuiltinRootDir } from '../sot/home.js';
 import { getRepoLocalPaths, resolveRepoLocalProject } from '../sot/local-resolver.js';
 import type { ResolvedProjectConfig } from '../sot/resolver.js';
+import { filterSkillsForTargets } from '../sot/rule-segment.js';
 import { collectPlannedDiffs } from './diff-renderer.js';
 import {
   buildManifestFromProjection,
@@ -163,8 +164,12 @@ export async function syncLocalProject(
       notices,
     });
 
-    const skillPlans: Array<{ readonly dir: string; readonly mode: SkillLinkMode }> = [];
-    const skillPlanMap = new Map<string, { readonly dir: string; readonly mode: SkillLinkMode }>();
+    const skillPlans: Array<{
+      readonly dir: string;
+      readonly mode: SkillLinkMode;
+      readonly targets: string[];
+    }> = [];
+    const skillPlanIndexByDir = new Map<string, number>();
     for (const desc of registry.resolveMany(resolved.targets)) {
       if (!desc.project.skillsDir) {
         continue;
@@ -172,23 +177,29 @@ export async function syncLocalProject(
       const absDir = path.join(resolved.projectPath, desc.project.skillsDir);
       const key = pathIdentityKey(absDir);
       const mode = resolveLocalSkillLinkMode(desc, resolved);
-      const existing = skillPlanMap.get(key);
-      if (!existing) {
-        const plan = { dir: absDir, mode };
-        skillPlanMap.set(key, plan);
-        skillPlans.push(plan);
-      } else if (existing.mode !== 'copy' && mode === 'copy') {
-        const updated = { dir: absDir, mode: 'copy' as const };
-        const idx = skillPlans.indexOf(existing);
-        if (idx >= 0) {
-          skillPlans[idx] = updated;
-        }
-        skillPlanMap.set(key, updated);
+      const idx = skillPlanIndexByDir.get(key);
+      if (idx === undefined) {
+        skillPlanIndexByDir.set(key, skillPlans.length);
+        skillPlans.push({ dir: absDir, mode, targets: [desc.id] });
+        continue;
       }
+      const existing = skillPlans[idx];
+      if (!existing) {
+        continue;
+      }
+      skillPlans[idx] = {
+        dir: existing.dir,
+        mode: existing.mode === 'copy' ? 'copy' : mode,
+        targets: existing.targets.includes(desc.id)
+          ? existing.targets
+          : [...existing.targets, desc.id],
+      };
     }
 
     const plannedSkillLinks = skillPlans.flatMap((plan) =>
-      resolved.skills.map((skill) => path.join(plan.dir, skill.name)),
+      filterSkillsForTargets(resolved.skills, plan.targets).map((skill) =>
+        path.join(plan.dir, skill.name),
+      ),
     );
 
     const nextManifest = buildManifestFromProjection({
@@ -224,7 +235,12 @@ export async function syncLocalProject(
       });
       const skillResults: SkillLinkResult[] = [];
       for (const plan of skillPlans) {
-        const res = await linkSkills(resolved.skills, [plan.dir], plan.mode, { dryRun: true });
+        const res = await linkSkills(
+          filterSkillsForTargets(resolved.skills, plan.targets),
+          [plan.dir],
+          plan.mode,
+          { dryRun: true },
+        );
         skillResults.push(...res);
       }
       const diffs = opts.diff ? await collectPlannedDiffs(prepared) : undefined;
@@ -288,7 +304,12 @@ export async function syncLocalProject(
         await writeTextAtomic(item.filePath, item.nextContent);
       }
       for (const plan of skillPlans) {
-        const res = await linkSkills(resolved.skills, [plan.dir], plan.mode, { dryRun: false });
+        const res = await linkSkills(
+          filterSkillsForTargets(resolved.skills, plan.targets),
+          [plan.dir],
+          plan.mode,
+          { dryRun: false },
+        );
         skillResults.push(...res);
       }
 

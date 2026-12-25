@@ -12,6 +12,7 @@ import {
   resolveProject,
   resolveSystem,
 } from '../sot/resolver.js';
+import { filterSkillsForTargets } from '../sot/rule-segment.js';
 import {
   buildAgyGlobalPluginManifest,
   buildSystemRulesMarkdownBody,
@@ -335,7 +336,12 @@ export async function checkSystemProjection(
       const dirKey = pathIdentityKey(desc.system.skillsDir);
       if (!checkedSkillDirs.has(dirKey)) {
         checkedSkillDirs.add(dirKey);
-        await verifySystemSkillDir(desc.system.skillsDir, system.skills, paths.homeDir, issues);
+        await verifySystemSkillDir(
+          desc.system.skillsDir,
+          filterSkillsForTargets(system.skills, [desc.id]),
+          paths.homeDir,
+          issues,
+        );
       }
     }
   }

@@ -108,7 +108,7 @@ ahub sync
 不管哪一层，配置文件里声明“要发什么”都只有这 **6 个通用字段**（全都是可选的，用哪个写哪个）：
 
 - `rules`：给 AI 看的文字规矩（放在同级 `rules/` 目录）
-- `skills`：技能包目录名（可使用通配符，或 `builtin:agent-hub-workflow` 引用内置技能）
+- `skills`：技能包目录名（可使用通配符，或 `builtin:agent-hub-workflow` 引用内置技能）；也可写成 `{ path, targets }` 仅分发给指定客户端
 - `agents`：专职小助手 / Subagent（放在 `agents/` 目录）
 - `mcp`：要开启的外部工具名字（具体命令/网址写在根 `mcp.yaml`）
 - `settings`：客户端权限开关（`allow` 直接放行、`ask` 先问你、`deny` 禁止访问）和原生 `hooks`
@@ -150,6 +150,8 @@ rules:
   - "core/*"                             # 通配符：解析 rules/core/ 下所有 .md
 skills:
   - "builtin:agent-hub-workflow"         # 引用随 CLI 内置发布的官方技能
+  - path: "domain/*"                 # 通配符批量匹配，仅分发到 claude
+    targets: [claude]
 agents: []
 mcp:
   - "context7"                           # 引用根目录 mcp.yaml 中的定义
@@ -173,6 +175,8 @@ servers:
 ```
 
 > 零命中的通配符或拼写错误的引用不会阻断同步，但 `ahub doctor` 会给出 `ASSET_REF_NO_MATCH` 警告。
+
+> 按客户端限定 Skill：`skills` 支持对象写法 `{ path, targets }`，只分发给 `targets` 列出的客户端（与当前层的 `targets` / `global_targets` 取交集；省略 `targets` 表示全部目标）。`path` 同样支持 `*` / `dir/*` / `dir/**` 通配符批量声明；收窄 `targets` 后下次 `ahub sync` 会按 Manifest 自动回收非目标客户端上的旧链接。
 
 ---
 

@@ -1,3 +1,4 @@
+import type { SkillRef } from '../../schema/index.js';
 import {
   parseRuleFrontmatter,
   type RuleActivation,
@@ -29,6 +30,34 @@ export interface ResolvedSkillRef {
   readonly name: string;
   readonly sourceHub: 'global' | 'builtin' | 'repo-local';
   readonly sourceDir: string;
+  /** 限定分发的目标客户端；缺省表示作用于当前 scope 的全部 targets。 */
+  readonly targets?: readonly string[];
+}
+
+/** 将声明条目（字符串或 `{ path, targets }`）归一化为路径与目标约束。 */
+export function normalizeSkillRef(entry: SkillRef): {
+  readonly path: string;
+  readonly targets?: readonly string[];
+} {
+  if (typeof entry === 'string') {
+    return { path: entry };
+  }
+  return entry.targets ? { path: entry.path, targets: entry.targets } : { path: entry.path };
+}
+
+/** 判定 Skill 是否应分发到指定目标客户端（无 targets 约束表示全部目标）。 */
+export function skillAppliesToTarget(skill: ResolvedSkillRef, targetId: string): boolean {
+  return skill.targets === undefined || skill.targets.includes(targetId);
+}
+
+/** 过滤出可分发到给定目标集合中任一客户端的 Skills。 */
+export function filterSkillsForTargets(
+  skills: readonly ResolvedSkillRef[],
+  targets: readonly string[],
+): ResolvedSkillRef[] {
+  return skills.filter((skill) =>
+    targets.some((targetId) => skillAppliesToTarget(skill, targetId)),
+  );
 }
 
 /** 解析后的 Agent 角色定义引用。使用 `'global'` / `'repo-local'` 语义标签。 */

@@ -10,6 +10,7 @@ import {
   loadMcpRegistry,
   loadYamlWithSchema,
 } from './loader.js';
+import { normalizeSkillRef } from './rule-segment.js';
 import {
   type ResolvedAgentRef,
   type ResolvedProjectConfig,
@@ -151,11 +152,13 @@ export async function resolveRepoLocalProject(projectDir: string): Promise<Resol
     }
   }
 
-  const skillNames =
-    config.skills !== undefined ? config.skills : await listSkillDirs(paths.skillsDir);
+  const skillEntries: Array<{ readonly path: string; readonly targets?: readonly string[] }> =
+    config.skills !== undefined
+      ? config.skills.map(normalizeSkillRef)
+      : (await listSkillDirs(paths.skillsDir)).map((name) => ({ path: name }));
   const skills: ResolvedSkillRef[] = [];
   const builtinPrefix = `${BUILTIN_HUB_ID}:`;
-  for (const skillName of skillNames) {
+  for (const { path: skillName, targets } of skillEntries) {
     const isBuiltin = skillName.startsWith(builtinPrefix);
     const resolvedName = isBuiltin ? skillName.slice(builtinPrefix.length).trim() : skillName;
     if (!resolvedName) {
@@ -176,6 +179,7 @@ export async function resolveRepoLocalProject(projectDir: string): Promise<Resol
           name: resolvedName,
           sourceHub: isBuiltin ? BUILTIN_HUB_ID : 'repo-local',
           sourceDir,
+          ...(targets ? { targets } : {}),
         });
       }
     } catch {

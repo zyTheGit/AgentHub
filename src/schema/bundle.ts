@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TargetIdSchema } from './machine.js';
 
 /** 命名配置库 ID（匹配 `^[a-z0-9][a-z0-9-_]*$`）。 */
 export const HubIdSchema = z
@@ -21,6 +22,19 @@ export const BundleSettingsSchema = z.object({
 });
 export type BundleSettings = z.infer<typeof BundleSettingsSchema>;
 
+/** 带目标客户端限定的资产声明：`targets` 缺省表示作用于当前 scope 的全部目标客户端。 */
+export const TargetScopedRefSchema = z
+  .object({
+    path: z.string().min(1),
+    targets: z.array(TargetIdSchema).min(1).optional(),
+  })
+  .strict();
+export type TargetScopedRef = z.infer<typeof TargetScopedRefSchema>;
+
+/** Skill 声明条目：纯字符串（全部目标）或带 `targets` 限定的对象形式。 */
+export const SkillRefSchema = z.union([z.string().min(1), TargetScopedRefSchema]);
+export type SkillRef = z.infer<typeof SkillRefSchema>;
+
 /**
  * 同构资产声明模型（BundleSpec）：
  * Repo-local（.agenthub/config.yaml）、Global config.yaml、
@@ -28,7 +42,7 @@ export type BundleSettings = z.infer<typeof BundleSettingsSchema>;
  */
 export const BundleSpecSchema = z.object({
   rules: z.array(z.string().min(1)).optional(),
-  skills: z.array(z.string().min(1)).optional(),
+  skills: z.array(SkillRefSchema).optional(),
   agents: z.array(z.string().min(1)).optional(),
   mcp: z.array(z.string().min(1)).optional(),
   settings: BundleSettingsSchema.optional(),

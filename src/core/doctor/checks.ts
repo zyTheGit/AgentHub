@@ -6,6 +6,7 @@ import { extractManagedBlock, sha256 } from '../markers.js';
 import type { HubPaths } from '../sot/home.js';
 import { loadCustomTargets, loadMachineConfig } from '../sot/loader.js';
 import { resolveProject, resolveSystem } from '../sot/resolver.js';
+import { filterSkillsForTargets, skillAppliesToTarget } from '../sot/rule-segment.js';
 import { createTargetRegistry, planProjectProjections } from '../sync/index.js';
 import { isDir, readJsonObj } from './checks-budget.js';
 
@@ -296,11 +297,14 @@ export async function checkSkillsJunctions(
     userHomeDir,
   });
 
-  const systemSkillOriginMap = new Map<string, string>();
+  const systemSkillMap = new Map<string, { origin: string; targets?: readonly string[] }>();
   try {
     const sys = await resolveSystem(homeDir);
     for (const s of sys.skills) {
-      systemSkillOriginMap.set(s.name, pathIdentityKey(s.sourceDir));
+      systemSkillMap.set(s.name, {
+        origin: pathIdentityKey(s.sourceDir),
+        ...(s.targets ? { targets: s.targets } : {}),
+      });
     }
   } catch {
     // 忽略系统解析失败，由 checkSystemProjection 报告
@@ -318,19 +322,20 @@ export async function checkSkillsJunctions(
       continue;
     }
 
-    const projectSkillDirs = new Set<string>();
+    const projectSkillDirs: Array<{ relDir: string; targetId: string }> = [];
+    const seenSkillDirTargets = new Set<string>();
     for (const desc of registry.resolveMany(resolved.targets)) {
-      if (desc.project.skillsDir) {
-        projectSkillDirs.add(desc.project.skillsDir);
+      if (!desc.project.skillsDir) {
+        continue;
+      }
+      const key = `${desc.project.skillsDir}::${desc.id}`;
+      if (!seenSkillDirTargets.has(key)) {
+        seenSkillDirTargets.add(key);
+        projectSkillDirs.push({ relDir: desc.project.skillsDir, targetId: desc.id });
       }
     }
 
-    for (const skill of resolved.skills) {
-      const sysOrigin = systemSkillOriginMap.get(skill.name);
-      if (sysOrigin && sysOrigin === pathIdentityKey(skill.sourceDir)) {
-        continue;
-      }
-
+    for (const skill of filterSkillsForTargets(resolved.skills, resolved.targets)) {
       if (!(await isDir(skill.sourceDir))) {
         issues.push({
           level: 'error',
@@ -342,7 +347,18 @@ export async function checkSkillsJunctions(
         continue;
       }
 
-      for (const skillsRelBase of projectSkillDirs) {
+      for (const { relDir: skillsRelBase, targetId } of projectSkillDirs) {
+        if (!skillAppliesToTarget(skill, targetId)) {
+          continue;
+        }
+        const sysSkill = systemSkillMap.get(skill.name);
+        if (
+          sysSkill &&
+          sysSkill.origin === pathIdentityKey(skill.sourceDir) &&
+          (sysSkill.targets === undefined || sysSkill.targets.includes(targetId))
+        ) {
+          continue;
+        }
         const relDir = path.join(skillsRelBase, skill.name);
         const fullDst = path.join(binding.path, relDir);
         try {

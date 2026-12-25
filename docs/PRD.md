@@ -73,6 +73,8 @@ rules:
 skills:
   - "code-review"                # 统一技能池 skills/ 下的技能目录名（支持通配符 * 或 builtin:<name>）
   - "builtin:agent-hub-workflow"
+  - path: "domain/*"         # 对象写法：仅分发到 targets 列出的客户端（省略 targets 表示全部目标）
+    targets: [claude]
 agents:
   - "arch-reviewer.md"           # Subagent 定义文件（支持相对路径与通配符）
 mcp:

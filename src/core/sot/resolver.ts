@@ -8,7 +8,7 @@ import { loadProjectOverrideIfExists, resolveFlatProfileChain } from './flat-con
 import { getHubPaths } from './home.js';
 import { loadMachineConfig } from './loader.js';
 import { hasRepoLocalConfig, resolveRepoLocalProject } from './local-resolver.js';
-import { toRuleSegment } from './rule-segment.js';
+import { skillAppliesToTarget, toRuleSegment } from './rule-segment.js';
 import {
   type InheritedSystemAudit,
   type ResolvedAgentRef,
@@ -50,9 +50,12 @@ export async function resolveProject(
     );
   }
 
-  const system = await resolveSystemInternal(paths, machine);
   const projectOverride = await loadProjectOverrideIfExists(paths, projectName);
   const override = projectOverride?.config;
+  const targets = override?.targets ??
+    binding.targets ??
+    machine.global_targets ?? [...DEFAULT_TARGETS];
+  const system = await resolveSystemInternal(paths, machine);
   const repoLocal =
     binding.path && (await hasRepoLocalConfig(binding.path))
       ? await resolveRepoLocalProject(binding.path)
@@ -177,7 +180,12 @@ export async function resolveProject(
   const deduplicatedSkills: ResolvedSkillRef[] = [];
   for (const skill of skillMap.values()) {
     const sysSkill = systemSkillMap.get(skill.name);
-    if (sysSkill && pathIdentityKey(sysSkill.sourceDir) === pathIdentityKey(skill.sourceDir)) {
+    // 仅当系统级同源 Skill 覆盖项目全部目标客户端时才视为已挂载并剔除
+    if (
+      sysSkill &&
+      pathIdentityKey(sysSkill.sourceDir) === pathIdentityKey(skill.sourceDir) &&
+      targets.every((targetId) => skillAppliesToTarget(sysSkill, targetId))
+    ) {
       deduplicatedSkills.push(skill);
     } else {
       skills.push(skill);
@@ -220,9 +228,6 @@ export async function resolveProject(
       .sort((a, b) => a.localeCompare(b)),
   };
 
-  const targets = override?.targets ??
-    binding.targets ??
-    machine.global_targets ?? [...DEFAULT_TARGETS];
   const gitExclude = override?.git_exclude ?? binding.git_exclude ?? false;
 
   const mergedSettings = mergeBundleSettings([

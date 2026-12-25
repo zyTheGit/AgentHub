@@ -2,11 +2,12 @@ import type { Dirent } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { readTextIfExists } from '../../infra/fsutil.js';
-import type { McpServerConfig } from '../../schema/index.js';
+import type { McpServerConfig, SkillRef } from '../../schema/index.js';
 import { AgentHubError } from '../errors.js';
 import { getBuiltinRootDir } from './home.js';
 import { assertPathInsideHubDir, loadMcpRegistry } from './loader.js';
 import {
+  normalizeSkillRef,
   type ResolvedAgentRef,
   type ResolvedSkillRef,
   type RuleSegment,
@@ -34,7 +35,7 @@ export interface UnmatchedAssetRef {
 /** 配置中的资产声明子集（与 BundleSpec 同构）。 */
 export interface AssetPoolDeclaration {
   readonly rules?: readonly string[];
-  readonly skills?: readonly string[];
+  readonly skills?: readonly SkillRef[];
   readonly agents?: readonly string[];
   readonly mcp?: readonly string[];
 }
@@ -292,7 +293,7 @@ async function resolveRules(
 
 async function resolveSkills(
   roots: AssetPoolRoots,
-  declared: readonly string[] | undefined,
+  declared: readonly SkillRef[] | undefined,
   unmatched: UnmatchedAssetRef[],
 ): Promise<ResolvedSkillRef[]> {
   if (!declared || declared.length === 0) {
@@ -301,7 +302,9 @@ async function resolveSkills(
   const candidates = await listPoolSkillDirs(roots.skillsDir);
   const skillMap = new Map<string, ResolvedSkillRef>();
 
-  for (const rawRef of declared) {
+  for (const entry of declared) {
+    const { path: rawRef, targets } = normalizeSkillRef(entry);
+    const targetField = targets ? { targets } : {};
     const trimmed = rawRef.trim();
     if (trimmed.startsWith(BUILTIN_PREFIX)) {
       const name = parseBuiltinSkillName(trimmed);
@@ -309,7 +312,7 @@ async function resolveSkills(
       const sourceDir = path.join(builtinRoot, 'skills', name);
       await assertPathInsideHubDir(sourceDir, builtinRoot, `内置 Skill "${name}"`);
       if (await pathIsDirectory(sourceDir)) {
-        skillMap.set(name, { name, sourceHub: 'builtin', sourceDir });
+        skillMap.set(name, { name, sourceHub: 'builtin', sourceDir, ...targetField });
       } else {
         unmatched.push({ kind: 'skill', ref: rawRef, reason: 'builtin-not-found' });
       }
@@ -338,7 +341,7 @@ async function resolveSkills(
       await assertPathInsideHubDir(sourceDir, roots.skillsDir, `Skill "${relPath}"`);
       const name = path.posix.basename(relPath);
       // 后声明覆盖先声明（同名技能以更靠后的声明为准）
-      skillMap.set(name, { name, sourceHub: 'global', sourceDir });
+      skillMap.set(name, { name, sourceHub: 'global', sourceDir, ...targetField });
     }
   }
   return Array.from(skillMap.values());
